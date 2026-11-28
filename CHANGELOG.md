@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Android crop file checks run off the main thread.
+
 ## 3.60.0 - 2026-11-27
 
 ### Changed

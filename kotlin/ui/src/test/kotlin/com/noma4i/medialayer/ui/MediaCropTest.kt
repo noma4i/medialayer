@@ -18,6 +18,9 @@ import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import javax.imageio.ImageIO
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -55,6 +58,28 @@ private fun near(actual: CropFractions, x: Double, y: Double, width: Double, hei
 @RunWith(MediaLayerTestRunner::class)
 class MediaCropTest {
   private val chat = Size(1080, 1920)
+
+  @Test
+  fun missingFileIsCheckedOffTheCallerThread() = runBlocking {
+    val previous = prepareDispatcher
+    val dispatches = AtomicInteger()
+    prepareDispatcher = object : CoroutineDispatcher() {
+      override fun dispatch(context: CoroutineContext, block: Runnable) {
+        dispatches.incrementAndGet()
+        Dispatchers.IO.dispatch(context, block)
+      }
+    }
+    try {
+      val crop = MediaCrop(chat) { }
+      val missing = File.createTempFile("crop-missing", ".jpg")
+      check(missing.delete())
+      assertNull(crop.load(MediaSourceValue.file(missing, Kind.IMAGE), 100))
+      assertTrue(crop.failure is MediaException.Fetch)
+      assertTrue(dispatches.get() > 0)
+    } finally {
+      prepareDispatcher = previous
+    }
+  }
 
   @Test
   fun inv_crop_11_gesturesInTheModelGiveTheRectangleOfTheTable() {
