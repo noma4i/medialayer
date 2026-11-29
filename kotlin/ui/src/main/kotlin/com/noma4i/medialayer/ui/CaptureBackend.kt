@@ -82,12 +82,12 @@ internal class CameraServices(
   val audio: () -> AudioLink?,
   val clipInfo: suspend (File) -> MediaInfo?,
   val upright: suspend (File, Double) -> File,
-  val directory: File,
+  val directory: () -> File,
   val mirrorPhoto: suspend (File, Int) -> Unit = { _, _ -> }
 ) {
   companion object {
     fun live(context: Context): CameraServices {
-      val directory = CaptureFiles.directory(context)
+      val directory by lazy { CaptureFiles.directory(context) }
       val environment = { ProcessMediaEnvironment.current ?: throw com.noma4i.medialayer.MediaException.Closed() }
       return CameraServices(
         admitSession = { bytes ->
@@ -108,7 +108,7 @@ internal class CameraServices(
             }
           }
         },
-        directory = directory,
+        directory = { directory },
         mirrorPhoto = { file, quality -> mirrorJpeg(file, quality) }
       )
     }

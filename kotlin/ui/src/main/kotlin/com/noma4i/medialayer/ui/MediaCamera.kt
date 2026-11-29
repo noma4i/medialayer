@@ -492,7 +492,7 @@ class MediaCamera internal constructor(
       }
       CaptureAction.TakePhoto -> shoot()
       CaptureAction.BeginRecording -> {
-        val file = CaptureFiles.name(CaptureFileKind.CLIP, services.directory)
+        val file = CaptureFiles.name(CaptureFileKind.CLIP, services.directory())
         recordingFile = file
         recordedEnd = RecordEnd.COMPLETED
         clipInfo = null
@@ -647,7 +647,7 @@ class MediaCamera internal constructor(
         MediaTrace.emit("camera") { "shot refused cost=$bytes failure=$failure" }
         return@launch finish(Result.failure(refusal(reservationRefusal(failure))))
       }
-      val file = try { CaptureFiles.name(CaptureFileKind.PHOTO, services.directory) } catch (failure: Exception) {
+      val file = try { CaptureFiles.name(CaptureFileKind.PHOTO, services.directory()) } catch (failure: Exception) {
         hold.close()
         Media.recordNativeFailure(com.noma4i.medialayer.FailureSource.FILE, failure)
         return@launch finish(Result.failure(refusal(CameraRefusal.PHOTO_FAILED)))

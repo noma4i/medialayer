@@ -2,6 +2,7 @@ package com.noma4i.medialayer.ui
 
 import com.noma4i.medialayer.checkCaptureProfile
 import android.app.Application
+import android.content.ContextWrapper
 import android.graphics.Bitmap
 import android.os.Looper
 import androidx.camera.core.ImageAnalysis
@@ -283,7 +284,7 @@ class MediaCameraTest {
         made.outputStream().use { Bitmap.createBitmap(3, 5, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.JPEG, 90, it) }
         made
       },
-      directory = directory
+      directory = { directory }
     )
     return Rig(MediaCamera(profile, lens, backend, services, scope, screen = screen.awake()), backend, counters, directory, fixture)
   }
@@ -294,6 +295,23 @@ class MediaCameraTest {
   }
 
   private val moment get() = captureProfile(CaptureKind.MOMENT)
+
+  @Test
+  fun cameraServicesResolveDirectoryOnFirstUse() {
+    var calls = 0
+    val countingContext = object : ContextWrapper(context) {
+      override fun getCacheDir(): File {
+        calls++
+        return super.getCacheDir()
+      }
+    }
+    val services = CameraServices.live(countingContext)
+    assertEquals(0, calls)
+    val directory = services.directory()
+    assertEquals(1, calls)
+    assertEquals(directory, services.directory())
+    assertEquals(1, calls)
+  }
 
   @Test
   fun inv_capture_13_theSessionTakesItsMemoryBeforeTheBindAndGivesItBackWhenThePreviewLeaves() {
