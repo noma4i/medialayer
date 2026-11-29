@@ -69,8 +69,9 @@ class CameraPreviewModeProbeTest {
 
   @Before
   fun open() = runBlocking {
+    // Granted by adb pm grant before the run: a shared UiAutomation client (Argent) may already hold the connection.
     listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO).forEach {
-      instrumentation.uiAutomation.grantRuntimePermission(context.packageName, it)
+      check(context.checkSelfPermission(it) == android.content.pm.PackageManager.PERMISSION_GRANTED) { "grant $it with adb shell pm grant before the run" }
     }
     layer = withTimeout(30_000) { MediaLayer.open(context).await() }
   }
