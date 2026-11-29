@@ -25,9 +25,18 @@ import com.noma4i.medialayer.CaptureProfile
  */
 @Composable
 fun MediaCameraPreview(camera: MediaCamera, modifier: Modifier = Modifier, zoomsByPinch: Boolean = true) {
+  CameraPreview(camera, modifier, zoomsByPinch, PreviewView.ImplementationMode.COMPATIBLE)
+}
+
+@Composable
+internal fun CameraPreview(camera: MediaCamera, modifier: Modifier, zoomsByPinch: Boolean, mode: PreviewView.ImplementationMode, onView: (PreviewView) -> Unit = {}) {
   val owner = LocalView.current.findViewTreeLifecycleOwner()
   val context = LocalContext.current
-  val view = remember(context) { cameraPreviewView(context) }
+  val view = remember(context, mode) { cameraPreviewView(context, mode) }
+  DisposableEffect(view) {
+    onView(view)
+    onDispose { }
+  }
   DisposableEffect(camera, owner, view) {
     if (owner == null) return@DisposableEffect onDispose { }
     val observer = LifecycleEventObserver { _, event ->
@@ -54,8 +63,8 @@ fun MediaCameraPreview(camera: MediaCamera, modifier: Modifier = Modifier, zooms
   AndroidView(factory = { view }, modifier = modifier.then(pinch))
 }
 
-internal fun cameraPreviewView(context: Context): PreviewView = PreviewView(context).apply {
-  implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+internal fun cameraPreviewView(context: Context, mode: PreviewView.ImplementationMode = PreviewView.ImplementationMode.COMPATIBLE): PreviewView = PreviewView(context).apply {
+  implementationMode = mode
   scaleType = PreviewView.ScaleType.FILL_CENTER
   setBackgroundColor(Color.TRANSPARENT)
 }
