@@ -55,7 +55,9 @@ import com.noma4i.medialayer.isRendered
 import com.noma4i.medialayer.MediaItem
 import com.noma4i.medialayer.MediaLayer
 import com.noma4i.medialayer.toItem
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.flow.flowOf
 
@@ -302,7 +304,7 @@ private fun VideoPlaceholder(item: MediaItem, ready: Boolean, enabled: Boolean, 
 private fun VideoCover(media: MediaLayer, item: MediaItem, ready: Boolean, enabled: Boolean, contentScale: ContentScale) {
   val placeholder by produceState<Placeholder?>(null, ready, enabled) {
     if (!enabled) return@produceState
-    val answer = media.placeholder(item, ready)
+    val answer = withContext(Dispatchers.Default) { media.placeholder(item, ready) }
     ensureActive()
     value = answer
   }

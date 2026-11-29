@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- Android video placeholders are resolved off the main thread.
 - Android camera construction avoids reading the cache directory on the main thread.
 - Android crop file checks run off the main thread.
 
