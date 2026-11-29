@@ -65,6 +65,7 @@ class CameraPreviewModeProbeTest {
   private val context = instrumentation.targetContext
   private val main = Handler(Looper.getMainLooper())
   private var layer: MediaLayer? = null
+  private var opened: kotlinx.coroutines.Deferred<MediaLayer>? = null
   private var scenario: ActivityScenario<ComponentActivity>? = null
 
   @Before
@@ -73,7 +74,7 @@ class CameraPreviewModeProbeTest {
     listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO).forEach {
       check(context.checkSelfPermission(it) == android.content.pm.PackageManager.PERMISSION_GRANTED) { "grant $it with adb shell pm grant before the run" }
     }
-    layer = withTimeout(30_000) { MediaLayer.open(context).await() }
+    opened = MediaLayer.open(context).also { layer = withTimeout(30_000) { it.await() } }
   }
 
   @After
@@ -129,6 +130,7 @@ class CameraPreviewModeProbeTest {
           host.window.decorView.getLocationOnScreen(screenOffset)
           host.setContentView(ComposeView(host).apply {
             setContent {
+              MediaLayerProvider(checkNotNull(opened)) {
               val camera = remember { MediaCamera(context, captureProfile(CaptureKind.PHOTO), CameraLens.FRONT) }
               DisposableEffect(camera) { onDispose { camera.close() } }
               val insetPx = with(LocalDensity.current) { 32.dp.toPx() }
@@ -153,11 +155,12 @@ class CameraPreviewModeProbeTest {
                   drawRoundRect(Color.White, Offset(inset, inset), Size(size.width - 2 * inset, size.height - 2 * inset), CornerRadius(16.dp.toPx()), style = Stroke(4.dp.toPx()))
                 }
                 BasicText("Preview $mode", Modifier.align(Alignment.TopCenter), style = androidx.compose.ui.text.TextStyle(color = Color.White))
-                Box(Modifier.align(Alignment.BottomCenter).size(64.dp).onGloballyPositioned {
+                Box(Modifier.align(Alignment.Center).size(64.dp).onGloballyPositioned {
                   val bounds = it.boundsInWindow()
                   buttonX = bounds.center.x
                   buttonY = bounds.center.y
                 }.clickable { clicks.incrementAndGet() })
+              }
               }
             }
           })
