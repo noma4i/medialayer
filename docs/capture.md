@@ -53,6 +53,8 @@ fun MomentCamera() {
 }
 ```
 
+Android `MediaCameraPreview` defaults to `CameraPreviewMode.Composited`, a TextureView that accepts Compose clipping, blur, alpha and transforms. Each camera frame redraws the app window. `CameraPreviewMode.Direct` uses a SurfaceView, so frames bypass the app window and parent clipping, blur, alpha and `graphicsLayer` do not apply. Overlays above the preview and taps still work. On iOS, `AVCaptureVideoPreviewLayer` already composites outside the app redraw.
+
 `camera.state` is a `StateFlow<CameraState>`. `takePhoto()`, `startRecording()` and `stopRecording()` are `suspend`. `rememberMediaCamera` closes the camera when it leaves the composition.
 
 ## What a command gives

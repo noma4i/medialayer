@@ -19,13 +19,25 @@ import androidx.lifecycle.findViewTreeLifecycleOwner
 import com.noma4i.medialayer.CameraLens
 import com.noma4i.medialayer.CaptureProfile
 
+/** Controls how Android displays camera frames. */
+enum class CameraPreviewMode {
+  /** Default mode: PreviewView COMPATIBLE uses a TextureView. Compose clipping, blur, alpha and transforms apply, and each camera frame redraws the window. */
+  Composited,
+  /** PreviewView PERFORMANCE uses a SurfaceView. Camera frames bypass the app window, but parent clipping, blur, alpha and graphicsLayer do not apply. Overlays and taps work. On a Samsung A16 still full-screen preview, process CPU fell from 6.0 s to 2.7 s per 10 s. */
+  Direct,
+}
+
 /**
  * The preview of a camera. The camera runs while this composable is in the composition and its lifecycle is started. The picture fills the frame (`FILL_CENTER`).
  * A pinch zooms the camera when [zoomsByPinch] is true.
  */
 @Composable
-fun MediaCameraPreview(camera: MediaCamera, modifier: Modifier = Modifier, zoomsByPinch: Boolean = true) {
-  CameraPreview(camera, modifier, zoomsByPinch, PreviewView.ImplementationMode.COMPATIBLE)
+fun MediaCameraPreview(camera: MediaCamera, modifier: Modifier = Modifier, zoomsByPinch: Boolean = true, mode: CameraPreviewMode = CameraPreviewMode.Composited) {
+  val implementationMode = when (mode) {
+    CameraPreviewMode.Composited -> PreviewView.ImplementationMode.COMPATIBLE
+    CameraPreviewMode.Direct -> PreviewView.ImplementationMode.PERFORMANCE
+  }
+  CameraPreview(camera, modifier, zoomsByPinch, implementationMode)
 }
 
 @Composable

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Android camera previews offer a direct surface mode.
+
 ### Fixed
 
 - Android camera construction avoids reading the cache directory on the main thread.

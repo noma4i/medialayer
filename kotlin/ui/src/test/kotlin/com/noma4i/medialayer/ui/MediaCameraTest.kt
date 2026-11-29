@@ -5,12 +5,15 @@ import android.app.Application
 import android.content.ContextWrapper
 import android.graphics.Bitmap
 import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.view.PreviewView
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.lifecycle.LifecycleOwner
 import androidx.test.core.app.ApplicationProvider
@@ -575,6 +578,35 @@ class MediaCameraTest {
     val view = cameraPreviewView(context)
     assertEquals(PreviewView.ScaleType.FILL_CENTER, view.scaleType)
     assertEquals(PreviewView.ImplementationMode.COMPATIBLE, view.implementationMode)
+  }
+
+  @Test
+  fun cameraPreviewModesSelectTheRequestedView() {
+    val rig = rig()
+    lateinit var root: View
+    var direct by mutableStateOf(false)
+    compose.setContent {
+      root = LocalView.current
+      if (direct) MediaCameraPreview(rig.camera, mode = CameraPreviewMode.Direct)
+      else MediaCameraPreview(rig.camera)
+    }
+    fun findPreview(view: View): PreviewView? {
+      if (view is PreviewView) return view
+      if (view is ViewGroup) {
+        for (index in 0 until view.childCount) {
+          findPreview(view.getChildAt(index))?.let { return it }
+        }
+      }
+      return null
+    }
+    compose.runOnIdle {
+      assertEquals(PreviewView.ImplementationMode.COMPATIBLE, checkNotNull(findPreview(root)).implementationMode)
+      direct = true
+    }
+    compose.runOnIdle {
+      assertEquals(PreviewView.ImplementationMode.PERFORMANCE, checkNotNull(findPreview(root)).implementationMode)
+    }
+    rig.camera.close()
   }
 
   @Test
