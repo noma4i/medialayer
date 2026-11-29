@@ -187,10 +187,13 @@ class CameraPreviewModeProbeTest {
         val overlay = AndroidColor.red(pixel) >= 220 && AndroidColor.green(pixel) >= 220 && AndroidColor.blue(pixel) >= 220
         bitmap.recycle()
         val now = SystemClock.uptimeMillis()
+        // Dispatched into the probe's own window: a shared overlay (Argent) may own the screen point, so system injection is refused.
         listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP).forEach { action ->
-          val event = MotionEvent.obtain(now, SystemClock.uptimeMillis(), action, buttonX + screenOffset[0], buttonY + screenOffset[1], 0)
-          instrumentation.sendPointerSync(event)
-          event.recycle()
+          activity.onActivity { host ->
+            val event = MotionEvent.obtain(now, SystemClock.uptimeMillis(), action, buttonX, buttonY, 0)
+            host.window.decorView.dispatchTouchEvent(event)
+            event.recycle()
+          }
         }
         instrumentation.waitForIdleSync()
         probe("preview_mode", "pair" to pair, "mode" to mode, "streaming" to ready, "frames" to sample.frames, "p50" to sample.p50, "p90" to sample.p90, "slow" to sample.slow, "cpuMs" to sample.cpuMs, "renderMs" to sample.renderMs, "overlay" to overlay, "tap" to clicks.get())
