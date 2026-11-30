@@ -37,6 +37,26 @@ class MediaLayerTestRunner(testClass: Class<*>) : RobolectricTestRunner(testClas
 }
 
 class MediaLayerTestLifecycle : DefaultTestLifecycle() {
+  override fun beforeTest(method: java.lang.reflect.Method) {
+    super.beforeTest(method)
+    restoreComposeDispatch()
+  }
+
+  /** Robolectric drops queued Compose dispatch callbacks between tests.
+   * Restore a pending callback before the next test starts. */
+  private fun restoreComposeDispatch() {
+    val dispatcher = androidx.compose.ui.platform.AndroidUiDispatcher.Main[
+      kotlin.coroutines.ContinuationInterceptor
+    ] as androidx.compose.ui.platform.AndroidUiDispatcher
+    val type = androidx.compose.ui.platform.AndroidUiDispatcher::class.java
+    fun field(name: String) = type.getDeclaredField(name).apply { isAccessible = true }
+    val trampoline = field("scheduledTrampolineDispatch").getBoolean(dispatcher)
+    val frame = field("scheduledFrameDispatch").getBoolean(dispatcher)
+    if (trampoline || frame) {
+      (field("dispatchCallback").get(dispatcher) as Runnable).run()
+    }
+  }
+
   override fun afterTest(method: java.lang.reflect.Method) {
     super.afterTest(method)
     ProcessMediaEnvironment.reset()
