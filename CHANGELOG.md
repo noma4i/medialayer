@@ -11,6 +11,7 @@
 - Android video placeholders are resolved off the main thread.
 - Android camera construction avoids reading the cache directory on the main thread.
 - Android crop file checks run off the main thread.
+- Android image and window views no longer miss a visibility or data change that lands while their observer starts.
 
 ## 3.60.0 - 2026-11-27
 

@@ -120,10 +120,8 @@ private fun claimImage(source: MediaSource, item: MediaItem, screen: ScreenVisib
   val mount = remember(media, item) { PlaceMount(media, item, playback = { attempt.value = it.attempt }) { failure.value = ScopedFailure(item, MediaState.Failed(it.toString())) } }
   DisposableEffect(mount) { onDispose { mount.close() } }
   LaunchedEffect(mount, screen) {
-    withContext(Dispatchers.Default) {
-      snapshotFlow { screen.visible }.onStart { stats.recordLater(ImageWork.Observe) }.onCompletion { stats.recordLater(ImageWork.Unobserve) }.collect { visible ->
-        mount.update(placeInput(visible = visible))
-      }
+    snapshotFlow { screen.visible }.onStart { stats.recordLater(ImageWork.Observe) }.onCompletion { stats.recordLater(ImageWork.Unobserve) }.collect { visible ->
+      mount.update(placeInput(visible = visible))
     }
   }
   return mount

@@ -16,8 +16,6 @@ import com.noma4i.medialayer.MediaItem
 import com.noma4i.medialayer.MediaLayer
 import com.noma4i.medialayer.MediaWindow as CoreWindow
 import com.noma4i.medialayer.WindowReadyListener
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 internal sealed interface WindowLayout<Row> {
   class Video<Row>(val source: (Row) -> MediaItem?) : WindowLayout<Row>
@@ -122,9 +120,7 @@ private fun <Row> FollowWindow(layout: WindowLayout<Row>, data: () -> List<Row>,
       LaunchedEffect(follower) { snapshotFlow { visible() }.collect { rows -> if (rows != null) follower.show(rows) } }
     }
   }
-  LaunchedEffect(follower) {
-    withContext(Dispatchers.Default) { snapshotFlow { currentData() }.collect { follower.replace(it) } }
-  }
+  LaunchedEffect(follower) { snapshotFlow { currentData() }.collect { follower.replace(it) } }
   return ready.value
 }
 
