@@ -22,10 +22,11 @@ import org.junit.runner.RunWith
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(MediaLayerTestRunner::class)
 internal class ExoPlayerSlotLifecycleTest : ExoPlayerSlotRig() {
+
   @Test
   fun inv_android_08_a_disposed_slot_does_not_create_a_live_player_and_a_closed_factory_drops_its_events() {
     val factory = factory()
-    val slot = factory.createSlot(0u)
+    val slot = factory.trackedSlot(0u)
     slot.disposing()
     idle()
     slot.disposing()
@@ -81,7 +82,7 @@ internal class ExoPlayerSlotLifecycleTest : ExoPlayerSlotRig() {
     }
     resumes = 0
     try {
-      factory.createSlot(0u).load("a", route)
+      factory.trackedSlot(0u).load("a", route)
       idle()
       assertEquals(0, resumes)
     } finally { job.cancel() }
@@ -90,7 +91,7 @@ internal class ExoPlayerSlotLifecycleTest : ExoPlayerSlotRig() {
   @Test
   fun inv_android_06_readahead_survives_pending_player_creation() {
     for (beforeLoad in listOf(true, false)) {
-      val slot = factory().createSlot(0u)
+      val slot = factory().trackedSlot(0u)
       if (beforeLoad) slot.setReadahead(12_000uL)
       slot.load("k", route)
       if (!beforeLoad) slot.setReadahead(12_000uL)
@@ -110,7 +111,7 @@ internal class ExoPlayerSlotLifecycleTest : ExoPlayerSlotRig() {
 
   @Test
   fun inv_pool_06_default_renderers_allow_the_next_decoder_after_initialization_failure() {
-    val production = ExoPlayerSlotFactory(context, okhttp3.OkHttpClient(), startMuted = true)
+    val production = ExoPlayerSlotFactory(context, okhttp3.OkHttpClient(), startMuted = true).also { factories.add(it) }
     val renderers = production.renderersFactory.createRenderers(
       android.os.Handler(Looper.getMainLooper()),
       object : androidx.media3.exoplayer.video.VideoRendererEventListener {},
@@ -135,7 +136,7 @@ internal class ExoPlayerSlotLifecycleTest : ExoPlayerSlotRig() {
     val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
     try {
       val slot = worker.submit<ExoPlayerSlot> {
-        factory.createSlot(0u).also {
+        factory.trackedSlot(0u).also {
           it.load("k", route)
           it.play()
           assertNull(it.player)
@@ -158,7 +159,7 @@ internal class ExoPlayerSlotLifecycleTest : ExoPlayerSlotRig() {
   @Test
   fun unloadDropsTheMediaAndFreesTheKey() {
     val factory = factory()
-    val slot = factory.createSlot(0u)
+    val slot = factory.trackedSlot(0u)
     slot.load("k", route); slot.play(); idle()
     val player = slot.player!!
 
@@ -174,7 +175,7 @@ internal class ExoPlayerSlotLifecycleTest : ExoPlayerSlotRig() {
   @Test
   fun aPoolOfThreeSlotsNeverCreatesMoreThanThreePlayersWhateverTheNumberOfKeys() {
     val factory = factory()
-    val slots = (0u..2u).map { factory.createSlot(it) }
+    val slots = (0u..2u).map { factory.trackedSlot(it) }
 
     val created = mutableSetOf<Player>()
     repeat(12) { page ->
@@ -193,7 +194,7 @@ internal class ExoPlayerSlotLifecycleTest : ExoPlayerSlotRig() {
   @Test
   fun releaseDropsThePlayerThePublishedKeysAndTheListener() {
     val factory = factory()
-    val slot = factory.createSlot(0u)
+    val slot = factory.trackedSlot(0u)
     slot.load("k", route); idle()
     val player = slot.player!!
     val loadEvents = slot.loadEvents!!

@@ -8,6 +8,7 @@ import androidx.media3.test.utils.FakeClock
 import androidx.media3.test.utils.FakeMediaSource
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import com.noma4i.medialayer.PlaybackRoute
 import com.noma4i.medialayer.AudioFocus
 import com.noma4i.medialayer.DeviceMemory
@@ -18,6 +19,9 @@ import com.noma4i.medialayer.defaultPoolSettings
 import java.nio.file.Files
 import okhttp3.OkHttpClient
 import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.rules.TestName
 import org.robolectric.Shadows.shadowOf
 
 internal typealias TestFetcher = com.noma4i.medialayer.testing.TestFetcher
@@ -35,6 +39,35 @@ internal class AudioFixture(context: Context, focus: MediaAudioFocus = MediaAudi
 
 @OptIn(ExperimentalCoroutinesApi::class)
 internal abstract class ExoPlayerSlotRig {
+  @get:Rule val testName = TestName()
+  private val slots = java.util.Collections.synchronizedList(mutableListOf<ExoPlayerSlot>())
+  private var playbackThreads = emptySet<Thread>()
+
+  protected fun ExoPlayerSlotFactory.trackedSlot(id: UInt) = createSlot(id).also { slots.add(it) }
+  private fun livePlaybackThreads() = Thread.getAllStackTraces().keys.filter { it.isAlive && it.name == "ExoPlayer:Playback" }.toSet()
+
+  @Before
+  fun recordPlaybackThreads() { playbackThreads = livePlaybackThreads() }
+
+  private fun disposeSlots() {
+    kotlinx.coroutines.runBlocking {
+      val jobs = slots.map { slot -> launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { slot.dispose() } }
+      idle()
+      jobs.forEach { it.join() }
+    }
+    factories.forEach { it.release() }
+    val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
+    var live = livePlaybackThreads()
+    while (live.size > playbackThreads.size) {
+      val remaining = deadline - System.nanoTime()
+      if (remaining <= 0) break
+      val thread = (live - playbackThreads).firstOrNull() ?: break
+      java.util.concurrent.TimeUnit.NANOSECONDS.timedJoin(thread, remaining)
+      live = livePlaybackThreads()
+    }
+    org.junit.Assert.assertTrue("${testName.methodName}: playback threads remained alive", live.size <= playbackThreads.size)
+  }
+
   protected val context = ApplicationProvider.getApplicationContext<Context>()
   protected val events = RecordingEvents()
   protected val route = PlaybackRoute("http://127.0.0.1:9/a.mp4", emptyMap(), null, false, true)
@@ -68,7 +101,9 @@ internal abstract class ExoPlayerSlotRig {
   }
 
   @After
-  fun releaseEverything() { factories.forEach { it.release() }; audioFixtures.forEach { it.close() }; idle() }
+  fun releaseEverything() {
+    try { disposeSlots() } finally { factories.forEach { it.release() }; audioFixtures.forEach { it.close() }; idle() }
+  }
 
   protected fun playUntilReady(clock: FakeClock, slot: ExoPlayerSlot) {
     androidx.media3.test.utils.robolectric.TestPlayerRunHelper.advance(slot.player!!)

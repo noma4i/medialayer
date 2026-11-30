@@ -15,6 +15,7 @@ import org.robolectric.Shadows.shadowOf
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(MediaLayerTestRunner::class)
 internal class ExoPlayerSlotAudioTest : ExoPlayerSlotRig() {
+
   private fun ready(slot: ExoPlayerSlot) {
     androidx.media3.test.utils.robolectric.TestPlayerRunHelper.advance(slot.player!!)
       .withTimeoutMs(2_000).untilState(androidx.media3.common.Player.STATE_READY)
@@ -22,7 +23,7 @@ internal class ExoPlayerSlotAudioTest : ExoPlayerSlotRig() {
 
   @Test
   fun muteAndUnmuteChangeOnlyTheVolumeAndNeverTouchAudioFocus() {
-    val slot = factory(startMuted = false, focus = MediaAudioFocus.Exclusive).createSlot(0u)
+    val slot = factory(startMuted = false, focus = MediaAudioFocus.Exclusive).trackedSlot(0u)
     val audio = shadowOf(context.getSystemService(Context.AUDIO_SERVICE) as AudioManager)
     slot.load("k", route); slot.play(); idle(); ready(slot)
     TestSignal.await("link focus", 5_000) { focusPort.calls.contains("request GAIN MEDIA") }
@@ -40,7 +41,7 @@ internal class ExoPlayerSlotAudioTest : ExoPlayerSlotRig() {
 
   @Test
   fun mixPlaysWithSoundAndNeverRequestsFocusFromThePlayerOrTheLibrary() {
-    val slot = factory(startMuted = false, focus = MediaAudioFocus.Mix).createSlot(0u)
+    val slot = factory(startMuted = false, focus = MediaAudioFocus.Mix).trackedSlot(0u)
     val audio = shadowOf(context.getSystemService(Context.AUDIO_SERVICE) as AudioManager)
 
     slot.load("k", route); slot.play(); settleAudioFocus(); advanceFocus(1000)
@@ -52,7 +53,7 @@ internal class ExoPlayerSlotAudioTest : ExoPlayerSlotRig() {
 
   @Test
   fun duckAsksTheLibraryForTheFocusOnceAndThePlayerNever() {
-    val slot = factory(startMuted = false, focus = MediaAudioFocus.Duck).createSlot(0u)
+    val slot = factory(startMuted = false, focus = MediaAudioFocus.Duck).trackedSlot(0u)
     val audio = shadowOf(context.getSystemService(Context.AUDIO_SERVICE) as AudioManager)
 
     slot.load("k", route); idle(); advanceFocus(1000)
@@ -68,7 +69,7 @@ internal class ExoPlayerSlotAudioTest : ExoPlayerSlotRig() {
 
   @Test
   fun duckFollowsMutePauseAndUnloadOfTheSlot() {
-    val slot = factory(startMuted = false, focus = MediaAudioFocus.Duck).createSlot(0u)
+    val slot = factory(startMuted = false, focus = MediaAudioFocus.Duck).trackedSlot(0u)
     slot.load("k", route); slot.play(); idle(); ready(slot)
 
     slot.mute(); idle(); advanceFocus(300)
@@ -94,7 +95,7 @@ internal class ExoPlayerSlotAudioTest : ExoPlayerSlotRig() {
 
   @Test
   fun aMutedSlotStartedBySilentNeverTakesTheFocus() {
-    val slot = factory(startMuted = true, focus = MediaAudioFocus.Duck).createSlot(0u)
+    val slot = factory(startMuted = true, focus = MediaAudioFocus.Duck).trackedSlot(0u)
 
     slot.load("k", route); slot.play(); idle(); ready(slot); advanceFocus(1000)
 
@@ -104,7 +105,7 @@ internal class ExoPlayerSlotAudioTest : ExoPlayerSlotRig() {
   @Test
   fun aSlotThatIsReleasedGivesItsFocusBack() {
     val factory = factory(startMuted = false, focus = MediaAudioFocus.Duck)
-    val slot = factory.createSlot(0u)
+    val slot = factory.trackedSlot(0u)
     slot.load("k", route); slot.play(); idle(); ready(slot)
 
     slot.disposing(); idle(); advanceFocus(300)
@@ -116,7 +117,7 @@ internal class ExoPlayerSlotAudioTest : ExoPlayerSlotRig() {
   @Test
   fun aDebugSlotStartsMutedAndAReleaseSlotStartsAtFullVolume() {
     listOf(true to 0f, false to 1f).forEach { (startMuted, volume) ->
-      val slot = factory(startMuted = startMuted).createSlot(0u)
+      val slot = factory(startMuted = startMuted).trackedSlot(0u)
       slot.load("k", route); idle()
 
       assertEquals(volume, slot.player!!.volume, 0f)

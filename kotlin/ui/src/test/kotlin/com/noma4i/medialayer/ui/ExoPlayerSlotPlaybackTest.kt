@@ -26,9 +26,10 @@ import org.junit.runner.RunWith
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(MediaLayerTestRunner::class)
 internal class ExoPlayerSlotPlaybackTest : ExoPlayerSlotRig() {
+
   @Test
   fun loadPrerollPlayPauseAndLoopMapToThePlayer() {
-    val slot = factory().createSlot(0u)
+    val slot = factory().trackedSlot(0u)
 
     slot.load("k", route); idle()
     val player = slot.player!!
@@ -53,7 +54,7 @@ internal class ExoPlayerSlotPlaybackTest : ExoPlayerSlotRig() {
   fun theRouteDecidesLoopingAndAnEndedEventIsSentOnlyWithoutIt() {
     listOf(true to Player.REPEAT_MODE_ONE, false to Player.REPEAT_MODE_OFF).forEach { (looping, mode) ->
       events.calls.clear()
-      val slot = factory().createSlot(5u)
+      val slot = factory().trackedSlot(5u)
       slot.load("k", route.copy(looping = looping)); idle()
       slot.loadEvents!!.onPlaybackStateChanged(Player.STATE_ENDED)
 
@@ -66,7 +67,7 @@ internal class ExoPlayerSlotPlaybackTest : ExoPlayerSlotRig() {
   @Test
   fun inv_idle_05_a_slot_sample_follows_the_playhead_between_events_without_a_tick() {
     val clock = FakeClock(0)
-    val slot = factory().also { it.clock = clock }.createSlot(0u)
+    val slot = factory().also { it.clock = clock }.trackedSlot(0u)
     slot.load("k", route); idle()
     slot.play(); idle()
     playUntilReady(clock, slot)
@@ -97,7 +98,7 @@ internal class ExoPlayerSlotPlaybackTest : ExoPlayerSlotRig() {
 
   @Test
   fun aSeekCancelledBeforeItsPostRunsIsNeverApplied() {
-    val slot = factory().createSlot(0u)
+    val slot = factory().trackedSlot(0u)
     slot.load("k", route); idle()
 
     val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined).launch { slot.apply(com.noma4i.medialayer.SlotCall.Seek(500u)) }
@@ -110,7 +111,7 @@ internal class ExoPlayerSlotPlaybackTest : ExoPlayerSlotRig() {
   @Test
   fun inv_android_20_a_clip_that_is_not_looping_reaches_the_end_and_reports_ended_with_the_generation_of_its_load() {
     val clock = FakeClock(0)
-    val slot = factory().also { it.clock = clock }.createSlot(3u)
+    val slot = factory().also { it.clock = clock }.trackedSlot(3u)
     slot.load("k", route.copy(looping = false), 7uL); idle()
     slot.play(); idle()
     playUntilReady(clock, slot)
@@ -126,7 +127,7 @@ internal class ExoPlayerSlotPlaybackTest : ExoPlayerSlotRig() {
 
   @Test
   fun a_looping_clip_switched_to_one_shot_reports_its_end_once() {
-    val slot = factory().createSlot(3u)
+    val slot = factory().trackedSlot(3u)
     slot.load("k", route.copy(looping = true), 7uL); idle()
 
     kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined).launch { slot.apply(com.noma4i.medialayer.SlotCall.Looping(false)) }; idle()
@@ -138,7 +139,7 @@ internal class ExoPlayerSlotPlaybackTest : ExoPlayerSlotRig() {
 
   @Test
   fun inv_api_48_the_slot_sample_is_the_duration_when_the_clip_ended() {
-    val slot = factory().createSlot(3u)
+    val slot = factory().trackedSlot(3u)
     slot.load("k", route.copy(looping = false), 7uL); idle()
     val real = slot.player!!
     slot.player = EndedShort()
@@ -156,7 +157,7 @@ internal class ExoPlayerSlotPlaybackTest : ExoPlayerSlotRig() {
   @Test
   fun aPausedAndRewoundSlotThatEndedPlaysAgainFromTheStart() {
     val clock = FakeClock(0)
-    val slot = factory().also { it.clock = clock }.createSlot(0u)
+    val slot = factory().also { it.clock = clock }.trackedSlot(0u)
     slot.load("k", route.copy(looping = false)); idle()
     slot.play(); idle()
     playUntilReady(clock, slot)
@@ -179,7 +180,7 @@ internal class ExoPlayerSlotPlaybackTest : ExoPlayerSlotRig() {
 
   @Test
   fun theRateIsThePlaybackSpeedAndGoesBackToNormalWithUnload() {
-    val slot = factory().createSlot(0u)
+    val slot = factory().trackedSlot(0u)
     slot.load("k", route); idle()
 
     slot.setRate(1.5f); idle()
@@ -192,8 +193,8 @@ internal class ExoPlayerSlotPlaybackTest : ExoPlayerSlotRig() {
   @Test
   fun inv_heal_14_unload_keeps_a_view_that_shows_another_slot() {
     val factory = factory()
-    val first = factory.createSlot(0u)
-    val second = factory.createSlot(1u)
+    val first = factory.trackedSlot(0u)
+    val second = factory.trackedSlot(1u)
     val view = factory.players.newView()
     first.load("first", route); second.load("second", route); idle()
     first.attach(view.token); second.attach(view.token); idle()
@@ -205,7 +206,7 @@ internal class ExoPlayerSlotPlaybackTest : ExoPlayerSlotRig() {
   @Test
   fun attachGivesTheViewHandleThePlayerDetachTakesItAndSeekMovesThePosition() {
     val factory = factory()
-    val slot = factory.createSlot(0u)
+    val slot = factory.trackedSlot(0u)
     val view = factory.players.newView()
     slot.load("k", route); idle()
 
@@ -223,7 +224,7 @@ internal class ExoPlayerSlotPlaybackTest : ExoPlayerSlotRig() {
 
   @Test
   fun playerListenerEventsReachThePlatformEventsWithTheSlotNumber() {
-    val slot = factory().createSlot(7u)
+    val slot = factory().trackedSlot(7u)
     slot.load("k", route.copy(looping = false)); idle()
     val listener = slot.loadEvents!!
     val httpError = PlaybackException("x", HttpDataSource.InvalidResponseCodeException(404, "Not Found", null, emptyMap(), DataSpec(android.net.Uri.EMPTY), ByteArray(0)), PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)
@@ -246,7 +247,7 @@ internal class ExoPlayerSlotPlaybackTest : ExoPlayerSlotRig() {
   @Test
   fun aRealPlayerReachesReadyAndReportsItWithTheSlotNumber() {
     val factory = factory()
-    val slot = factory.createSlot(3u)
+    val slot = factory.trackedSlot(3u)
     factory.renderersFactory = fakeRenderersFactory()
     factory.clock = androidx.media3.test.utils.FakeClock(true)
 
@@ -259,7 +260,7 @@ internal class ExoPlayerSlotPlaybackTest : ExoPlayerSlotRig() {
   @Test
   fun inv_audio_04_the_slot_sample_at_the_ready_event_already_carries_the_duration() {
     val factory = factory()
-    val slot = factory.createSlot(3u)
+    val slot = factory.trackedSlot(3u)
     factory.renderersFactory = fakeRenderersFactory()
     factory.clock = androidx.media3.test.utils.FakeClock(true)
     var durationAtReady: ULong? = null
