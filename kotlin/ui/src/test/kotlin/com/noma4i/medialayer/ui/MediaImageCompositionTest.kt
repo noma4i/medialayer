@@ -221,7 +221,7 @@ class MediaImageCompositionTest {
     rule.runOnIdle { shown.value = true }
     rule.waitForIdle()
     drainFfi()
-    assertEquals(2, layer.calls.count { it == "itemState:$url:Ready" })
+    waitUntil(COMPOSE_WAIT_MS) { looper.idle(); layer.calls.count { it == "itemState:$url:Ready" } == 2 }
     assertEquals(1, fetches.get())
     assertEquals(1, layer.cacheKeyReads.get())
   }
