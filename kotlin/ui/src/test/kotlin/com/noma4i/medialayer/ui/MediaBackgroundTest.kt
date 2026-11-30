@@ -68,7 +68,7 @@ class MediaBackgroundTest {
     org.robolectric.shadows.ShadowLog.setLoggable(MediaTrace.TAG, android.util.Log.VERBOSE)
     MediaTrace.install()
     rule.setContent { MediaLayerProvider(CompletableDeferred(layer), loader, slots.players) { MediaImage(Backdrop(url), Modifier.size(50.dp)) } }
-    until({ looper.idle() }) { started.get() == 1 }
+    until({ looper.idle() }) { started.get() == 1 && claims() == listOf("visible:$url:true") }
 
     rule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
     until { cancelled.get() == 1 && claims().lastOrNull() == "visible:$url:false" }
