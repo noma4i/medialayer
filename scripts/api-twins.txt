@@ -112,3 +112,4 @@ swift:MediaVideoProgress | platform idiom | SwiftUI wrapper for the video playhe
 kotlin:com/noma4i/medialayer/ui/PlayheadProgressKt.rememberPlayheadProgress | platform idiom | Compose state of the video playhead, Swift has MediaVideoProgress
 swift:MediaTakeProgress | platform idiom | SwiftUI wrapper for the take progress
 kotlin:com/noma4i/medialayer/ui/PlayheadProgressKt.rememberTakeProgress | platform idiom | Compose state of the take progress, Swift has MediaTakeProgress
+kotlin:com/noma4i/medialayer/ui/CameraPreviewMode | platform idiom | PreviewView picks TextureView or SurfaceView; the iOS preview layer is always composited by Core Animation
