@@ -696,7 +696,9 @@ class MediaCameraTest {
     ready(rig)
     rig.camera.startRecording()
     val recorded = rig.backend.recordingFile!!
+    rig.backend.holdStops = true
     val stopping = async(Dispatchers.Default) { runCatching { rig.camera.stopRecording() } }
+    eventually("the stop waits for its finalize") { rig.backend.heldStops.isNotEmpty() }
     rig.detach()
     eventually("unbound") { rig.backend.count("unbind") == 1 && rig.counters.released.get() == 1 }
     assertFalse(recorded.exists())
