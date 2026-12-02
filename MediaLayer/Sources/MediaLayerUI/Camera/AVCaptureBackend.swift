@@ -202,10 +202,12 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
     queue.async {
       let id = ObjectIdentifier(layer)
       self.previews[id] = nil
-      guard let link = self.previewLinks.removeValue(forKey: id) else { return }
-      self.session.beginConfiguration()
-      self.session.removeConnection(link)
-      self.session.commitConfiguration()
+      if let link = self.previewLinks.removeValue(forKey: id) {
+        self.session.beginConfiguration()
+        self.session.removeConnection(link)
+        self.session.commitConfiguration()
+      }
+      layer.session = nil // a layer that still holds the session configures it on the thread that releases it
     }
   }
 

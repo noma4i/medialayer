@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Releasing the camera preview no longer crashes the capture session on iOS.
+
 ## 3.61.1 - 2026-12-02
 
 ### Fixed

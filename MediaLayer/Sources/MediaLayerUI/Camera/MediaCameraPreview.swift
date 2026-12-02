@@ -6,11 +6,14 @@ import UIKit
 
 final class CameraPreviewLayer: AVCaptureVideoPreviewLayer {
   private(set) var sessionJoinsOnMain = 0
+  private(set) var sessionLeavesOnMain = 0
 
   override var session: AVCaptureSession? {
     get { super.session }
     set {
-      if Thread.isMainThread, newValue != nil { sessionJoinsOnMain += 1 }
+      if Thread.isMainThread {
+        if newValue != nil { sessionJoinsOnMain += 1 } else if super.session != nil { sessionLeavesOnMain += 1 }
+      }
       super.session = newValue
     }
   }

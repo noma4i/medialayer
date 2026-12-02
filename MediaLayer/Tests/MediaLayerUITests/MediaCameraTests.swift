@@ -856,6 +856,17 @@ struct MediaCameraTests {
     #expect(rig.backend.mainThreadCalls == 0)
   }
 
+  @Test @MainActor
+  func inv_capture_92_a_preview_layer_leaves_the_session_on_the_backend_queue() async throws {
+    let backend = AVCaptureBackend()
+    let layer = CameraPreviewLayer()
+    backend.attachPreviewLayer(layer)
+    backend.detachPreviewLayer(layer)
+    await withCheckedContinuation { continuation in backend.unbind { continuation.resume() } }
+    #expect(layer.session == nil)
+    #expect(layer.sessionLeavesOnMain == 0)
+  }
+
   @Test
   func inv_capture_24_a_camera_that_the_app_lets_go_releases_the_session() async throws {
     let backend: FakeBackend
