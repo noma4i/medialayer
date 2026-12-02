@@ -162,3 +162,34 @@ pub fn heif(spec: &Heif) -> Vec<u8> {
     bytes.extend(meta);
     bytes
 }
+
+pub fn jpeg_behind_app_segments(width: u16, height: u16, orientation: u16, app_segments: usize) -> Vec<u8> {
+    let mut bytes = vec![0xff, 0xd8];
+    bytes.extend(exif(orientation, true));
+    for _ in 0..app_segments {
+        bytes.extend(segment(0xe5, &vec![7; 65533]));
+    }
+    let mut frame = vec![8];
+    frame.extend(height.to_be_bytes());
+    frame.extend(width.to_be_bytes());
+    frame.extend([1, 1, 0x11, 0]);
+    bytes.extend(segment(0xc0, &frame));
+    bytes
+}
+
+pub fn jpeg_without_frame(app_segments: usize) -> Vec<u8> {
+    let mut bytes = vec![0xff, 0xd8];
+    for _ in 0..app_segments {
+        bytes.extend(segment(0xe5, &vec![7; 65533]));
+    }
+    bytes
+}
+
+pub fn heif_behind_mdat(spec: &Heif, mdat_bytes: usize) -> Vec<u8> {
+    let whole = heif(spec);
+    let ftyp = u32::from_be_bytes([whole[0], whole[1], whole[2], whole[3]]) as usize;
+    let mut bytes = whole[..ftyp].to_vec();
+    bytes.extend(boxed(b"mdat", &vec![9; mdat_bytes]));
+    bytes.extend(&whole[ftyp..]);
+    bytes
+}

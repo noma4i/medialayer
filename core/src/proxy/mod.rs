@@ -278,6 +278,15 @@ impl Proxy {
         None
     }
 
+    pub async fn read_stored_range(&self, url: &str, headers: &HashMap<String, String>, block: Option<u64>, from: u64, len: u64) -> Option<Vec<u8>> {
+        let key = self.key_for(url, headers);
+        let stored = block.map_or(key.clone(), |index| route::block_key(&key, index));
+        let length = self.inner.store.len(&stored).await?;
+        let wanted = len.min(length.saturating_sub(from));
+        let _held = self.inner.buffers().reserve_exact(wanted as usize).await.ok()?;
+        self.inner.store.get_range(&stored, from, wanted).await
+    }
+
     pub async fn playlist_plan(&self, url: &str, headers: &HashMap<String, String>) -> Option<Arc<StoredPlaylist>> {
         self.inner.stored_plan(url, &self.key_for(url, headers)).await.ok().flatten()
     }

@@ -67,3 +67,60 @@ fn inv_image_42_real_heic_files_give_the_displayed_size() {
     assert_eq!(parse(include_bytes!("testdata/photo.heic")), size(3000, 4000));
     assert_eq!(parse(include_bytes!("testdata/corners.heic")), size(80, 120));
 }
+
+const HEAD: usize = 1024 * 1024;
+
+fn reach(bytes: &[u8]) -> Option<ImageSize> {
+    let mut found = probe(&bytes[..HEAD.min(bytes.len())]);
+    for _ in 0..8 {
+        let Probe::Resume(at) = found else { break };
+        let from = at.offset() as usize;
+        found = resume(&at, &bytes[from.min(bytes.len())..(from + HEAD).min(bytes.len())]);
+    }
+    match found {
+        Probe::Size(size) => Some(size),
+        _ => None,
+    }
+}
+
+#[test]
+fn inv_image_47_a_jpeg_frame_header_past_the_head_is_found_by_segment_lengths_with_the_exif_turn() {
+    let bytes = jpeg_behind_app_segments(4000, 3000, 6, 20);
+    assert!(bytes.len() > HEAD);
+    let Probe::Resume(at) = probe(&bytes[..HEAD]) else { panic!("the head holds no frame header") };
+    assert!(at.offset() > HEAD as u64 - 65_536 && (at.offset() as usize) < bytes.len());
+    let window = &bytes[at.offset() as usize..(at.offset() as usize + HEAD).min(bytes.len())];
+    assert_eq!(resume(&at, window), Probe::Size(ImageSize { width: 3000, height: 4000 }));
+    assert_eq!(parse(&bytes[..HEAD]), None);
+    assert_eq!(parse(&bytes), size(3000, 4000));
+    assert_eq!(reach(&jpeg_behind_app_segments(4000, 3000, 1, 20)), size(4000, 3000));
+}
+
+#[test]
+fn inv_image_47_a_heif_meta_box_past_the_head_is_found_by_the_box_lengths() {
+    let bytes = heif_behind_mdat(&Heif { turn: Some(1), ..heif_default() }, 2 * HEAD);
+    let Probe::Resume(at) = probe(&bytes[..HEAD]) else { panic!("the head holds no meta box") };
+    let ftyp = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+    assert_eq!(at.offset() as usize, ftyp + 8 + 2 * HEAD, "the mdat is skipped by its size");
+    let window = &bytes[at.offset() as usize..];
+    assert_eq!(resume(&at, window), Probe::Size(ImageSize { width: 3000, height: 4000 }));
+    assert_eq!(reach(&bytes), size(3000, 4000));
+}
+
+#[test]
+fn inv_image_47_a_cut_window_gives_unknown_or_resume_and_never_panics_or_loops() {
+    let jpeg_bytes = jpeg_behind_app_segments(4000, 3000, 6, 20);
+    let heif_bytes = heif_behind_mdat(&heif_default(), 2 * HEAD);
+    for (bytes, first) in [(&jpeg_bytes, probe(&jpeg_bytes[..HEAD])), (&heif_bytes, probe(&heif_bytes[..HEAD]))] {
+        let Probe::Resume(at) = first else { panic!("no resume") };
+        let from = at.offset() as usize;
+        for length in (0..=bytes.len() - from).step_by(997).chain([0, 1, 2, 3, 7, 8, 9, 15, 16, 17]) {
+            let window = &bytes[from..from + length.min(bytes.len() - from)];
+            if let Probe::Resume(next) = resume(&at, window) {
+                assert!(next.offset() > at.offset(), "{length}: the window did not advance");
+            }
+        }
+        assert_eq!(resume(&at, &[]), Probe::Unknown);
+    }
+    assert_eq!(reach(&jpeg_without_frame(330)), None);
+}

@@ -75,3 +75,50 @@ async fn inv_image_46_a_local_file_is_read_by_its_head_once_and_a_foreign_file_h
     assert!(matches!(routes.image_size("file:///missing/none.png", &HashMap::new()).await, Err(MediaError::Fetch { .. })));
     assert_eq!(rig.fetcher.calls(), 0);
 }
+
+fn big_jpeg() -> Vec<u8> {
+    crate::image_size::fixtures::jpeg_behind_app_segments(4000, 3000, 6, 20)
+}
+
+#[tokio::test]
+async fn inv_image_47_a_local_jpeg_with_its_frame_header_past_the_first_mebibyte_gives_the_turned_size() {
+    let rig = proxy_rig().await;
+    let routes = Routes::new(rig.proxy.clone(), Arc::new(rig.cache.clone()));
+    let dir = tempfile::tempdir().unwrap();
+    let photo = dir.path().join("big.jpg");
+    std::fs::write(&photo, big_jpeg()).unwrap();
+    let url = Url::from_file_path(&photo).unwrap().to_string();
+
+    assert_eq!(routes.image_size(&url, &HashMap::new()).await.unwrap(), Some(ImageSize { width: 3000, height: 4000 }));
+    assert_eq!(rig.fetcher.calls(), 0);
+}
+
+#[tokio::test]
+async fn inv_image_47_a_remote_jpeg_with_its_frame_header_past_the_first_mebibyte_fetches_block_0_and_block_1_only() {
+    let rig = proxy_rig().await;
+    let routes = Routes::new(rig.proxy.clone(), Arc::new(rig.cache.clone()));
+    let url = "https://cdn.test/big.jpg";
+    rig.fetcher.route(url, Script::ok(big_jpeg()).header("Content-Type", "image/jpeg"));
+
+    assert_eq!(routes.image_size(url, &HashMap::new()).await.unwrap(), Some(ImageSize { width: 3000, height: 4000 }));
+
+    let ranges: Vec<_> = rig.fetcher.requests().into_iter().map(|request| request.range).collect();
+    assert_eq!(ranges, vec![Some((0, Some(BLOCK - 1))), Some((BLOCK, Some(2 * BLOCK - 1)))], "requested ranges");
+    let calls = rig.fetcher.calls();
+    assert_eq!(routes.image_size(url, &HashMap::new()).await.unwrap(), Some(ImageSize { width: 3000, height: 4000 }));
+    assert_eq!(rig.fetcher.calls(), calls, "a repeat reached the network");
+}
+
+#[tokio::test]
+async fn inv_image_47_a_file_of_segments_without_a_frame_header_stops_at_the_read_cap_with_no_size() {
+    let rig = proxy_rig().await;
+    let routes = Routes::new(rig.proxy.clone(), Arc::new(rig.cache.clone()));
+    let url = "https://cdn.test/endless.jpg";
+    let bytes = crate::image_size::fixtures::jpeg_without_frame(330);
+    assert!(bytes.len() > 20 * BLOCK as usize);
+    rig.fetcher.route(url, Script::ok(bytes).header("Content-Type", "image/jpeg"));
+
+    assert_eq!(routes.image_size(url, &HashMap::new()).await.unwrap(), None);
+
+    assert!(rig.fetcher.bytes_served() <= 16 * BLOCK, "served {} bytes", rig.fetcher.bytes_served());
+}

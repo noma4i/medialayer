@@ -3,15 +3,17 @@ use super::ports::CacheControl;
 use super::source::{is_local_url, MediaItem, PlaybackRoute};
 use super::types::Kind;
 use crate::hls::is_manifest_url;
-use crate::image_size::{parse, ImageSize};
+use crate::image_size::{probe, resume, ImageSize, Probe};
 use crate::proxy::{block_key, BLOCK_SIZE, Playhead, Priority, Proxy, Readiness};
 use crate::session::RouteStaleness;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use url::Url;
 
 pub const SIZE_MEMO_ENTRIES: usize = 256;
+const SIZE_HOPS: usize = 8;
+const SIZE_READ_CAP: u64 = 16 * 1024 * 1024;
 
 #[derive(Default)]
 struct SizeMemo {
@@ -176,13 +178,50 @@ impl Routes {
         } else {
             self.network_head(url, headers).await?
         };
-        let size = parse(&head);
+        let size = self.reach_size(url, headers, local, &head).await?;
         if let Some(size) = size {
             if local || !self.cache.set_image_size(&stored, size) {
                 locked(&self.sizes).insert(key, size);
             }
         }
         Ok(size)
+    }
+
+    async fn reach_size(&self, url: &str, headers: &HashMap<String, String>, local: bool, head: &[u8]) -> Result<Option<ImageSize>, MediaError> {
+        let mut found = probe(head);
+        let mut ended = (head.len() as u64) < BLOCK_SIZE;
+        let mut read = 0;
+        for _ in 0..SIZE_HOPS {
+            let Probe::Resume(at) = found else { break };
+            if ended || read + BLOCK_SIZE > SIZE_READ_CAP {
+                break;
+            }
+            let window = if local {
+                read_local_range(url, at.offset(), BLOCK_SIZE).await?
+            } else {
+                self.network_window(url, headers, at.offset()).await.unwrap_or_default()
+            };
+            read += BLOCK_SIZE;
+            ended = (window.len() as u64) < BLOCK_SIZE;
+            found = resume(&at, &window);
+        }
+        Ok(match found {
+            Probe::Size(size) => Some(size),
+            _ => None,
+        })
+    }
+
+    async fn network_window(&self, url: &str, headers: &HashMap<String, String>, offset: u64) -> Option<Vec<u8>> {
+        if let Some(window) = self.proxy.read_stored_range(url, headers, None, offset, BLOCK_SIZE).await {
+            return Some(window);
+        }
+        let (block, rest) = (offset / BLOCK_SIZE, offset % BLOCK_SIZE);
+        self.proxy.fetch_block_into_store(url, block, headers, Priority::Image).await.ok()?;
+        let mut window = self.proxy.read_stored_range(url, headers, Some(block), rest, BLOCK_SIZE).await?;
+        if rest > 0 && window.len() as u64 == BLOCK_SIZE - rest && self.proxy.fetch_block_into_store(url, block + 1, headers, Priority::Image).await.is_ok() {
+            window.extend(self.proxy.read_stored_range(url, headers, Some(block + 1), 0, rest).await.unwrap_or_default());
+        }
+        Some(window)
     }
 
     fn known_size(&self, key: &str) -> Option<ImageSize> {
@@ -229,6 +268,15 @@ async fn open_local(url: &str) -> Result<tokio::fs::File, MediaError> {
 async fn read_local_head(url: &str, length: u64) -> Result<Vec<u8>, MediaError> {
     let mut bytes = Vec::new();
     open_local(url).await?.take(length).read_to_end(&mut bytes).await.map_err(|error| MediaError::Fetch { detail: error.to_string() })?;
+    Ok(bytes)
+}
+
+async fn read_local_range(url: &str, from: u64, length: u64) -> Result<Vec<u8>, MediaError> {
+    let failed = |error: std::io::Error| MediaError::Fetch { detail: error.to_string() };
+    let mut file = open_local(url).await?;
+    file.seek(std::io::SeekFrom::Start(from)).await.map_err(failed)?;
+    let mut bytes = Vec::new();
+    file.take(length).read_to_end(&mut bytes).await.map_err(failed)?;
     Ok(bytes)
 }
 
