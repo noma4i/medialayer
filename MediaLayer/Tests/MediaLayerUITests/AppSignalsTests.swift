@@ -214,6 +214,7 @@ extension GlobalMedia {
       await eventually("live") { states.last == .live }
       app.session.failSpeaker(refusedApply(7, domain: "speaker"))
       call.setSpeaker(true)
+      await eventually("speaker failure") { failures.values.count >= 1 }
       call.end()
       app.session.failApply(.playAndRecord, refusedApply(9, domain: "session"))
       let recorder = MediaVoiceRecorder(capture: WritingCapture(), maxDurationMs: 60_000)
