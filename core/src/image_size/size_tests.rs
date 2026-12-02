@@ -84,7 +84,7 @@ fn reach(bytes: &[u8]) -> Option<ImageSize> {
 }
 
 #[test]
-fn inv_image_47_a_jpeg_frame_header_past_the_head_is_found_by_segment_lengths_with_the_exif_turn() {
+fn inv_image_121_a_jpeg_frame_header_past_the_head_is_found_by_segment_lengths_with_the_exif_turn() {
     let bytes = jpeg_behind_app_segments(4000, 3000, 6, 20);
     assert!(bytes.len() > HEAD);
     let Probe::Resume(at) = probe(&bytes[..HEAD]) else { panic!("the head holds no frame header") };
@@ -97,7 +97,7 @@ fn inv_image_47_a_jpeg_frame_header_past_the_head_is_found_by_segment_lengths_wi
 }
 
 #[test]
-fn inv_image_47_a_heif_meta_box_past_the_head_is_found_by_the_box_lengths() {
+fn inv_image_121_a_heif_meta_box_past_the_head_is_found_by_the_box_lengths() {
     let bytes = heif_behind_mdat(&Heif { turn: Some(1), ..heif_default() }, 2 * HEAD);
     let Probe::Resume(at) = probe(&bytes[..HEAD]) else { panic!("the head holds no meta box") };
     let ftyp = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
@@ -108,7 +108,7 @@ fn inv_image_47_a_heif_meta_box_past_the_head_is_found_by_the_box_lengths() {
 }
 
 #[test]
-fn inv_image_47_a_cut_window_gives_unknown_or_resume_and_never_panics_or_loops() {
+fn inv_image_121_a_cut_window_gives_unknown_or_resume_and_never_panics_or_loops() {
     let jpeg_bytes = jpeg_behind_app_segments(4000, 3000, 6, 20);
     let heif_bytes = heif_behind_mdat(&heif_default(), 2 * HEAD);
     for (bytes, first) in [(&jpeg_bytes, probe(&jpeg_bytes[..HEAD])), (&heif_bytes, probe(&heif_bytes[..HEAD]))] {

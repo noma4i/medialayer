@@ -81,7 +81,7 @@ fn big_jpeg() -> Vec<u8> {
 }
 
 #[tokio::test]
-async fn inv_image_47_a_local_jpeg_with_its_frame_header_past_the_first_mebibyte_gives_the_turned_size() {
+async fn inv_image_121_a_local_jpeg_with_its_frame_header_past_the_first_mebibyte_gives_the_turned_size() {
     let rig = proxy_rig().await;
     let routes = Routes::new(rig.proxy.clone(), Arc::new(rig.cache.clone()));
     let dir = tempfile::tempdir().unwrap();
@@ -94,7 +94,7 @@ async fn inv_image_47_a_local_jpeg_with_its_frame_header_past_the_first_mebibyte
 }
 
 #[tokio::test]
-async fn inv_image_47_a_remote_jpeg_with_its_frame_header_past_the_first_mebibyte_fetches_block_0_and_block_1_only() {
+async fn inv_image_121_a_remote_jpeg_with_its_frame_header_past_the_first_mebibyte_fetches_block_0_and_block_1_only() {
     let rig = proxy_rig().await;
     let routes = Routes::new(rig.proxy.clone(), Arc::new(rig.cache.clone()));
     let url = "https://cdn.test/big.jpg";
@@ -110,7 +110,7 @@ async fn inv_image_47_a_remote_jpeg_with_its_frame_header_past_the_first_mebibyt
 }
 
 #[tokio::test]
-async fn inv_image_47_a_file_of_segments_without_a_frame_header_stops_at_the_read_cap_with_no_size() {
+async fn inv_image_121_a_file_of_segments_without_a_frame_header_stops_at_the_read_cap_with_no_size() {
     let rig = proxy_rig().await;
     let routes = Routes::new(rig.proxy.clone(), Arc::new(rig.cache.clone()));
     let url = "https://cdn.test/endless.jpg";

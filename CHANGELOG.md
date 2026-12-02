@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `imageSize` reads the pixel size of HEIF (HEIC, AVIF) images, turned by `irot`.
+- `imageSize` finds the JPEG frame header or the HEIF `meta` box past the first 1 MiB, reading on by segment and box lengths up to 16 MiB.
+
 ## 3.61.0 - 2026-12-01
 
 ### Added
