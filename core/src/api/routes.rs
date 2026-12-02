@@ -3,7 +3,7 @@ use super::ports::CacheControl;
 use super::source::{is_local_url, MediaItem, PlaybackRoute};
 use super::types::Kind;
 use crate::hls::is_manifest_url;
-use crate::image_size::{probe, resume, ImageSize, Probe};
+use crate::image_size::{probe, resume, ImageSize, SizeProbe};
 use crate::proxy::{block_key, BLOCK_SIZE, Playhead, Priority, Proxy, Readiness};
 use crate::session::RouteStaleness;
 use std::collections::{HashMap, VecDeque};
@@ -192,7 +192,7 @@ impl Routes {
         let mut ended = (head.len() as u64) < BLOCK_SIZE;
         let mut read = 0;
         for _ in 0..SIZE_HOPS {
-            let Probe::Resume(at) = found else { break };
+            let SizeProbe::SizeResume(at) = found else { break };
             if ended || read + BLOCK_SIZE > SIZE_READ_CAP {
                 break;
             }
@@ -206,7 +206,7 @@ impl Routes {
             found = resume(&at, &window);
         }
         Ok(match found {
-            Probe::Size(size) => Some(size),
+            SizeProbe::Size(size) => Some(size),
             _ => None,
         })
     }

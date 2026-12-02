@@ -3,7 +3,7 @@ mod exif;
 pub(crate) mod fixtures;
 mod parse;
 
-pub use parse::{parse, probe, resume, Probe, Resume};
+pub use parse::{parse, probe, resume, SizeProbe, SizeResume};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct ImageSize {

@@ -8,65 +8,65 @@ enum Format {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Resume {
+pub struct SizeResume {
     format: Format,
     offset: u64,
     turn: u16,
 }
 
-impl Resume {
+impl SizeResume {
     pub fn offset(&self) -> u64 {
         self.offset
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Probe {
+pub enum SizeProbe {
     Size(ImageSize),
-    Resume(Resume),
+    SizeResume(SizeResume),
     Unknown,
 }
 
 pub fn parse(bytes: &[u8]) -> Option<ImageSize> {
     match probe(bytes) {
-        Probe::Size(size) => Some(size),
+        SizeProbe::Size(size) => Some(size),
         _ => None,
     }
 }
 
-pub fn probe(head: &[u8]) -> Probe {
+pub fn probe(head: &[u8]) -> SizeProbe {
     let found = match head {
         [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, ..] => png(head).into(),
         [b'G', b'I', b'F', b'8', ..] => gif(head).into(),
         [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => webp(head).into(),
         [0xff, 0xd8, ..] => jpeg_scan(head, 0, 2, 1),
         [_, _, _, _, b'f', b't', b'y', b'p', ..] => heif(head),
-        _ => Probe::Unknown,
+        _ => SizeProbe::Unknown,
     };
     valid(found)
 }
 
-pub fn resume(at: &Resume, window: &[u8]) -> Probe {
+pub fn resume(at: &SizeResume, window: &[u8]) -> SizeProbe {
     let found = match at.format {
         Format::Jpeg => jpeg_scan(window, at.offset, 0, at.turn),
         Format::Heif => heif_walk(window, at.offset, 0),
     };
     match valid(found) {
-        Probe::Resume(next) if next.offset <= at.offset => Probe::Unknown,
+        SizeProbe::SizeResume(next) if next.offset <= at.offset => SizeProbe::Unknown,
         other => other,
     }
 }
 
-fn valid(found: Probe) -> Probe {
+fn valid(found: SizeProbe) -> SizeProbe {
     match found {
-        Probe::Size(size) if size.width == 0 || size.height == 0 => Probe::Unknown,
+        SizeProbe::Size(size) if size.width == 0 || size.height == 0 => SizeProbe::Unknown,
         other => other,
     }
 }
 
-impl From<Option<ImageSize>> for Probe {
-    fn from(size: Option<ImageSize>) -> Probe {
-        size.map_or(Probe::Unknown, Probe::Size)
+impl From<Option<ImageSize>> for SizeProbe {
+    fn from(size: Option<ImageSize>) -> SizeProbe {
+        size.map_or(SizeProbe::Unknown, SizeProbe::Size)
     }
 }
 
@@ -108,36 +108,36 @@ fn webp(bytes: &[u8]) -> Option<ImageSize> {
     }
 }
 
-fn jpeg_scan(bytes: &[u8], base: u64, from: usize, turn: u16) -> Probe {
+fn jpeg_scan(bytes: &[u8], base: u64, from: usize, turn: u16) -> SizeProbe {
     let (mut at, mut turn) = (from, turn);
     loop {
         while bytes.get(at).is_some_and(|byte| *byte != 0xff) { at += 1; }
         let start = at;
-        let again = |turn: u16| Probe::Resume(Resume { format: Format::Jpeg, offset: base + start as u64, turn });
+        let again = |turn: u16| SizeProbe::SizeResume(SizeResume { format: Format::Jpeg, offset: base + start as u64, turn });
         let mut marker_at = at + 1;
         while bytes.get(marker_at) == Some(&0xff) { marker_at += 1; }
         let Some(&marker) = bytes.get(marker_at) else { return again(turn) };
         at = marker_at + 1;
         match marker {
             0x01 | 0xd0..=0xd7 => continue,
-            0xd9 | 0xda => return Probe::Unknown,
+            0xd9 | 0xda => return SizeProbe::Unknown,
             _ => {}
         }
         let Some(length) = bytes.get(at..at + 2).map(|pair| usize::from(u16::from_be_bytes([pair[0], pair[1]]))) else { return again(turn) };
         if length < 2 {
-            return Probe::Unknown;
+            return SizeProbe::Unknown;
         }
         let frame = matches!(marker, 0xc0..=0xcf) && !matches!(marker, 0xc4 | 0xc8 | 0xcc);
         let wanted = frame || (marker == 0xe1 && turn == 1);
         let Some(segment) = bytes.get(at + 2..at + length) else {
-            return if wanted { again(turn) } else { Probe::Resume(Resume { format: Format::Jpeg, offset: base + (at + length) as u64, turn }) };
+            return if wanted { again(turn) } else { SizeProbe::SizeResume(SizeResume { format: Format::Jpeg, offset: base + (at + length) as u64, turn }) };
         };
         if marker == 0xe1 && turn == 1 {
             turn = orientation(segment);
         } else if frame {
-            let (Some(height), Some(width)) = (segment.get(1..3), segment.get(3..5)) else { return Probe::Unknown };
+            let (Some(height), Some(width)) = (segment.get(1..3), segment.get(3..5)) else { return SizeProbe::Unknown };
             let size = ImageSize { height: u32::from(u16::from_be_bytes([height[0], height[1]])), width: u32::from(u16::from_be_bytes([width[0], width[1]])) };
-            return Probe::Size(if turns_quarter(turn) { size.swapped() } else { size });
+            return SizeProbe::Size(if turns_quarter(turn) { size.swapped() } else { size });
         }
         at += length;
     }
@@ -173,21 +173,21 @@ fn children(bytes: &[u8], from: usize, to: usize) -> impl Iterator<Item = Boxed<
     })
 }
 
-fn heif(bytes: &[u8]) -> Probe {
-    let Some(ftyp) = boxed(bytes, 0, bytes.len()) else { return Probe::Unknown };
-    let Some(brands) = bytes.get(ftyp.body..ftyp.end) else { return Probe::Unknown };
+fn heif(bytes: &[u8]) -> SizeProbe {
+    let Some(ftyp) = boxed(bytes, 0, bytes.len()) else { return SizeProbe::Unknown };
+    let Some(brands) = bytes.get(ftyp.body..ftyp.end) else { return SizeProbe::Unknown };
     let known = |brand: &[u8]| HEIF_BRANDS.iter().any(|item| item.as_slice() == brand);
     let listed = brands.get(0..4).is_some_and(known) || brands.get(8..).is_some_and(|rest| rest.as_chunks::<4>().0.iter().any(|brand| known(brand)));
     if !listed {
-        return Probe::Unknown;
+        return SizeProbe::Unknown;
     }
     heif_walk(bytes, 0, ftyp.end)
 }
 
-fn heif_walk(bytes: &[u8], base: u64, from: usize) -> Probe {
+fn heif_walk(bytes: &[u8], base: u64, from: usize) -> SizeProbe {
     let mut at = from;
     loop {
-        let again = |offset: u64| Probe::Resume(Resume { format: Format::Heif, offset, turn: 0 });
+        let again = |offset: u64| SizeProbe::SizeResume(SizeResume { format: Format::Heif, offset, turn: 0 });
         let (Some(size), Some(kind)) = (be32(bytes, at), bytes.get(at + 4..at + 8)) else { return again(base + at as u64) };
         let (header, total) = match size {
             0 => (8, (bytes.len() - at) as u64),
@@ -197,7 +197,7 @@ fn heif_walk(bytes: &[u8], base: u64, from: usize) -> Probe {
             },
             _ => (8, u64::from(size)),
         };
-        let Some(end) = (at as u64).checked_add(total).filter(|_| total >= header as u64) else { return Probe::Unknown };
+        let Some(end) = (at as u64).checked_add(total).filter(|_| total >= header as u64) else { return SizeProbe::Unknown };
         if kind != b"meta" {
             if end >= bytes.len() as u64 {
                 return again(base.saturating_add(end));
