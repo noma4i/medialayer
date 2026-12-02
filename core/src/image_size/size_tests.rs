@@ -34,3 +34,36 @@ fn inv_image_42_a_cut_or_foreign_head_gives_no_size() {
     assert_eq!(ImageSize::decode("7x"), None);
     assert_eq!(ImageSize::decode("0x9"), None);
 }
+
+#[test]
+fn inv_image_42_the_head_of_heif_gives_the_primary_item_size_with_the_irot_turn() {
+    let plain = heif_default();
+    assert_eq!(parse(&heif(&plain)), size(4000, 3000));
+    assert_eq!(parse(&heif(&Heif { turn: Some(0), ..heif_default() })), size(4000, 3000));
+    assert_eq!(parse(&heif(&Heif { turn: Some(1), ..heif_default() })), size(3000, 4000));
+    assert_eq!(parse(&heif(&Heif { turn: Some(2), ..heif_default() })), size(4000, 3000));
+    assert_eq!(parse(&heif(&Heif { turn: Some(3), ..heif_default() })), size(3000, 4000));
+    assert_eq!(parse(&heif(&Heif { major: b"avif", compatible: &[], ..heif_default() })), size(4000, 3000));
+    assert_eq!(parse(&heif(&Heif { major: b"abcd", compatible: &[b"zzzz", b"mif1"], ..heif_default() })), size(4000, 3000));
+    assert_eq!(parse(&heif(&Heif { major: b"abcd", compatible: &[b"zzzz"], ..heif_default() })), None);
+    assert_eq!(parse(&heif(&Heif { wide: true, turn: Some(1), ..heif_default() })), size(3000, 4000));
+    assert_eq!(parse(&heif(&Heif { big_box: true, ..heif_default() })), size(4000, 3000));
+    assert_eq!(parse(&heif(&Heif { open_ended: true, ..heif_default() })), size(4000, 3000));
+    assert_eq!(parse(&heif(&Heif { empty_link: true, turn: Some(1), ..heif_default() })), size(3000, 4000));
+}
+
+#[test]
+fn inv_image_42_a_cut_heif_head_gives_no_size_and_never_panics() {
+    let full = heif(&Heif { turn: Some(1), ..heif_default() });
+    let first = (0..=full.len()).find(|length| parse(&full[..*length]).is_some()).expect("the full head parses");
+    for length in 0..first {
+        assert_eq!(parse(&full[..length]), None, "{length} of {first} bytes");
+    }
+    assert_eq!(parse(&full), size(3000, 4000));
+}
+
+#[test]
+fn inv_image_42_real_heic_files_give_the_displayed_size() {
+    assert_eq!(parse(include_bytes!("testdata/photo.heic")), size(3000, 4000));
+    assert_eq!(parse(include_bytes!("testdata/corners.heic")), size(80, 120));
+}

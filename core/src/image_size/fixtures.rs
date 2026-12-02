@@ -83,3 +83,82 @@ pub fn padded(mut head: Vec<u8>, length: usize) -> Vec<u8> {
     head.resize(length, 0);
     head
 }
+
+pub struct Heif {
+    pub major: &'static [u8; 4],
+    pub compatible: &'static [&'static [u8; 4]],
+    pub width: u32,
+    pub height: u32,
+    pub turn: Option<u8>,
+    pub wide: bool,
+    pub big_box: bool,
+    pub open_ended: bool,
+    pub empty_link: bool,
+}
+
+pub fn heif_default() -> Heif {
+    Heif { major: b"heic", compatible: &[b"mif1"], width: 4000, height: 3000, turn: None, wide: false, big_box: false, open_ended: false, empty_link: false }
+}
+
+fn boxed(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    let mut bytes = ((body.len() + 8) as u32).to_be_bytes().to_vec();
+    bytes.extend(kind);
+    bytes.extend(body);
+    bytes
+}
+
+fn ispe(width: u32, height: u32) -> Vec<u8> {
+    let mut body = vec![0; 4];
+    body.extend(width.to_be_bytes());
+    body.extend(height.to_be_bytes());
+    boxed(b"ispe", &body)
+}
+
+pub fn heif(spec: &Heif) -> Vec<u8> {
+    let mut brands = spec.major.to_vec();
+    brands.extend([0; 4]);
+    brands.extend(spec.compatible.iter().flat_map(|brand| brand.iter().copied()));
+    let mut bytes = boxed(b"ftyp", &brands);
+    let mut ipco = ispe(999, 1);
+    ipco.extend(ispe(spec.width, spec.height));
+    if let Some(turn) = spec.turn {
+        ipco.extend(boxed(b"irot", &[turn | 0xfc]));
+    }
+    let mut links: Vec<u8> = if spec.turn.is_some() { vec![2, 3] } else { vec![2] };
+    if spec.empty_link {
+        links.insert(0, 0);
+    }
+    let mut ipma = vec![0, 0, 0, spec.wide as u8, 0, 0, 0, 2];
+    let item = |id: u16, indices: &[u8]| {
+        let mut entry = id.to_be_bytes().to_vec();
+        entry.push(indices.len() as u8);
+        for index in indices {
+            if spec.wide {
+                entry.extend(u16::from(*index).to_be_bytes());
+            } else {
+                entry.push(*index);
+            }
+        }
+        entry
+    };
+    ipma.extend(item(1, &[1]));
+    ipma.extend(item(2, &links));
+    let mut iprp = boxed(b"ipco", &ipco);
+    iprp.extend(boxed(b"ipma", &ipma));
+    let mut meta = vec![0; 4];
+    meta.extend(boxed(b"pitm", &[0, 0, 0, 0, 0, 2]));
+    meta.extend(boxed(b"iprp", &iprp));
+    if spec.big_box {
+        bytes.extend(1u32.to_be_bytes());
+        bytes.extend(b"meta");
+        bytes.extend((meta.len() as u64 + 16).to_be_bytes());
+    } else if spec.open_ended {
+        bytes.extend(0u32.to_be_bytes());
+        bytes.extend(b"meta");
+    } else {
+        bytes.extend(((meta.len() + 8) as u32).to_be_bytes());
+        bytes.extend(b"meta");
+    }
+    bytes.extend(meta);
+    bytes
+}

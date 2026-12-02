@@ -195,7 +195,7 @@ val opens = item.canOpen
 
 ## Image size
 
-`imageSize` answers the pixel size of an image before the app draws it, for a chat bubble or a placeholder frame. The core reads the size from the head of the file: PNG, GIF, WebP and JPEG, and a JPEG turned by EXIF orientation 5 to 8 reports the turned size. A `file://` source is read from its file. A remote source needs one `Range` request for its first 1 MiB (the first block of the cache) and never downloads the whole file; a file that is already stored is read from the cache. The answer is kept with the cache entry, survives a restart and leaves with the entry. A source without an entry keeps it in a bounded table of 256 answers. A repeat for the same source makes no network request. It returns `nil` (`null`) when the head holds no known image.
+`imageSize` answers the pixel size of an image before the app draws it, for a chat bubble or a placeholder frame. The core reads the size from the head of the file: PNG, GIF, WebP, JPEG and HEIF (HEIC, AVIF), and a JPEG turned by EXIF orientation 5 to 8 or a HEIF turned by `irot` 90 or 270 reports the turned size. A `file://` source is read from its file. A remote source needs one `Range` request for its first 1 MiB (the first block of the cache) and never downloads the whole file; a file that is already stored is read from the cache. The answer is kept with the cache entry, survives a restart and leaves with the entry. A source without an entry keeps it in a bounded table of 256 answers. A repeat for the same source makes no network request. It returns `nil` (`null`) when the head holds no known image.
 
 ### Swift
 
