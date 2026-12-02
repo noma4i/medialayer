@@ -116,6 +116,26 @@ class MediaComposeTest {
   }
 
   @Test
+  fun inv_playback_19_a_video_mounted_playing_declares_one_start_and_a_later_play_declares_the_next() {
+    var playing by mutableStateOf(true)
+    rule.setContent {
+      MediaLayerProvider(CompletableDeferred(layer), loader, slots.players) {
+        MediaVideo(Clip("https://o.test/a.mp4"), playing = playing, modifier = Modifier.size(10.dp))
+      }
+    }
+    val looper = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+    rule.waitUntil(COMPOSE_WAIT_MS) { looper.idle(); layer.declared.any { it.playing } }
+    rule.waitForIdle()
+    assertEquals(listOf(0uL), layer.declared.filter { it.playing }.map { it.playGeneration }.distinct())
+
+    playing = false
+    rule.waitUntil(COMPOSE_WAIT_MS) { looper.idle(); layer.declared.last().playing.not() }
+    playing = true
+    rule.waitUntil(COMPOSE_WAIT_MS) { looper.idle(); layer.declared.last().let { it.playing && it.playGeneration == 1uL } }
+    assertEquals(1uL, layer.declared.last().playGeneration)
+  }
+
+  @Test
   fun theAppWideMuteReachesTheCore() {
     rule.setContent { MediaLayerProvider(CompletableDeferred(layer), loader, slots.players) { } }
     settled()

@@ -100,6 +100,7 @@ private class RecordingPlace(private val layer: RecordingLayer, private val item
   override fun update(input: com.noma4i.medialayer.PlaceInput) {
     val before = last
     last = input
+    layer.declared.add(input)
     val url = item.url
     if (input.visible != before.visible) { layer.items.add(item); layer.calls.add("visible:$url:${input.visible}") }
     if (input.playing != before.playing || (input.playing && input.group != before.group)) {
@@ -146,6 +147,7 @@ internal class RecordingLayer(private val events: PlayerEvents = RecordingEvents
   private fun noteFfi(call: String) { noteMainThreadFfi(mainThreadFfi, call) }
   override fun cacheKey(url: String, headers: Map<String, String>): String { cacheKeyReads.incrementAndGet(); noteFfi("cacheKey"); return url }
   val calls = SignallingList<String>()
+  val declared = CopyOnWriteArrayList<com.noma4i.medialayer.PlaceInput>()
   val listeners = SignallingList<Pair<String, StateListener>>()
   var closed = false
   var image: ByteArray = ByteArray(0)

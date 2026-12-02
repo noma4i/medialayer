@@ -13,6 +13,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.drop
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -193,7 +195,8 @@ fun MediaVideo(
   val screen = rememberScreenVisibility(source.url)
   var view by remember(environment, source.url) { mutableStateOf<ViewHandle?>(null) }
   var generation by remember(environment, source.url) { mutableStateOf(0uL) }
-  LaunchedEffect(playing) { if (playing) generation++ }
+  val currentPlaying by rememberUpdatedState(playing)
+  LaunchedEffect(environment, source.url) { snapshotFlow { currentPlaying }.drop(1).collect { if (it) generation++ } }
   val state = rememberPlace(source, playing, muted, loop, peeking, screen.visible, group, viewToken = view?.token, playGeneration = generation, onPlayback = onPlaybackChange)
   val edges = remember(source.url) { VideoEdges() }
   val shownFrame = remember { ShownFrame() }
