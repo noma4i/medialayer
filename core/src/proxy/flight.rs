@@ -36,6 +36,7 @@ pub(super) enum FlightOutcome {
     Rejected(Arc<Rejection>),
     Unstorable,
     QueueFull,
+    Busy,
     Failed(String),
     Cancelled,
     StoredWhole,
@@ -93,6 +94,7 @@ impl Flight {
         let (stage, reason) = match outcome {
             FlightOutcome::Failed(message) => (FailureStage::Load, message.clone()),
             FlightOutcome::Rejected(rejection) => (FailureStage::Load, format!("origin answered status {}", rejection.status)),
+            FlightOutcome::Busy => (FailureStage::Load, super::BUSY_REASON.to_string()),
             FlightOutcome::Unstorable => (FailureStage::Store, "the cache refused the write".to_string()),
             _ => return None,
         };
@@ -252,7 +254,7 @@ pub(super) async fn download(inner: &ProxyShared, flight: &Arc<Flight>, headers:
             _ = wait_retired(inner, flight) => return FlightOutcome::Cancelled,
             _ = tokio::time::sleep_until(deadline) => {
                 crate::trace!("heal", "capacity permit-timeout");
-                return FlightOutcome::Rejected(Arc::new(Rejection { status: 503, content_type: None, body: Bytes::new() }));
+                return FlightOutcome::Busy;
             }
             _ = flight.promote.notified(), if priority.is_prefetch() => priority = priority.promoted(),
             permit = inner.gate(priority).acquire(priority) => match permit {

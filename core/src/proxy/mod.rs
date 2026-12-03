@@ -44,6 +44,7 @@ use tokio::sync::Notify;
 const FETCH_ATTEMPTS: usize = 3;
 const PING_REQUEST: &str = "GET /ping HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
 const PING_REPLY_LIMIT: u64 = 1024;
+const BUSY_REASON: &str = "the proxy found no free download slot in time";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum ImageOrigin {
@@ -84,6 +85,8 @@ pub enum ProxyError {
     StoreRefused,
     #[error("prefetch queue is full")]
     QueueFull,
+    #[error("{}", BUSY_REASON)]
+    Busy,
 }
 
 #[derive(Clone)]
@@ -483,6 +486,7 @@ impl Proxy {
                 FlightOutcome::Failed(message) => return Err(ProxyError::Fetch(message)),
                 FlightOutcome::Unstorable => return Err(ProxyError::StoreRefused),
                 FlightOutcome::QueueFull => return Err(ProxyError::QueueFull),
+                FlightOutcome::Busy => return Err(ProxyError::Busy),
                 FlightOutcome::Cancelled | FlightOutcome::Running => {}
             }
         }

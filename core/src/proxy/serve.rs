@@ -163,6 +163,7 @@ async fn playlist(inner: &Arc<ProxyShared>, target: &str, headers: Upstream, hea
         match subscription.wait_finished(None).await.outcome {
             FlightOutcome::Rejected(rejection) => return rejected(&rejection, head_only),
             FlightOutcome::Failed(message) => return text(502, &message),
+            FlightOutcome::Busy => return text(503, "busy"),
             FlightOutcome::Unstorable => return playlist_direct(inner, target, headers, head_only).await,
             _ => {}
         }
@@ -312,6 +313,7 @@ async fn flight_response(
     let head = match (progress.outcome, progress.head) {
         (FlightOutcome::Rejected(rejection), _) => return Step::Done(rejected(&rejection, head_only)),
         (FlightOutcome::Failed(message), _) => return Step::Done(text(502, &message)),
+        (FlightOutcome::Busy, _) => return Step::Done(text(503, "busy")),
         (FlightOutcome::Unstorable, _) => {
             return Step::Done(direct_response(inner, target, headers.clone(), range, head_only).await)
         }
