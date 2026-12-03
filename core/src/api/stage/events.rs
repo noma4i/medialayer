@@ -1,6 +1,5 @@
 use super::{LoadId, Stage, StageGuard, Work};
 use crate::api::slots::{SlotCall, SlotSample};
-use crate::api::types::MediaState;
 use crate::failures::{FailureStage, MediaFailure};
 use crate::proxy::Readiness;
 use crate::session::{Action, Event, Intent, Sample};
@@ -251,11 +250,11 @@ impl Stage {
     }
 
     pub(super) fn sync_foreground(&self) {
-        let playing = {
+        let busy = {
             let state = self.state();
-            state.election.active().and_then(|lease| state.keys_by_lease.get(&lease).cloned())
+            let playing = state.election.active().and_then(|lease| state.keys_by_lease.get(&lease));
+            playing.is_some_and(|key| state.shown.contains_key(key) && state.loaded.get(key).is_none_or(|loaded| loaded.ready_generation != Some(loaded.generation)))
         };
-        let busy = playing.is_some_and(|key| self.inner.places.state(&key) == MediaState::Loading);
         self.inner.prefetcher.set_foreground_busy(busy);
     }
 

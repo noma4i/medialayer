@@ -298,6 +298,28 @@ async fn inv_prefetch_21_the_window_prefetches_only_after_the_playing_item_has_i
 }
 
 #[tokio::test]
+async fn inv_prefetch_21_a_cached_playing_item_without_a_slot_ready_still_holds_the_prefetch() {
+    let rig = rig().await;
+    for page in 0..8 {
+        rig.fetcher.route(&url_of(page), Script::ok(vec![1; 2 * 1024 * 1024]));
+    }
+    rig.parts.cache.put(&cache_key(&url_of(0)), crate::cache::Kind::Stream, b"bytes").await.unwrap();
+    let stage = &rig.parts.stage;
+    stage.visible(video(&url_of(0)), true);
+    stage.set_playing(&url_of(0), true, &[]);
+    eventually(|| rig.parts.places.state(&url_of(0)) == MediaState::Ready).await;
+
+    stage.replace_window(0, videos(8));
+    assert_eq!(rig.parts.prefetcher.live_tasks(), 0);
+    assert_eq!((1..4).map(|page| rig.fetcher.calls_for(&url_of(page))).sum::<usize>(), 0);
+
+    eventually(|| rig.factory.slot_holding(&url_of(0)).is_some()).await;
+    stage.ready(rig.holder(&url_of(0)).0 as usize, stage.generation_at(rig.holder(&url_of(0)).0 as usize));
+
+    eventually_async(|| async { rig.parts.cache.contains(&format!("{}#0", url_of(2))).await }).await;
+}
+
+#[tokio::test]
 async fn inv_api_04_a_view_attaches_to_the_slot_that_holds_its_key_even_when_it_was_declared_before_the_load() {
     let rig = rig().await;
     let stage = &rig.parts.stage;
