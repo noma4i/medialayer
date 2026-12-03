@@ -13925,6 +13925,10 @@ public enum FailureStage: Equatable, Hashable {
      * The player gave up on a video or audio after its retries.
      */
     case play
+    /**
+     * The core recovered a visible item that was not Ready in time (heal pass); not a failure of the player.
+     */
+    case recovered
 
 
 
@@ -13952,6 +13956,8 @@ public struct FfiConverterTypeFailureStage: FfiConverterRustBuffer {
         
         case 3: return .play
         
+        case 4: return .recovered
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -13970,6 +13976,10 @@ public struct FfiConverterTypeFailureStage: FfiConverterRustBuffer {
         
         case .play:
             writeInt(&buf, Int32(3))
+        
+        
+        case .recovered:
+            writeInt(&buf, Int32(4))
         
         }
     }
