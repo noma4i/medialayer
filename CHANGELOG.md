@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.62.1 - 2026-12-03
+
+### Fixed
+
+- A proxy download slot timeout is reported as local capacity, not origin status 503.
+- An iOS deactivation after the media server died is not reported as a session failure.
+
 ## 3.62.0 - 2026-12-03
 
 ### Changed
