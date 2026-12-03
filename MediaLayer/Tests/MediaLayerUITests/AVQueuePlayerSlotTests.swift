@@ -3,6 +3,9 @@ import Foundation
 import MediaLayer
 import QuartzCore
 import Testing
+#if canImport(UIKit)
+import UIKit
+#endif
 @testable import MediaLayerUI
 
 @Suite(.serialized, .timeLimit(.minutes(1)))
@@ -226,6 +229,40 @@ struct AVQueuePlayerSlotTests {
     #expect(slot.player.isMuted)
     #expect(slot.player.volume == 1)
   }
+
+#if canImport(UIKit)
+  @Test
+  func inv_api_73_a_slot_reloaded_for_a_new_key_reports_no_frame_before_the_new_items_frame() async throws {
+    let server = try LocalHTTPServer()
+    try await server.start()
+    defer { server.stop() }
+    let log = PlayerEventLog()
+    let slot = await makeSlot(log)
+    let window = await MainActor.run { () -> UIWindow in
+      let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
+      window.rootViewController = UIViewController()
+      window.makeKeyAndVisible()
+      return window
+    }
+    let host = await MainActor.run { window.rootViewController!.view.layer }
+    await slot.load(key: "a", route: route(Self.silentClip), generation: 1)
+    await MainActor.run { slot.attach(to: host) }
+    await slot.play()
+    await log.wait(for: "visualReady")
+    #expect(log.generations("visualReady") == [1])
+
+    await slot.load(key: "b", route: route(server.url("/hang")), generation: 2)
+    await drainMain()
+
+    #expect(!log.generations("visualReady").contains(2))
+    #expect(slot.sample().frameRendered == false)
+
+    await slot.load(key: "c", route: route(Self.silentClip), generation: 3)
+    await eventually("visualReady for generation 3") { log.generations("visualReady").contains(3) }
+    #expect(slot.sample().frameRendered)
+    withExtendedLifetime(window) {}
+  }
+#endif
 
   @Test
   func routeHeadersReachTheOrigin() async throws {

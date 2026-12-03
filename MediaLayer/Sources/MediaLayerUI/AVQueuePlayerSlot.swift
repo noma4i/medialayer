@@ -117,6 +117,7 @@ public final class AVQueuePlayerSlot: NSObject, PlayerSlot, @unchecked Sendable 
   private var prerollRequested = false
   private var loadGeneration: UInt64 = 0
   private var visualReadySent = false
+  private var displayLeftByPreviousItem = false
   private var itemReady = false
   private var looping = false
   private var wantsPlay = false
@@ -412,10 +413,14 @@ public final class AVQueuePlayerSlot: NSObject, PlayerSlot, @unchecked Sendable 
     if resetState {
       itemReady = false
       visualReadySent = false
+      displayLeftByPreviousItem = layer.isReadyForDisplay
     }
     observations = [
       item.observe(\.status, options: [.initial]) { [weak self] item, _ in self?.onMain { [weak self] in self?.statusChanged(item, generation: generation) } },
-      layer.observe(\.isReadyForDisplay, options: [.initial]) { [weak self] _, _ in self?.onMain { [weak self] in self?.displayChanged(item, generation: generation) } }
+      layer.observe(\.isReadyForDisplay, options: [.initial]) { [weak self] layer, _ in
+        let ready = layer.isReadyForDisplay
+        self?.onMain { [weak self] in self?.displayChanged(item, generation: generation, ready: ready) }
+      }
     ]
     let center = NotificationCenter.default
     notificationTokens = [
@@ -497,8 +502,10 @@ public final class AVQueuePlayerSlot: NSObject, PlayerSlot, @unchecked Sendable 
     }
   }
 
-  private func displayChanged(_ shown: AVPlayerItem, generation: UInt64) {
-    guard shown === item, generation == loadGeneration, layer.isReadyForDisplay, !visualReadySent else { return }
+  private func displayChanged(_ shown: AVPlayerItem, generation: UInt64, ready: Bool) {
+    guard shown === item, generation == loadGeneration else { return }
+    if !ready { displayLeftByPreviousItem = false }
+    guard ready, !displayLeftByPreviousItem, !visualReadySent else { return }
     visualReadySent = true
     refreshSample()
     events.with { $0.visualReady(slot: id, generation: generation) }
@@ -578,7 +585,7 @@ public final class AVQueuePlayerSlot: NSObject, PlayerSlot, @unchecked Sendable 
       durationMs: duration,
       isLooping: looping,
       viewAttached: layer.superlayer != nil,
-      frameRendered: item != nil && layer.isReadyForDisplay
+      frameRendered: item != nil && visualReadySent
     )
     let rate = player.timeControlStatus == .playing ? Double(player.rate) : 0
     sampleLock.withLock {

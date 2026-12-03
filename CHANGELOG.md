@@ -5,6 +5,13 @@
 ### Changed
 
 - The playback recovery pass reports stage Recovered instead of a Play failure.
+- A Play failure reason carries the error domain and code on both platforms.
+
+### Fixed
+
+- A reused iOS player keeps the cover until the new video shows its first frame.
+- The recovery pass leaves a player alone while the proxy still delivers its bytes.
+- Prefetch waits until the playing video is Ready, also when its playlist is cached.
 
 ## 3.61.2 - 2026-12-03
 
