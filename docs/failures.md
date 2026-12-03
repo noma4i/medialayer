@@ -8,7 +8,7 @@ The library reports every media load failure, every cache store failure and ever
 | ----- | ------- |
 | `kind` | `Image`, `Video` or `Audio` |
 | `url` | The source URL |
-| `stage` | `Load`: the origin failed (timeout, network error, status). `Store`: the cache could not keep the response (budget reached with nothing to evict, disk full, write error). `Play`: the player gave up on a video or audio after its retries |
+| `stage` | `Load`: the origin failed (timeout, network error, status). `Store`: the cache could not keep the response (budget reached with nothing to evict, disk full, write error). `Play`: the player gave up on a video or audio after its retries. `Recovered`: the core replaced the player or repaired the proxy for a visible item that was not Ready and received no bytes for 6 s; playback goes on, this is not a failure of the source |
 | `reason` | Short text of the cause. For `Play` it is the player's error text followed by `[domain#code, ...]`: the error domain and code, the underlying error and on iOS the last error log entry |
 
 A store failure never leaves a view blank. The loaded bytes are still delivered: an image is shown from memory, a video plays from the network. The event only tells you the cache did not keep them.

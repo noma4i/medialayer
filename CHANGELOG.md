@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- The playback recovery pass reports stage Recovered instead of a Play failure.
+
 ## 3.61.2 - 2026-12-03
 
 ### Fixed

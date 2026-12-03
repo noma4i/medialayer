@@ -51,7 +51,7 @@ async fn inv_heal_15_a_visible_wanted_key_without_ready_heals_once() {
     assert_eq!(rig.factory.created.lock().unwrap().len(), 2);
     assert_eq!(rig.parts.routes.barrier_entries(), 1);
     let reported = failures_until_closed(&stage.inner.failures, &log).await;
-    assert_eq!(reported, vec![crate::failures::MediaFailure { kind: Kind::Video, url: key, stage: crate::failures::FailureStage::Play, reason: "healed slot".into() }]);
+    assert_eq!(reported, vec![crate::failures::MediaFailure { kind: Kind::Video, url: key, stage: crate::failures::FailureStage::Recovered, reason: "healed slot".into() }]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -80,7 +80,7 @@ async fn inv_heal_15_proxy_repair_reports_the_route_used() {
             assert_eq!(route, rig.parts.routes.play_url(&video(&key)).url);
         }
         let reason = if stopped { "healed slot" } else { "healed proxy" };
-        assert_eq!(failures_until_closed(&stage.inner.failures, &log).await, vec![crate::failures::MediaFailure { kind: Kind::Video, url: key, stage: crate::failures::FailureStage::Play, reason: reason.into() }]);
+        assert_eq!(failures_until_closed(&stage.inner.failures, &log).await, vec![crate::failures::MediaFailure { kind: Kind::Video, url: key, stage: crate::failures::FailureStage::Recovered, reason: reason.into() }]);
     }
 }
 

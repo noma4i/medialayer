@@ -93,7 +93,7 @@ impl Stage {
                 if stage.recreate_slot_for(target.slot, lane, "heal", Some(&target)) {
                     let reason = if repaired == crate::proxy::RepairOutcome::Rebound { "proxy" } else { "slot" };
                     crate::trace!("core", "heal reason={reason} key={}", crate::trace::tail(&target.key));
-                    stage.inner.failures.report(MediaFailure { kind: source.kind, url: source.url, stage: FailureStage::Play, reason: format!("healed {reason}") });
+                    stage.inner.failures.report(MediaFailure { kind: source.kind, url: source.url, stage: FailureStage::Recovered, reason: format!("healed {reason}") });
                 }
             }
             stage.finish_work(&target.key, token);

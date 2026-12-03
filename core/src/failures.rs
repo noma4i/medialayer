@@ -9,6 +9,8 @@ pub enum FailureStage {
     Store,
     /// The player gave up on a video or audio after its retries.
     Play,
+    /// The core recovered a visible item that was not Ready in time (heal pass); not a failure of the player.
+    Recovered,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
