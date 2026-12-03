@@ -24,6 +24,7 @@ pub(super) struct Loaded {
     pub(super) ready_generation: Option<u64>,
     pub(super) heal_due: Option<u64>,
     pub(super) healed: bool,
+    pub(super) heal_bytes: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -280,7 +281,10 @@ impl Drop for StageGuard<'_> {
         let eligible: HashSet<String> = self.guard.loaded.keys().filter(|key| self.guard.shown.contains_key(*key) && self.guard.is_playing(key)).cloned().collect();
         for (key, loaded) in &mut self.guard.loaded {
             if eligible.contains(key) && loaded.ready_generation != Some(loaded.generation) && !loaded.healed {
-                loaded.heal_due.get_or_insert(now.saturating_add(self.inner.watchdog.heal_after_ms));
+                if loaded.heal_due.is_none() {
+                    loaded.heal_due = Some(now.saturating_add(self.inner.watchdog.heal_after_ms));
+                    loaded.heal_bytes = self.inner.routes.delivered(key);
+                }
             } else {
                 loaded.heal_due = None;
             }

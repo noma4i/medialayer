@@ -60,7 +60,25 @@ pub(super) async fn handle(inner: Arc<ProxyShared>, request: hyper::Request<Inco
     } else {
         media(&inner, &target, headers, range, head_only).await
     };
-    Exchange::answer(exchange, response)
+    Exchange::answer(exchange, count_delivered(&inner, &target, response))
+}
+
+fn count_delivered(inner: &Arc<ProxyShared>, target: &str, response: Response<ProxyBody>) -> Response<ProxyBody> {
+    let root = inner.windows.root_of(target);
+    let shared = Arc::downgrade(inner);
+    let (parts, body) = response.into_parts();
+    let body = body
+        .map_frame(move |frame| {
+            let bytes = frame.data_ref().map_or(0, |data| data.len() as u64);
+            if bytes > 0 {
+                if let Some(inner) = shared.upgrade() {
+                    inner.add_delivered(&root, bytes);
+                }
+            }
+            frame
+        })
+        .boxed_unsync();
+    Response::from_parts(parts, body)
 }
 
 struct Exchange {

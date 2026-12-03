@@ -68,6 +68,7 @@ pub(super) struct ProxyShared {
     pub playlist_stamps: Mutex<Recent<Instant>>,
     pub playlists: super::playlists::Playlists,
     pub totals: Mutex<Recent<u64>>,
+    delivered: Mutex<Recent<u64>>,
     whole_only: Mutex<Recent<()>>,
     parked: Mutex<Recent<ParkedWriter>>,
     probe_locks: Mutex<HashMap<String, ProbeEntry>>,
@@ -168,6 +169,7 @@ impl ProxyShared {
             playlist_stamps: Mutex::new(Recent::new(MAX_STAMPS)),
             playlists: super::playlists::Playlists::default(),
             totals: Mutex::new(Recent::new(MAX_TOTALS)),
+            delivered: Mutex::new(Recent::new(MAX_TOTALS)),
             whole_only: Mutex::new(Recent::new(MAX_TOTALS)),
             parked: Mutex::new(Recent::new(MAX_PARKED)),
             probe_locks: Mutex::new(HashMap::new()),
@@ -385,6 +387,16 @@ impl ProxyShared {
     #[cfg(test)]
     pub fn probe_count(&self) -> usize {
         locked(&self.probe_locks).len()
+    }
+
+    pub fn add_delivered(&self, root: &str, bytes: u64) {
+        let mut delivered = locked(&self.delivered);
+        let total = delivered.get(root).copied().unwrap_or(0).saturating_add(bytes);
+        delivered.insert(root, total, |_, _| false);
+    }
+
+    pub fn delivered(&self, root: &str) -> u64 {
+        locked(&self.delivered).get(root).copied().unwrap_or(0)
     }
 
     pub fn known_total(&self, key: &str) -> Option<u64> {

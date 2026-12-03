@@ -108,7 +108,7 @@ impl Stage {
                 next_action(&mut recovery, Event::Source { key: key.clone(), via_proxy_hls }, self.now());
                 state.slot_keys.insert(*slot, key.clone());
                 let generation = state.next_generation();
-                state.loaded.insert(key.clone(), Loaded { held: held.clone(), slot: *slot, generation, recovery, source, route: route.clone(), seeked: None, failed: false, ready_generation: None, heal_due: None, healed: false });
+                state.loaded.insert(key.clone(), Loaded { held: held.clone(), slot: *slot, generation, recovery, source, route: route.clone(), seeked: None, failed: false, ready_generation: None, heal_due: None, healed: false, heal_bytes: 0 });
                 state.pending_wanted.remove(key);
                 let resume = state.positions.take(key);
                 calls.extend(self.load_calls(state, key, resume));
@@ -292,6 +292,12 @@ pub(super) async fn tick_loop(inner: Weak<Inner>, mut due: watch::Receiver<Optio
             }
             let heals: Vec<LoadId> = state.loaded.iter_mut().filter_map(|(key, loaded)| {
                 if loaded.heal_due.is_some_and(|due| due <= now) {
+                    let delivered = stage.inner.routes.delivered(key);
+                    if delivered > loaded.heal_bytes {
+                        loaded.heal_due = Some(now.saturating_add(stage.inner.watchdog.heal_after_ms));
+                        loaded.heal_bytes = delivered;
+                        return None;
+                    }
                     loaded.heal_due = None;
                     loaded.healed = true;
                     Some(LoadId { key: key.clone(), slot: loaded.slot, generation: loaded.generation })

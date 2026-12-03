@@ -134,3 +134,20 @@ async fn inv_proxy_12_a_saved_content_type_is_served_from_the_store_instead_of_a
     let ranged = request(port, "GET", &target, &[("Range", "bytes=0-9")]).await;
     assert_eq!(ranged.header("content-type"), Some("video/x-special"));
 }
+
+#[tokio::test]
+async fn inv_heal_17_delivered_bytes_of_a_segment_count_for_its_master() {
+    let rig = rig().await;
+    hls_origin(&rig);
+    let port = rig.proxy.port();
+    assert_eq!(rig.proxy.delivered(MASTER), 0);
+    let master_url = rig.proxy.url_for(MASTER, &HashMap::new()).unwrap();
+    let master = get(port, &path_of(&master_url)).await;
+    let variant = get(port, &follow(&master_url, &media_lines(&master)[0])).await;
+    let playlists = (master.body.len() + variant.body.len()) as u64;
+    assert_eq!(rig.proxy.delivered(MASTER), playlists);
+    let segment = get(port, &follow(&master_url, &media_lines(&variant)[0])).await;
+    assert_eq!(segment.body, pattern(3000, 1));
+    assert_eq!(rig.proxy.delivered(MASTER), playlists + 3000);
+    assert_eq!(rig.proxy.delivered(SEGMENT_ABSOLUTE), 0);
+}

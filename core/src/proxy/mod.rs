@@ -291,6 +291,10 @@ impl Proxy {
         self.inner.stored_plan(url, &self.key_for(url, headers)).await.ok().flatten()
     }
 
+    pub fn delivered(&self, url: &str) -> u64 {
+        self.inner.delivered(url)
+    }
+
     pub fn forget_playlists(&self, url: Option<&str>) {
         self.inner.playlists.forget(url);
     }

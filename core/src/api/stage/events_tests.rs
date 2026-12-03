@@ -55,6 +55,48 @@ async fn inv_heal_15_a_visible_wanted_key_without_ready_heals_once() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn inv_heal_17_a_key_whose_proxy_delivers_bytes_is_not_healed() {
+    let mut rig = rig().await;
+    heal_clock(&mut rig);
+    let stage = &rig.parts.stage;
+    let log = Arc::new(FailureLog::default());
+    let _subscription = stage.inner.failures.subscribe(log.clone());
+    let key = url_of(0);
+    rig.fetcher.route(&key, crate::fetch::mock::Script::ok(vec![7u8; 4096]));
+    stage.visible(video(&key), true);
+    stage.set_playing(&key, true, &[]);
+    eventually(|| rig.factory.slot_holding(&key).is_some()).await;
+    eventually(|| stage.inner.tick_wait.lock().unwrap().is_some_and(|due| due == Some(6000))).await;
+    let route = url::Url::parse(&rig.parts.routes.play_url(&video(&key)).url).unwrap();
+    let path = format!("{}?{}", route.path(), route.query().unwrap_or_default());
+    let ticker = async { loop { tokio::time::sleep(std::time::Duration::from_millis(1)).await; } };
+    let reply = tokio::select! {
+        reply = crate::proxy::test_client::get(rig.parts.proxy.port(), &path) => reply,
+        () = ticker => unreachable!(),
+    };
+    assert_eq!(reply.body.len(), 4096);
+    assert_eq!(rig.parts.routes.delivered(&key), 4096);
+    let delivered_at = stage.now();
+    assert!(delivered_at < 6000);
+    tokio::time::advance(std::time::Duration::from_millis(6000 - delivered_at)).await;
+    eventually(|| stage.inner.tick_wait.lock().unwrap().is_some_and(|due| due == Some(12_000))).await;
+    settle_tick(stage).await;
+    eventually(|| stage.commands_idle()).await;
+    assert_eq!(rig.factory.created.lock().unwrap().len(), 1);
+    assert_eq!(rig.parts.routes.barrier_entries(), 0);
+    assert!(log.0.lock().unwrap().is_empty());
+    tokio::time::advance(std::time::Duration::from_millis(5_999)).await;
+    assert_eq!(rig.parts.routes.barrier_entries(), 0);
+    tokio::time::advance(std::time::Duration::from_millis(1)).await;
+    eventually(|| rig.factory.created.lock().unwrap().len() == 2).await;
+    stage.inner.repair_finished.notified().await;
+    stage.inner.tick_finished.notified().await;
+    assert_eq!(rig.parts.routes.barrier_entries(), 1);
+    let reported = failures_until_closed(&stage.inner.failures, &log).await;
+    assert_eq!(reported, vec![crate::failures::MediaFailure { kind: Kind::Video, url: key, stage: crate::failures::FailureStage::Recovered, reason: "healed slot".into() }]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn inv_heal_15_proxy_repair_reports_the_route_used() {
     for stopped in [false, true] {
         let mut rig = rig().await;

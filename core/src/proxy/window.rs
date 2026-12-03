@@ -152,6 +152,14 @@ impl Windows {
         locked(&self.table).variants.get(variant).cloned()
     }
 
+    pub fn root_of(&self, target: &str) -> String {
+        let mut table = locked(&self.table);
+        if let Some((stream, _)) = table.by_segment.get(target) {
+            return stream.root.clone();
+        }
+        table.variants.get(target).cloned().unwrap_or_else(|| target.to_string())
+    }
+
     pub fn register_plan(&self, playlist: &str, plan: &crate::hls::Playlist) {
         self.register(playlist, plan, None);
     }

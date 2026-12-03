@@ -105,6 +105,10 @@ impl Routes {
         self.proxy.set_playhead(playhead);
     }
 
+    pub fn delivered(&self, url: &str) -> u64 {
+        self.proxy.delivered(url)
+    }
+
     pub fn set_readahead_percent(&self, percent: u32) {
         self.proxy.set_readahead_percent(percent);
     }
