@@ -491,7 +491,7 @@ public final class AVQueuePlayerSlot: NSObject, PlayerSlot, @unchecked Sendable 
     case .failed:
       finishSeek()
       MediaTrace.emit("player", "slot=\(id) item failed key=\(key.map(MediaTrace.tail) ?? "-") \(MediaTrace.errorLabel(item.error as NSError?))")
-      events.with { $0.failed(slot: id, generation: generation, status: Self.httpStatus(of: item), detail: item.error?.localizedDescription ?? "failed") }
+      events.with { $0.failed(slot: id, generation: generation, status: Self.httpStatus(of: item), detail: Self.failureDetail(item.error as NSError?, item.errorLog()?.events.last)) }
     default:
       break
     }
@@ -587,6 +587,15 @@ public final class AVQueuePlayerSlot: NSObject, PlayerSlot, @unchecked Sendable 
       sampledRate = rate
     }
     if let key { Task { @MainActor [slots] in slots.progress.changed(key) } }
+  }
+
+  static func failureDetail(_ error: NSError?, _ log: AVPlayerItemErrorLogEvent?) -> String {
+    guard let error else { return "failed" }
+
+    var labels = [MediaTrace.errorLabel(error)]
+    if let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError { labels.append(MediaTrace.errorLabel(underlying)) }
+    if let log { labels.append("log \(log.errorDomain)#\(log.errorStatusCode)") }
+    return "\(error.localizedDescription) [\(labels.joined(separator: ", "))]"
   }
 
   private static func httpStatus(of item: AVPlayerItem) -> Int32 {

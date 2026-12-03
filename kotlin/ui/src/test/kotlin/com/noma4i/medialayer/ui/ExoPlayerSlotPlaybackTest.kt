@@ -242,6 +242,10 @@ internal class ExoPlayerSlotPlaybackTest : ExoPlayerSlotRig() {
       listOf("ready:7", "visualReady:7", "stalled:7:0", "ended:7", "failed:7:404", "failed:7:0"),
       events.calls.toList()
     )
+    assertEquals(
+      listOf("x [ERROR_CODE_IO_BAD_HTTP_STATUS#2004, InvalidResponseCodeException]", "net [ERROR_CODE_IO_NETWORK_CONNECTION_FAILED#2001]"),
+      events.failureDetails.toList()
+    )
   }
 
   @Test

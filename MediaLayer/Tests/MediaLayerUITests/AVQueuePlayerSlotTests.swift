@@ -251,6 +251,18 @@ struct AVQueuePlayerSlotTests {
     await log.wait(for: "failed 0")
 
     #expect(log.count("ready") == 0)
+    let detail = try #require(log.failureDetails.first)
+    #expect(detail.range(of: #"\[\S+#-?\d+"#, options: .regularExpression) != nil, "detail \(detail)")
+  }
+
+  @Test
+  func failureDetailCarriesTheErrorDomainAndCodeAndTheUnderlyingError() {
+    let underlying = NSError(domain: "NSOSStatusErrorDomain", code: -12938)
+    let error = NSError(domain: "AVFoundationErrorDomain", code: -11800, userInfo: [NSUnderlyingErrorKey: underlying])
+
+    #expect(AVQueuePlayerSlot.failureDetail(error, nil).hasSuffix("[AVFoundationErrorDomain#-11800, NSOSStatusErrorDomain#-12938]"))
+    #expect(AVQueuePlayerSlot.failureDetail(NSError(domain: "D", code: 3), nil).hasSuffix("[D#3]"))
+    #expect(AVQueuePlayerSlot.failureDetail(nil, nil) == "failed")
   }
 
   @Test

@@ -95,7 +95,7 @@ class ExoPlayerSlot internal constructor(private val id: UInt, private val host:
 
     override fun onPlayerError(error: PlaybackException) {
       if (released) return
-      host.events?.failed(id, generation, httpStatus(error), error.message ?: error.errorCodeName)
+      host.events?.failed(id, generation, httpStatus(error), failureDetail(error))
     }
   }
 
@@ -332,6 +332,12 @@ class ExoPlayerSlot internal constructor(private val id: UInt, private val host:
     anchorAt = host.clock.elapsedRealtime()
     speed = exo.playbackParameters.speed
     advancing = exo.isPlaying
+  }
+
+  private fun failureDetail(error: PlaybackException): String {
+    val labels = mutableListOf("${error.errorCodeName}#${error.errorCode}")
+    generateSequence(error.cause) { it.cause }.lastOrNull()?.let { labels.add(it.javaClass.simpleName) }
+    return "${error.message ?: error.errorCodeName} [${labels.joinToString(", ")}]"
   }
 
   private fun httpStatus(error: PlaybackException): Int =

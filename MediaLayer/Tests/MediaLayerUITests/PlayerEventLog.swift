@@ -7,6 +7,9 @@ final class PlayerEventLog: PlayerEventsProtocol, @unchecked Sendable {
   private var recorded: [String] = []
   private var memory: [Pressure] = []
   private var stamped: [(name: String, generation: UInt64)] = []
+  private var failures: [String] = []
+
+  var failureDetails: [String] { lock.withLock { failures } }
   private var heldReady: Set<UInt64> = []
   private var parkedReady: [UInt64] = []
   private var waiters: [(id: UUID, name: String, continuation: CheckedContinuation<Void, Never>)] = []
@@ -74,7 +77,7 @@ final class PlayerEventLog: PlayerEventsProtocol, @unchecked Sendable {
   }
   func visualReady(slot: UInt32, generation: UInt64) { stamp("visualReady", generation); record("visualReady") }
   func stalled(slot: UInt32, generation: UInt64, positionMs: UInt64) { record("stalled") }
-  func failed(slot: UInt32, generation: UInt64, status: Int32, detail: String) { stamp("failed", generation); record("failed \(status)") }
+  func failed(slot: UInt32, generation: UInt64, status: Int32, detail: String) { stamp("failed", generation); lock.withLock { failures.append(detail) }; record("failed \(status)") }
   func ended(slot: UInt32, generation: UInt64) { stamp("ended", generation); record("ended") }
 
   private func stamp(_ name: String, _ generation: UInt64) { lock.withLock { stamped.append((name, generation)) } }
