@@ -45,7 +45,14 @@ final class FakeSessionPort: AudioSessionPort, @unchecked Sendable {
     onApply?(plan)
   }
 
+  private var deactivateFailure: Error?
+  func failDeactivate(_ error: Error?) { lock.withLock { deactivateFailure = error } }
+
   func deactivate() throws {
+    if let failure = lock.withLock({ deactivateFailure }) {
+      note("deactivate failed")
+      throw failure
+    }
     let refused = lock.withLock { () -> Bool in
       guard busy > 0 else { return false }
       busy -= 1

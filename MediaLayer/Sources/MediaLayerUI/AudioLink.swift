@@ -252,6 +252,7 @@ final class AudioLink: @unchecked Sendable {
         stops.forEach { $0.waitForStop() }
         if self.sessionConfigured {
           do { try self.ports.session.deactivate(); self.sessionConfigured = false }
+          catch where isSessionGone(error) { self.sessionGone() }
           catch { recordSessionFailure(error) }
         }
         self.inbox.async {
@@ -350,6 +351,7 @@ final class AudioLink: @unchecked Sendable {
           let result: AppliedResult
           do { try self.ports.session.deactivate(); self.sessionConfigured = false; result = .ok }
           catch let busy as AudioSessionBusy { MediaTrace.emit("audio", "deactivate busy category=\(busy.category) reason=\(String(describing: self.sessionWant))"); result = .busy }
+          catch where isSessionGone(error) { self.sessionGone(); result = .ok }
           catch { if !isExpectedSessionRefusal(error) { self.report(error, source: .session) }; result = .failed(code: Int64((error as NSError).code)) }
           self.send(.applied(generation: generation, result: result))
         }
@@ -402,6 +404,11 @@ final class AudioLink: @unchecked Sendable {
         if self.unmanagedSpeakers.values.contains(true) { self.enqueueSpeaker(true) }
       }
     }
+  }
+
+  private func sessionGone() {
+    sessionConfigured = false
+    MediaTrace.emit("audio", "deactivate session gone")
   }
 
   private func overrideSpeaker(_ on: Bool) {

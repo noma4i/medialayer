@@ -243,6 +243,37 @@ extension GlobalMedia {
       await app.close()
     }
 
+    // F1c
+    @Test
+    func inv_audio_120_a_deactivation_on_a_dead_media_server_is_not_a_failure() async throws {
+      let dead = refusedApply(AVAudioSession.ErrorCode.mediaServicesFailed.rawValue)
+      let app = try await AppLayer.open()
+      let failures = Collected(Media.failures)
+      app.session.failDeactivate(dead)
+      let recorder = MediaVoiceRecorder(capture: WritingCapture(), maxDurationMs: 60_000)
+      try await recorder.start(to: temporaryFile("m4a"))
+      _ = try? await recorder.stop()
+      await eventually("released after the recording") { app.session.log.contains("deactivate failed") }
+      let released = app.session.log.filter { $0 == "deactivate failed" }.count
+      let call = try await app.media.callAudio(.unmanaged)
+      let states = Collected(call.states)
+      await eventually("live") { states.last == .live }
+      await app.close()
+      #expect(app.session.log.filter { $0 == "deactivate failed" }.count > released, "close did not deactivate: \(app.session.log)")
+
+      let next = try await AppLayer.open()
+      next.session.failDeactivate(refusedApply(9, domain: "session"))
+      let reported = MediaVoiceRecorder(capture: WritingCapture(), maxDurationMs: 60_000)
+      try await reported.start(to: temporaryFile("m4a"))
+      _ = try? await reported.stop()
+
+      await eventually("the other refusal") { !failures.values.isEmpty }
+      #expect(failures.values.map { "\($0.source) \($0.domain) \($0.code)" } == ["session session 9"])
+      next.session.failDeactivate(nil)
+      await next.close()
+      call.end()
+    }
+
     // F2
     @Test
     func inv_audio_64_a_down_and_up_burst_of_the_volume_is_one_rise() async throws {
