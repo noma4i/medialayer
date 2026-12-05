@@ -508,18 +508,19 @@ class MediaCamera internal constructor(
       CaptureAction.Discard -> discard()
       is CaptureAction.SetTorch -> {
         val generation = ++torchGeneration
-        backend.setTorch(action.on) { failure -> refused(failure) { if (generation == torchGeneration) run = run.copy(state = run.state.copy(flash = before.flash)) } }
+        backend.setTorch(action.on) { failure -> refused("torch", failure, { generation == torchGeneration }) { run = run.copy(state = run.state.copy(flash = before.flash)) } }
       }
       is CaptureAction.SetZoom -> {
         val generation = ++zoomGeneration
-        backend.setZoom(action.ratio) { failure -> refused(failure) { if (generation == zoomGeneration) run = run.copy(state = run.state.copy(zoom = before.zoom)) } }
+        backend.setZoom(action.ratio) { failure -> refused("zoom", failure, { generation == zoomGeneration }) { run = run.copy(state = run.state.copy(zoom = before.zoom)) } }
       }
     }
   }
 
-  private fun refused(failure: Throwable?, rollback: () -> Unit) {
+  private fun refused(control: String, failure: Throwable?, current: () -> Boolean, rollback: () -> Unit) {
     if (failure == null) return
     enqueue {
+      if (!current()) return@enqueue MediaTrace.emit("camera") { "camera $control superseded" }
       if (!closed) {
         rollback()
         published.value = run.state

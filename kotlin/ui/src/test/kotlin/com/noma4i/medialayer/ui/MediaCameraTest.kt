@@ -210,6 +210,22 @@ private class FakeBackend : CaptureBackend {
     zoomFailure?.let { throw it }
   }
 
+  /** While set, a zoom or torch request waits in [heldControls] for the test to complete it, as a CameraX future does. */
+  @Volatile var holdControls = false
+  val heldControls = CopyOnWriteArrayList<Pair<Any, (Throwable?) -> Unit>>()
+
+  override fun setTorch(on: Boolean, done: (Throwable?) -> Unit) {
+    if (!holdControls) return super.setTorch(on, done)
+    heldControls.add(on to done)
+    note("torch $on")
+  }
+
+  override fun setZoom(ratio: Float, done: (Throwable?) -> Unit) {
+    if (!holdControls) return super.setZoom(ratio, done)
+    heldControls.add(ratio to done)
+    note("zoom $ratio")
+  }
+
   override fun setFrameTap(analyzer: ImageAnalysis.Analyzer?) {
     tap = analyzer
     TestSignal.fire()
@@ -929,6 +945,39 @@ class MediaCameraTest {
         NativeFailure(FailureSource.CAMERA, "java.lang.IllegalArgumentException", 0L, "zoom out of range")
       ), withTimeout(5_000) { failures.await() })
       assertEquals(false to 1f, rig.camera.state.value.flash to rig.camera.state.value.zoom)
+    }
+  }
+
+  @Test
+  fun inv_capture_93_a_superseded_zoom_or_torch_request_is_not_a_failure() = runBlocking {
+    AppPath().use { app ->
+      val rig = rig(moment, app = app)
+      ready(rig)
+      val failures = async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) { Media.failures.take(1).toList() }
+      val held = rig.backend.heldControls
+      val superseded = androidx.camera.core.CameraControl.OperationCanceledException("Cancelled due to another zoom value being set.")
+      rig.backend.holdControls = true
+
+      rig.camera.zoomBy(2.0)
+      rig.camera.zoomBy(1.5)
+      eventually("two zoom requests held") { held.size == 2 }
+      assertEquals(listOf<Any>(2f, 3f), held.map { it.first })
+      held[0].second(superseded)
+      held[1].second(null)
+      rig.camera.setFlash(true)
+      eventually("torch on held") { held.size == 3 }
+      rig.camera.setFlash(false)
+      eventually("torch off held") { held.size == 4 }
+      held[2].second(superseded)
+      held[3].second(null)
+      eventually("the state shows the newer values") { rig.camera.state.value.zoom == 3f && !rig.camera.state.value.flash }
+
+      rig.backend.holdControls = false
+      rig.backend.zoomFailure = IllegalArgumentException("zoom out of range")
+      rig.camera.zoomBy(2.0)
+
+      assertEquals(listOf(NativeFailure(FailureSource.CAMERA, "java.lang.IllegalArgumentException", 0L, "zoom out of range")), withTimeout(5_000) { failures.await() })
+      assertEquals(false to 3f, rig.camera.state.value.flash to rig.camera.state.value.zoom)
     }
   }
 
