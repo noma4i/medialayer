@@ -64,11 +64,14 @@ pub async fn write_index(inner: &Arc<CacheShared>) -> std::io::Result<()> {
     inner.dirty.store(false, Ordering::SeqCst);
     let mut pending = PendingSave { dirty: &inner.dirty, complete: false };
     let revision = inner.state().revision;
-    let result = if saved.valid_len == 0 || saved.journal_bytes >= saved.snapshot_bytes {
+    let mut result = if saved.valid_len == 0 || saved.journal_bytes >= saved.snapshot_bytes {
         write_snapshot(inner, &mut saved).await
     } else {
         append_changes(inner, &mut saved, revision).await
     };
+    if matches!(&result, Err(error) if error.kind() == std::io::ErrorKind::NotFound) && saved.valid_len > 0 {
+        result = write_snapshot(inner, &mut saved).await;
+    }
     if result.is_ok() {
         inner.state().changes.retain(|_, changed| *changed > revision);
     }
@@ -78,6 +81,7 @@ pub async fn write_index(inner: &Arc<CacheShared>) -> std::io::Result<()> {
 }
 
 async fn write_snapshot(inner: &Arc<CacheShared>, saved: &mut SavedIndex) -> std::io::Result<()> {
+    tokio::fs::create_dir_all(&inner.dir).await?;
     let temporary = inner.dir.join(INDEX_TMP_FILE);
     let mut file = tokio::fs::File::create(&temporary).await?;
     write_bytes(inner, &mut file, HEADER.as_bytes()).await?;

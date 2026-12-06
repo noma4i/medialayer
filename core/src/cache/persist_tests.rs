@@ -3,6 +3,7 @@ use super::persist::{decode_line, encode_line};
 use super::*;
 use crate::cache::entry::Entry;
 use crate::proxy::Meta;
+use std::sync::Arc;
 
 #[tokio::test]
 async fn inv_cache_23_incremental_save_writes_only_changed_records() {
@@ -107,6 +108,49 @@ async fn inv_cache_07_failed_index_save_preserves_dirty_state() {
     cache.flush().await.unwrap();
     super::test_support::wait_until(|| dir.path().join(super::naming::INDEX_FILE).is_file()).await;
     assert!(!cache.inner.dirty.load(Ordering::SeqCst));
+}
+
+#[derive(Default)]
+struct Collected(std::sync::Mutex<Vec<crate::failures::MediaFailure>>);
+
+impl crate::failures::FailureListener for Collected {
+    fn failed(&self, failure: crate::failures::MediaFailure) {
+        self.0.lock().unwrap().push(failure);
+    }
+
+    fn closed(&self) {}
+}
+
+#[tokio::test]
+async fn inv_cache_36_an_index_removed_under_a_live_store_is_rebuilt_without_a_failure() {
+    use std::sync::atomic::Ordering;
+    let dir = tempfile::tempdir().unwrap();
+    let failures = Arc::new(crate::failures::Failures::default());
+    let collected = Arc::new(Collected::default());
+    let _subscription = failures.subscribe(collected.clone());
+    let clock = Arc::new(super::clock::ManualClock::new(1_000));
+    let options = Options { failures, ..super::test_support::options(clock, &[]) };
+    let cache = Cache::open_with(dir.path(), crate::limits::Limits::default(), options);
+    cache.ready().await;
+    let index = dir.path().join(super::naming::INDEX_FILE);
+
+    cache.put("a", Kind::Image, b"a").await.unwrap();
+    cache.flush().await.unwrap();
+    std::fs::remove_file(&index).unwrap();
+    cache.put("b", Kind::Image, b"b").await.unwrap();
+    cache.flush().await.unwrap();
+    assert!(index.is_file(), "the index was not rebuilt");
+    let reopened = Cache::open(dir.path(), crate::limits::Limits::default());
+    reopened.ready().await;
+    assert!(reopened.contains("a").await && reopened.contains("b").await, "the rebuilt index lost an entry");
+
+    cache.put("c", Kind::Image, b"c").await.unwrap();
+    cache.flush().await.unwrap();
+    std::fs::remove_dir_all(dir.path()).unwrap();
+    cache.inner.dirty.store(true, Ordering::SeqCst);
+    cache.flush().await.unwrap();
+    assert!(index.is_file(), "the index was not rebuilt in a recreated folder");
+    assert!(collected.0.lock().unwrap().is_empty(), "a rebuilt index reported a failure");
 }
 
 #[tokio::test]
