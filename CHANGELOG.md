@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A superseded Android zoom or flash step is not reported as a camera failure.
+- The cache rebuilds its index when the system deletes cache files.
+
 ## 3.62.1 - 2026-12-03
 
 ### Fixed
