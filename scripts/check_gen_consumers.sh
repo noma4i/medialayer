@@ -16,6 +16,10 @@ case "${1:-}" in
     SWIFT_TEST_RUNNER=bash
     SWIFT_TEST_ARGS="$(printf '["%s/scripts/check_swift_test.sh","%s","-only-testing:MediaLayerTests/GeneratedSourcesTests"]' "$root" "${2:-}")"
     export SWIFT_TEST_RUNNER SWIFT_TEST_ARGS
+    directory="$root/MediaLayer/Tests/MediaLayerTests/Generated"
+    remove_tree "$directory"
+    trap 'remove_tree "$directory"' EXIT
+    trap 'exit 143' TERM INT
     cargo test --manifest-path "$root/gen/Cargo.toml" --features compile-swift compile_tests -- --nocapture
     ;;
   kotlin-run)
