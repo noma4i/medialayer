@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Kotlin `MediaVideo` takes `output = VideoOutputMode.Direct` to draw video through a `SurfaceView`.
+
 ## 3.62.2 - 2026-12-07
 
 ### Fixed

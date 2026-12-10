@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.media3.ui.compose.ContentFrame
 import androidx.media3.ui.compose.SURFACE_TYPE_TEXTURE_VIEW
+import androidx.media3.ui.compose.SURFACE_TYPE_SURFACE_VIEW
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import coil3.compose.AsyncImage
@@ -169,6 +170,14 @@ internal class PlayerProgress private constructor(private val player: Player) : 
   }
 }
 
+/** Controls how Android displays video frames. */
+enum class VideoOutputMode {
+  /** Default mode: TextureView supports Compose clipping, cornerRadius, alpha, pager translation and transforms. Each video frame redraws the app window. */
+  Composited,
+  /** SurfaceView bypasses the app window. Parent clipping, cornerRadius, alpha and graphicsLayer do not apply. Overlays and taps work. On a Samsung A16 feed, missed frames fell from 36-38% to 21-26% without MediaTek YUV conversion. */
+  Direct,
+}
+
 @Composable
 fun MediaVideo(
   source: MediaSource,
@@ -181,6 +190,7 @@ fun MediaVideo(
   group: String? = null,
   cornerRadius: Dp = 0.dp,
   alpha: Float = 1f,
+  output: VideoOutputMode = VideoOutputMode.Composited,
   onFirstFrame: () -> Unit = {},
   onEnd: () -> Unit = {},
   onProgress: ((Double) -> Unit)? = null,
@@ -243,7 +253,7 @@ fun MediaVideo(
   val item = source.toItem()
   Box(faded.then(screen.modifier)) {
     if (surfaceHeld[0]) {
-      VideoSurface(outputPlayer, contentScale)
+      VideoSurface(outputPlayer, contentScale, output)
     }
     VideoPlaceholder(item, frameShown, screen.visible, contentScale)
     content(state)
@@ -262,7 +272,7 @@ internal fun videoFrame(box: Size, media: Size, contentScale: ContentScale): Rec
 }
 
 @Composable
-private fun VideoSurface(player: Player?, contentScale: ContentScale) {
+private fun VideoSurface(player: Player?, contentScale: ContentScale, output: VideoOutputMode) {
   val presentation = rememberPresentationState(player, keepContentOnReset = true)
   val density = LocalDensity.current.density
   val size = presentation.videoSizeDp
@@ -279,7 +289,10 @@ private fun VideoSurface(player: Player?, contentScale: ContentScale) {
         layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(frame.left.roundToInt(), frame.top.roundToInt()) }
       }
     ) {
-      ContentFrame(player, Modifier.fillMaxSize(), SURFACE_TYPE_TEXTURE_VIEW, ContentScale.Fit, true, {})
+      ContentFrame(player, Modifier.fillMaxSize(), when (output) {
+        VideoOutputMode.Composited -> SURFACE_TYPE_TEXTURE_VIEW
+        VideoOutputMode.Direct -> SURFACE_TYPE_SURFACE_VIEW
+      }, ContentScale.Fit, true, {})
     }
   }
 }

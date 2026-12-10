@@ -1,6 +1,7 @@
 package com.noma4i.medialayer.ui
 
 import android.os.Trace
+import android.view.SurfaceView
 import android.view.TextureView
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Player
@@ -47,6 +48,26 @@ internal class VideoOutputPlayer(
   player: Player,
   private val counters: VideoOutputCounters?
 ) : ForwardingPlayer(player) {
+  override fun setVideoSurfaceView(surfaceView: SurfaceView?) {
+    Trace.beginSection("MediaLayer.setVideoSurfaceView")
+    try {
+      counters?.count("setVideoSurfaceView")
+      super.setVideoSurfaceView(surfaceView)
+    } finally {
+      Trace.endSection()
+    }
+  }
+
+  override fun clearVideoSurfaceView(surfaceView: SurfaceView?) {
+    Trace.beginSection("MediaLayer.clearVideoSurfaceView")
+    try {
+      counters?.count("clearVideoSurfaceView")
+      super.clearVideoSurfaceView(surfaceView)
+    } finally {
+      Trace.endSection()
+    }
+  }
+
   override fun setVideoTextureView(textureView: TextureView?) {
     Trace.beginSection("MediaLayer.setVideoTextureView")
     try {

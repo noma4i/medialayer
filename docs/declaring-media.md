@@ -401,9 +401,11 @@ The cost of a Swift `MediaImage` in a grid is measured separately.
 
 ## Video output
 
-A Kotlin `MediaVideo` always draws through a `TextureView`. There is no output parameter.
+A Kotlin `MediaVideo` defaults to `output = VideoOutputMode.Composited`, which uses a `TextureView`.
+Choose `VideoOutputMode.Direct` to use a `SurfaceView`.
 A measured feed of six video pages on a Pixel 4a dropped 22.19% of frames on `SurfaceView` against 11.45% on `TextureView`, and a feed of one video showed no difference.
-`cornerRadius`, `alpha`, parent clips, pager translation, rotation and shared-element effects follow Compose drawing.
+On a Samsung A16 feed, 4 swipes in each of 2 runs missed 36-38% of frames with `TextureView`, with DrawFrames at 13.3-13.6 ms and about 700 ms of MediaTek YUV conversion per 12 seconds. `SurfaceView` missed 21-26%, with DrawFrames at 7.8-9.4 ms and no conversion.
+In Composited mode, `cornerRadius`, `alpha`, parent clips, pager translation, rotation and shared-element effects follow Compose drawing. Direct ignores these effects; overlays and taps still work.
 `ContentFrame` exists only while the page has a player.
 Defaults `cornerRadius = 0.dp` and `alpha = 1f` add neither clip nor opacity modifiers.
 Different composed pages own different Views.

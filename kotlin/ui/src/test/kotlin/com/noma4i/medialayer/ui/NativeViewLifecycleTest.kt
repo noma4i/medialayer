@@ -108,6 +108,35 @@ class NativeViewLifecycleTest {
   }
 
   @Test
+  fun inv_output_08_direct_video_renders_through_a_surface_view_and_composited_stays_texture() {
+    val events = layer.playerEvents() as RecordingEvents
+    val root = rule.activity.findViewById<ViewGroup>(android.R.id.content)
+    val slots = (0..1).map { factory.createSlot(it.toUInt()) }
+    rule.setContent {
+      keyedProvider(CompletableDeferred(layer), loader, factory.players) {
+        Column {
+          MediaVideo(LifecycleSource("direct", Kind.VIDEO), output = VideoOutputMode.Direct, alpha = 0.5f, cornerRadius = 8.dp, modifier = Modifier.size(40.dp))
+          MediaVideo(LifecycleSource("default", Kind.VIDEO), modifier = Modifier.size(40.dp))
+        }
+      }
+    }
+    listOf("direct", "default").forEachIndexed { index, key ->
+      rule.waitUntil(COMPOSE_WAIT_MS) { looper.idle(); events.calls.any { it.startsWith("attach:$key:") } }
+      val token = events.calls.last { it.startsWith("attach:$key:") }.substringAfterLast(':').toULong()
+      slots[index].load(key, PlaybackRoute("file:///bundle/$index.mp4", emptyMap(), null, false, false))
+      slots[index].play()
+      slots[index].attach(token)
+    }
+    rule.waitUntil(COMPOSE_WAIT_MS) { looper.idle(); counters.snapshot()["setVideoSurfaceView"] == 1L && counters.snapshot()["setVideoTextureView"] == 1L }
+    rule.runOnIdle {
+      assertEquals(1L, counters.snapshot()["setVideoSurfaceView"])
+      assertEquals(1L, counters.snapshot()["setVideoTextureView"])
+      assertEquals(1, root.descendants.count { it is android.view.SurfaceView })
+      assertEquals(1, root.descendants.count { it is TextureView })
+    }
+  }
+
+  @Test
   fun inv_native_06_ten_page_changes_do_not_rebind_a_stable_player() {
     var page by mutableStateOf(0)
     var muted by mutableStateOf(false)
