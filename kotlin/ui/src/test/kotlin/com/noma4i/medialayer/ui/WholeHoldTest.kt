@@ -46,6 +46,43 @@ private fun photo(name: String) = MediaItem(Kind.IMAGE, "https://o.test/$name", 
 @RunWith(MediaLayerTestRunner::class)
 class WholeHoldTest {
   @Test
+  fun inv_strategy_36_add_declares_only_new_sources_and_skips_held_ones() = runBlocking {
+    val origin = HeldOrigin()
+    val media = MediaLayer.open(OpenConfig(
+      audioFocus = com.noma4i.medialayer.AudioFocus.EXCLUSIVE,
+      dir = Files.createTempDirectory("whole-hold").toString(),
+      fetcher = origin,
+      settings = object : SettingsStore {
+        override fun read(key: String): String? = null
+        override fun write(key: String, value: String) {}
+        override fun remove(key: String) {}
+      },
+      slots = null, device = DeviceMemory(4096u, null, false), defaults = defaultLimits().copy(maxConcurrent = 3u), pool = defaultPoolSettings()
+    ))
+    val hold = MediaWholeHold()
+    val a = photo("a.jpg")
+    val b = photo("b.jpg")
+    val c = MediaItem(Kind.VIDEO, "https://o.test/c.jpg", emptyMap(), null, null, strategy = CacheStrategy.WHOLE)
+    try {
+      hold.declare(media, listOf(a))
+      origin.reaches { origin.reading.any { it.contains("a.jpg") } }
+      hold.add(media, listOf(a, b, b))
+      origin.reaches { origin.reading.any { it.contains("b.jpg") } }
+      hold.add(media, listOf(b, c))
+      origin.reaches { origin.reading.any { it.contains("c.jpg") } }
+      assertEquals(origin.counters(), 1, origin.fetches("a.jpg"))
+      assertEquals(origin.counters(), 1, origin.fetches("b.jpg"))
+      assertEquals(origin.counters(), 1, origin.fetches("c.jpg"))
+      assertEquals(origin.counters(), 0, origin.released.get())
+      hold.release()
+      origin.reaches { origin.released.get() >= 1 }
+    } finally {
+      hold.release()
+      media.close()
+    }
+  }
+
+  @Test
   fun inv_strategy_21_a_hold_opens_adds_and_closes_the_declaration() = runBlocking {
     val origin = HeldOrigin()
     val media = MediaLayer.open(OpenConfig(

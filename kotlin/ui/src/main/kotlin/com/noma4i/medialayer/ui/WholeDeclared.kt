@@ -11,7 +11,7 @@ import com.noma4i.medialayer.MediaWholeDeclaration
 class MediaWholeHold {
   private var declaration: MediaWholeDeclaration? = null
   private var layer: MediaLayer? = null
-  private var held = emptySet<MediaItem>()
+  private var held = mutableSetOf<MediaItem>()
 
   fun declare(media: MediaLayer?, items: List<MediaItem>) {
     if (media == null) return release()
@@ -25,14 +25,27 @@ class MediaWholeHold {
       val gone = held - next
       if (gone.isNotEmpty()) open.remove(gone.toList())
       if (fresh.isNotEmpty()) open.add(fresh)
-      held = next
+      held = next.toMutableSet()
       Media.failure = null
     } catch (error: MediaException) {
       Media.recordFailure(error)
     }
   }
 
-  fun add(media: MediaLayer?, items: List<MediaItem>) = declare(media, held.toList() + items)
+  fun add(media: MediaLayer?, items: List<MediaItem>) {
+    if (media == null) return release()
+    val open = declaration
+    if (layer !== media || open == null) return declare(media, held.toList() + items)
+    val fresh = items.filter { held.add(it) }
+    if (fresh.isEmpty()) return
+    try {
+      open.add(fresh)
+      Media.failure = null
+    } catch (error: MediaException) {
+      held.removeAll(fresh.toSet())
+      Media.recordFailure(error)
+    }
+  }
 
   fun release() {
     declaration?.let { opened ->
@@ -40,7 +53,7 @@ class MediaWholeHold {
     }
     declaration = null
     layer = null
-    held = emptySet()
+    held.clear()
   }
 }
 

@@ -30,7 +30,19 @@ public final class MediaWholeHold {
   }
 
   public func add(_ items: [MediaItem], in media: MediaLayer?) {
-    declare(Array(held) + items, in: media)
+    guard let media else { return release() }
+    guard layer == ObjectIdentifier(media), let declaration else {
+      return declare(Array(held) + items, in: media)
+    }
+    let fresh = items.filter { held.insert($0).inserted }
+    guard !fresh.isEmpty else { return }
+    do {
+      try declaration.add(items: fresh)
+      Media.clearFailure()
+    } catch {
+      for item in fresh { held.remove(item) }
+      Media.recordFailure(error)
+    }
   }
 
   public func release() {
