@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.63.1 - 2026-12-13
+
+### Fixed
+
+- `MediaWholeHold.add` processes only new sources instead of every held source.
+
 ## 3.63.0 - 2026-12-10
 
 ### Added
