@@ -33,11 +33,13 @@ class OkHttpFetcher(
     .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
     .build()
 
+  internal var onPumpParked: () -> Unit = {}
+
   override suspend fun fetch(request: FetchRequest): FetchResponse {
     val call = client.newCall(request.toOkHttp())
     val response = call.await()
     val headers = response.headers.toMultimap().mapValues { it.value.last() }
-    return FetchResponse(response.code.toUShort(), headers, OkHttpBody(call, response, bufferLimitBytes))
+    return FetchResponse(response.code.toUShort(), headers, OkHttpBody(call, response, bufferLimitBytes, onPumpParked))
   }
 
   private suspend fun Call.await(): Response = suspendCancellableCoroutine { continuation ->
@@ -55,7 +57,12 @@ class OkHttpFetcher(
     return builder.build()
   }
 
-  private class OkHttpBody(private val call: Call, private val response: Response, private val limit: Long) : BodyReader {
+  private class OkHttpBody(
+    private val call: Call,
+    private val response: Response,
+    private val limit: Long,
+    private val onParked: () -> Unit,
+  ) : BodyReader {
     private val lock = Any()
     private val queue = Buffer()
     private var paused = false
@@ -87,7 +94,7 @@ class OkHttpFetcher(
         val bytes = synchronized(lock) {
           if (queue.size == 0L && finished) failure?.let { throw it } ?: return null
           if (queue.size == 0L) null else queue.readByteArray(minOf(queue.size, CHUNK_BYTES)).also {
-            if (paused && queue.size < limit / 2) { paused = false; waking = pump; pump = null }
+            if (paused && queue.size < maxOf(1L, limit / 2)) { paused = false; waking = pump; pump = null }
           }
         }
         waking?.resume(Unit)
@@ -119,7 +126,7 @@ class OkHttpFetcher(
     private suspend fun awaitRoom(): Boolean {
       suspendCancellableCoroutine<Unit> { waiting ->
         val room = synchronized(lock) { (finished || queue.size < limit).also { if (!it) { paused = true; pump = waiting } } }
-        if (room) waiting.resume(Unit)
+        if (room) waiting.resume(Unit) else onParked()
       }
       return synchronized(lock) { !finished }
     }

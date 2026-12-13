@@ -152,6 +152,36 @@ struct URLSessionFetcherTests {
     #expect(try await body.nextChunk()?.count == 40_000)
     #expect(events.counts == (1, 1))
   }
+
+  @Test
+  func inv_proxy_44_a_limit_of_one_resumes_after_draining_until_eof() async throws {
+    let events = BodyEvents()
+    let body = StreamingBody(limit: 1, pause: events.paused, resume: events.resumed, cancel: {})
+
+    body.receive(Data([1, 2, 3]))
+    #expect(events.counts == (1, 0))
+    #expect(try await body.nextChunk() == Data([1, 2, 3]))
+    #expect(events.counts == (1, 1))
+    body.receive(Data([4]))
+    #expect(events.counts == (2, 1))
+    #expect(try await body.nextChunk() == Data([4]))
+    #expect(events.counts == (2, 2))
+    body.finish(nil)
+    #expect(try await body.nextChunk() == nil)
+  }
+
+  @Test
+  func inv_proxy_44_releasing_a_paused_body_cancels_the_download() async throws {
+    let events = BodyEvents()
+    let body = StreamingBody(limit: 1, pause: events.paused, resume: events.resumed, cancel: events.cancelled)
+
+    body.receive(Data([1]))
+    body.release()
+
+    #expect(events.cancels == 1)
+    #expect(events.counts == (1, 0))
+    #expect(try await body.nextChunk() == nil)
+  }
 }
 
 private final class BodyEvents: @unchecked Sendable {
@@ -159,7 +189,11 @@ private final class BodyEvents: @unchecked Sendable {
   private var pauses = 0
   private var resumes = 0
 
+  private var cancellations = 0
+
   var counts: (Int, Int) { lock.withLock { (pauses, resumes) } }
+  var cancels: Int { lock.withLock { cancellations } }
+  var cancelled: @Sendable () -> Void { { self.lock.withLock { self.cancellations += 1 } } }
   var paused: @Sendable () -> Void { { self.lock.withLock { self.pauses += 1 } } }
   var resumed: @Sendable () -> Void { { self.lock.withLock { self.resumes += 1 } } }
 }

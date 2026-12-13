@@ -72,6 +72,52 @@ class OkHttpFetcherTest {
   }
 
   @Test
+  fun inv_proxy_44_a_limit_of_one_resumes_the_paused_pump_until_eof() = runBlocking {
+    val payload = ByteArray(2 * 8192) { (it % 251).toByte() }
+    withParkedBody(payload) { body, parked, _ ->
+      val first = body.nextChunk()!!
+      withTimeout(10_000) { parked.receive() }
+      val second = withTimeout(10_000) { body.nextChunk()!! }
+      assertEquals(listOf(8192, 8192), listOf(first.size, second.size))
+      assertTrue(payload.contentEquals(first + second))
+      assertNull(withTimeout(10_000) { body.nextChunk() })
+    }
+  }
+
+  @Test
+  fun inv_proxy_44_releasing_a_paused_body_closes_the_response() = runBlocking {
+    withParkedBody(ByteArray(2 * 8192)) { body, _, closed ->
+      body.release()
+      assertTrue(closed.await(10, TimeUnit.SECONDS))
+      assertNull(body.nextChunk())
+    }
+  }
+
+  private suspend fun withParkedBody(payload: ByteArray, check: suspend (BodyReader, Channel<Unit>, CountDownLatch) -> Unit) {
+    val closed = CountDownLatch(1)
+    val origin = object : ForwardingSource(Buffer().write(payload)) {
+      override fun close() { closed.countDown(); super.close() }
+    }.buffer()
+    val responseBody = object : ResponseBody() {
+      override fun contentType() = null
+      override fun contentLength() = payload.size.toLong()
+      override fun source() = origin
+    }
+    val client = OkHttpClient.Builder().addInterceptor { chain ->
+      Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK").body(responseBody).build()
+    }.build()
+    val parked = Channel<Unit>(Channel.UNLIMITED)
+    val fetcher = OkHttpFetcher(client, bufferLimitBytes = 1).apply { onPumpParked = { parked.trySend(Unit) } }
+    val body = fetcher.fetch(FetchRequest("https://o.test/body", emptyMap(), null, null)).body
+    try {
+      withTimeout(10_000) { parked.receive() }
+      check(body, parked, closed)
+    } finally {
+      body.release()
+    }
+  }
+
+  @Test
   fun cancellingAfterHeadersBeforeDeliveryClosesTheUndeliveredResponse() = runBlocking {
     val queued = Channel<Runnable>(Channel.UNLIMITED)
     val dispatcher = object : CoroutineDispatcher() {

@@ -106,7 +106,7 @@ final class StreamingBody: BodyReader, @unchecked Sendable {
             readIndex = 0
           }
           buffered -= chunk.count
-          let shouldResume = paused && buffered < limit / 2
+          let shouldResume = paused && buffered < max(1, limit / 2)
           if shouldResume {
             paused = false
             resume()
