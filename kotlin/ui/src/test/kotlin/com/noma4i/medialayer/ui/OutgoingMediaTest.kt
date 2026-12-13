@@ -22,7 +22,10 @@ import com.noma4i.medialayer.testing.FakeOutgoingRemote
 import com.noma4i.medialayer.testing.ManualOutgoingClock
 import com.noma4i.medialayer.testing.OutgoingTesting
 import java.io.File
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -180,6 +183,146 @@ class OutgoingMediaTest {
     item.remote = "https://cdn/m17.png"
     waitFor { item.phase == OutgoingPhase.Ready }
     waitFor { !OutgoingStore(store).held("m17") }
+  }
+
+  @Test
+  fun inv_outgoing_17_a_new_registry_recovers_the_kept_original_without_a_supplied_local() {
+    val kept = declare("m17r").local!!
+    val meta = File(kept.parentFile, "meta")
+    meta.writeText("123\n456")
+    Outgoing.install(remote, clock, store)
+    assertTrue(original.delete())
+    val restored = declare("m17r", local = null)
+    assertEquals(kept, restored.local)
+    assertTrue(kept.exists())
+    assertTrue(restored.hasLocal)
+    val times = meta.readText().lines().map { it.toLong() }
+    assertEquals(123L, times[0])
+    assertTrue(times[1] > 456L)
+    waitFor { restored.cover.value != null }
+  }
+
+  @Test
+  fun inv_outgoing_17_ready_clears_local_and_cover_and_redeclaring_takes_nothing_back() {
+    val item = declare("m17c")
+    val kept = item.local!!
+    waitFor { item.cover.value != null }
+    remote.answer("https://cdn/m17c.png", RemoteResult.Complete)
+    item.remote = "https://cdn/m17c.png"
+    waitFor { item.phase == OutgoingPhase.Ready }
+    assertEquals(null, item.local)
+    assertEquals(null, item.cover.value)
+    assertEquals(null, declare("m17c").local)
+    remote.hold("https://cdn/m17c2.png")
+    item.remote = "https://cdn/m17c2.png"
+    assertEquals(null, declare("m17c").local)
+    assertFalse(kept.exists())
+    assertFalse(OutgoingStore(store).held("m17c"))
+  }
+
+  @Test
+  fun inv_outgoing_17_a_decode_that_is_late_for_ready_publishes_no_cover() {
+    val queued = java.util.concurrent.ConcurrentLinkedQueue<Runnable>()
+    val dispatcher = prepareDispatcher
+    prepareDispatcher = object : CoroutineDispatcher() {
+      override fun dispatch(context: CoroutineContext, block: Runnable) { queued.add(block) }
+    }
+    try {
+      val item = declare("m17d")
+      waitFor { queued.isNotEmpty() }
+      remote.answer("https://cdn/m17d.png", RemoteResult.Complete)
+      item.remote = "https://cdn/m17d.png"
+      waitFor { item.phase == OutgoingPhase.Ready }
+      while (true) (queued.poll() ?: break).run()
+      runBlocking { item.prepareCover() }
+      assertEquals(null, item.cover.value)
+    } finally {
+      prepareDispatcher = dispatcher
+    }
+  }
+
+  private fun withQueuedRenewals(body: (queued: java.util.Queue<Runnable>, runQueued: () -> Unit) -> Unit) {
+    val queued = java.util.concurrent.ConcurrentLinkedQueue<Runnable>()
+    val runQueued = { while (true) (queued.poll() ?: break).run() }
+    // The drain is shared: an earlier test's renewal must be written before this one queues its own.
+    waitFor { OutgoingStore.renewalsIdle }
+    val dispatcher = OutgoingStore.renewalDispatcher
+    OutgoingStore.renewalDispatcher = object : CoroutineDispatcher() {
+      override fun dispatch(context: CoroutineContext, block: Runnable) { queued.add(block) }
+    }
+    try {
+      body(queued, runQueued)
+    } finally {
+      runQueued()
+      OutgoingStore.renewalDispatcher = dispatcher
+    }
+  }
+
+  @Test
+  fun inv_outgoing_17_a_declaration_after_ready_queues_no_renewal() = withQueuedRenewals { queued, _ ->
+    val item = declare("m17q")
+    remote.answer("https://cdn/m17q.png", RemoteResult.Complete)
+    item.remote = "https://cdn/m17q.png"
+    waitFor { item.phase == OutgoingPhase.Ready }
+    declare("m17q")
+    declare("m17q")
+    assertEquals(0, queued.size)
+  }
+
+  @Test
+  fun inv_outgoing_17_a_repeated_declaration_writes_its_time_off_the_caller() = withQueuedRenewals { _, runQueued ->
+    Outgoing.install(remote, clock, File(store, "touch"))
+    val meta = File(declare("m17t").local!!.parentFile, "meta")
+    meta.writeText("123\n456")
+    declare("m17t")
+    declare("m17t")
+    assertEquals("123\n456", meta.readText())
+    runQueued()
+    val times = meta.readText().lines().map { it.toLong() }
+    assertEquals(123L, times[0])
+    assertTrue(times[1] > 456L)
+  }
+
+  @Test
+  fun inv_outgoing_17_a_pending_renewal_beats_the_sweep_and_never_brings_a_released_original_back() = withQueuedRenewals { _, runQueued ->
+    val root = File(store, "sweep")
+    var time = 1_000_000L
+    val custody = OutgoingStore(root) { time }
+    val kept = custody.adopt("m17s", original)
+    val meta = File(kept.parentFile, "meta")
+    time += 25 * 60 * 60 * 1000L
+    val newest = time
+    val folder = kept.parentFile!!
+    custody.renew(folder)
+    OutgoingStore(root) { newest }.sweep()
+    assertTrue(kept.exists())
+    assertEquals("1000000\n$newest", meta.readText())
+    time -= 60 * 60 * 1000L
+    custody.renew(folder)
+    runQueued()
+    assertEquals("1000000\n$newest", meta.readText())
+    custody.renew(folder)
+    OutgoingStore(root).release("m17s")
+    custody.renew(folder)
+    runQueued()
+    assertFalse(kept.parentFile!!.exists())
+  }
+
+  @Test
+  fun inv_outgoing_12_a_composed_view_keeps_the_picture_after_ready_until_the_remote_is_drawn() {
+    val drawn = CompletableDeferred<Unit>()
+    val slow = mediaImageLoader(context, ImageBytes { _, _ -> drawn.await(); com.noma4i.medialayer.ImageFetchResult(pngBytes(), com.noma4i.medialayer.ImageOrigin.CACHE) }, stats = layer.imageStats()).newBuilder().allowHardware(false).build()
+    val item = declare("m12k")
+    waitFor { item.cover.value != null }
+    rule.setContent { MediaLayerProvider(CompletableDeferred(layer), slow, slots.players) { OutgoingMediaView(item, Modifier.size(50.dp)) } }
+    rule.onNodeWithContentDescription("cover").assertExists()
+    remote.answer("https://cdn/m12k.png", RemoteResult.Complete)
+    item.remote = "https://cdn/m12k.png"
+    waitFor { described("m12k") == "ready" }
+    assertEquals(null, item.cover.value)
+    rule.onNodeWithContentDescription("cover").assertExists()
+    drawn.complete(Unit)
+    waitFor { rule.onAllNodes(hasContentDescription("cover")).fetchSemanticsNodes().isEmpty() }
   }
 
   @Test

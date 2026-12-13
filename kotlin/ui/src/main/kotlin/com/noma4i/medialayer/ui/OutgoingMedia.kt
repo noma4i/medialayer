@@ -56,16 +56,30 @@ internal class OutgoingEntry(
   private val runtime: OutgoingRuntime
 ) {
   private val store = runtime.store()
-  /** The original kept by the library under the key until `ready`, or the declared file when no store is open. */
-  @Volatile var local: File? = local?.let { source -> runCatching { store?.adopt(key, source) }.getOrNull() ?: source }
+  /**
+   * The original kept by the library under the key until `ready` (also one kept before a relaunch), or the declared file when no store
+   * is open. `null` from `ready` on.
+   */
+  @Volatile var local: File?
     private set
+  /** The store folder of a held original, `null` without custody and from `ready` on: a repeated declaration only moves its time. */
+  @Volatile private var custodied: File?
+
+  init {
+    val adopted = local?.let { source -> runCatching { store?.adopt(key, source) }.getOrNull() }
+    val recovered = if (local == null) runCatching { store?.recover(key) }.getOrNull() else null
+    custodied = (adopted ?: recovered)?.parentFile
+    this.local = adopted ?: local ?: recovered
+  }
 
   private val lock = Any()
   private val coverState = MutableStateFlow<ImageBitmap?>(null)
-  /** The small cover of [local], decoded once when the local is adopted, off Main. The view draws it from its first frame. */
+  /** The small cover of [local], decoded once when the local is adopted, off Main; `null` from `ready` on. */
   val cover: StateFlow<ImageBitmap?> = coverState.asStateFlow()
   private var coverJob: Job? = null
-  private var state: OutgoingState = outgoingDeclare(key, kind.toOutgoing(), local != null, blurHash)
+  /** `ready` was reached: the original is given back and never taken again. Guarded by [lock]. */
+  private var released = false
+  private var state: OutgoingState = outgoingDeclare(key, kind.toOutgoing(), this.local != null, blurHash)
   private val phaseState = MutableStateFlow(state.phase)
   private var fetch: Job? = null
   private var fetchedUrl: String? = null
@@ -102,14 +116,18 @@ internal class OutgoingEntry(
 
   /** A declaration of the same key: re-adopts a kept local; a local for an entry that has none is taken now (custody as at creation) and folded into the core. */
   internal fun touch(declared: File?) {
-    val kept = local
-    if (kept != null) { runCatching { store?.adopt(key, kept) }; return }
-    if (declared == null) return
-    val adopted = runCatching { store?.adopt(key, declared) }.getOrNull() ?: declared
+    // No lock and no file work here.
+    custodied?.let { store?.renew(it); return }
     synchronized(lock) {
-      if (local != null) return
-      local = adopted
-      startCover(adopted)
+      if (released) return
+      val kept = local
+      if (kept != null) { custodied = runCatching { store?.adopt(key, kept) }.getOrNull()?.parentFile; return }
+      if (declared == null) return
+      val adopted = runCatching { store?.adopt(key, declared) }.getOrNull()
+      custodied = adopted?.parentFile
+      val taken = adopted ?: declared
+      local = taken
+      startCover(taken)
       fold(OutgoingEvent.Local(true))
     }
   }
@@ -118,7 +136,8 @@ internal class OutgoingEntry(
     coverJob?.cancel()
     coverJob = runtime.scope.launch {
       val admit = ProcessMediaEnvironment.current?.media?.let { runCatching { it.decodeAdmit() }.getOrNull() }
-      coverState.value = runCatching { decodeImage(ImageInput { file.inputStream() }, COVER_SIDE, admit).asImageBitmap() }.getOrNull()
+      val decoded = runCatching { decodeImage(ImageInput { file.inputStream() }, COVER_SIDE, admit).asImageBitmap() }.getOrNull()
+      synchronized(lock) { if (!released) coverState.value = decoded }
     }
   }
 
@@ -136,8 +155,9 @@ internal class OutgoingEntry(
   private fun fold(event: OutgoingEvent) {
     synchronized(lock) {
       state = outgoingNext(state, event)
-      phaseState.value = state.phase
+      // Release first: a collector of the phase sees `ready` with local and cover already cleared.
       if (state.phase == OutgoingPhase.Ready) release()
+      phaseState.value = state.phase
       val url = state.inputs.remote
       if (url != null && state.inputs.remoteResult == null && (fetchedUrl != url || fetch?.isActive != true)) startFetch(url)
       scheduleReask()
@@ -147,6 +167,12 @@ internal class OutgoingEntry(
   private fun release() {
     reask?.cancel()
     reask = null
+    if (released) return
+    released = true
+    custodied = null
+    coverJob?.cancel()
+    coverState.value = null
+    local = null
     runCatching { store?.release(key) }
   }
 
@@ -197,7 +223,7 @@ class OutgoingMedia internal constructor(private val entry: OutgoingEntry) {
   val kind: Kind get() = entry.kind
   val blurHash: String? get() = entry.blurHash
 
-  /** The original kept by the library under the key until `ready`, or the declared file when no store is open. */
+  /** The original kept by the library under the key until `ready`, or the declared file when no store is open; `null` from `ready` on. */
   val local: File? get() = entry.local
   val hasLocal: Boolean get() = entry.hasLocal
 

@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -30,6 +31,7 @@ import com.noma4i.medialayer.MediaState
 import com.noma4i.medialayer.OutgoingFailure
 import com.noma4i.medialayer.OutgoingPhase
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.withContext
 
 /** What is drawn before the remote copy is ready. Local, then the blur hash, then the app's custom cover, in that order of preference. */
@@ -87,17 +89,22 @@ fun OutgoingMediaView(
 @Composable
 private fun Cover(item: OutgoingMedia, cover: OutgoingCover, contentScale: ContentScale) {
   if (cover is OutgoingCover.Custom) { cover.content(); return }
-  val picture by item.cover.collectAsState()
-  val decoder = LocalBlurDecoder.current
-  val hash = item.blurHash
-  val blurred by produceState<ImageBitmap?>(null, hash, picture == null) {
-    value = if (picture == null && hash != null) decodeBlur(hash, decoder) else null
-  }
-  val radius = (cover as? OutgoingCover.BlurredLocal)?.radius
-  val shown = picture ?: blurred
-  if (shown != null) {
-    val blurs = radius != null && picture != null
-    val blur = if (blurs && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Modifier.blur(radius!!) else Modifier
-    Image(shown, if (blurs) "cover-blurred" else "cover", Modifier.fillMaxSize().then(blur), contentScale = contentScale)
+  // Scoped by the item behind the handle: handles of one key share the flow.
+  key(item.cover) {
+    // `ready` clears the cover of the item; this view keeps drawing its last picture until it leaves (the remote copy is on screen).
+    val flow = item.cover
+    val picture by remember(flow) { flow.filterNotNull() }.collectAsState(initial = flow.value)
+    val decoder = LocalBlurDecoder.current
+    val hash = item.blurHash
+    val blurred by produceState<ImageBitmap?>(null, hash, picture == null) {
+      value = if (picture == null && hash != null) decodeBlur(hash, decoder) else null
+    }
+    val radius = (cover as? OutgoingCover.BlurredLocal)?.radius
+    val shown = picture ?: blurred
+    if (shown != null) {
+      val blurs = radius != null && picture != null
+      val blur = if (blurs && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Modifier.blur(radius!!) else Modifier
+      Image(shown, if (blurs) "cover-blurred" else "cover", Modifier.fillMaxSize().then(blur), contentScale = contentScale)
+    }
   }
 }
