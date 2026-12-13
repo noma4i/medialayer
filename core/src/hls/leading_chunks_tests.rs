@@ -48,6 +48,42 @@ fn inv_hls_01_each_chunk_carries_the_map_that_applies_to_it() {
     assert_eq!(Playlist::parse(unquoted, "").chunks[0].init, None);
 }
 
+fn map_url(len: usize) -> String {
+    format!("https://o.test/{}", "m".repeat(len - "https://o.test/".len()))
+}
+
+fn mapped(map: &str, count: usize) -> Playlist {
+    let segments = "#EXTINF:2,\ns.m4s\n".repeat(count);
+    Playlist::parse(&format!("#EXTM3U\n#EXT-X-MAP:URI=\"{map}\"\n{segments}"), "")
+}
+
+#[test]
+fn inv_hls_01_segments_share_one_map_allocation() {
+    let (short_map, long_map) = (map_url(32), map_url(4096));
+    let (short, long) = (mapped(&short_map, 4096), mapped(&long_map, 4096));
+    for (playlist, map) in [(&short, &short_map), (&long, &long_map)] {
+        assert_eq!(playlist.chunks.len(), 4096);
+        let first = playlist.chunks[0].init.as_ref().expect("map");
+        assert_eq!(&**first, map.as_str());
+        assert!(playlist.chunks.iter().all(|chunk| chunk.init.as_ref().is_some_and(|init| std::sync::Arc::ptr_eq(init, first))));
+    }
+    assert_eq!(long.memory_bytes() - short.memory_bytes(), 3 * (long_map.len() - short_map.len()));
+}
+
+#[test]
+fn inv_hls_01_memory_counts_each_map_group_once() {
+    let text = "#EXTM3U\n#EXT-X-MAP:URI=\"a.mp4\"\n#EXTINF:2,\ns0\n#EXTINF:2,\ns1\n#EXT-X-MAP:URI=\"long.mp4\"\n#EXTINF:2,\ns2\n#EXTINF:2,\ns3\n#EXT-X-MAP:URI=\"a.mp4\"\n#EXTINF:2,\ns4\n";
+    let playlist = Playlist::parse(text, "");
+    let maps: Vec<_> = playlist.chunks.iter().map(|chunk| chunk.init.clone().expect("map")).collect();
+    assert_eq!(maps.iter().map(|map| &**map).collect::<Vec<_>>(), ["a.mp4", "a.mp4", "long.mp4", "long.mp4", "a.mp4"]);
+    let shared: Vec<bool> = maps.windows(2).map(|pair| std::sync::Arc::ptr_eq(&pair[0], &pair[1])).collect();
+    assert_eq!(shared, [true, false, true, false]);
+    let mut bare = Playlist::parse(text, "");
+    bare.chunks.iter_mut().for_each(|chunk| chunk.init = None);
+    let counters = 2 * std::mem::size_of::<usize>();
+    assert_eq!(playlist.memory_bytes() - bare.memory_bytes(), 3 * counters + "a.mp4".len() * 2 + "long.mp4".len());
+}
+
 #[test]
 fn inv_hls_05_handles_crlf_blank_lines_queries_and_absolute_urls() {
     let manifest = "#EXTM3U\r\n\r\n#EXTINF:1.0,\r\na.ts?token=1&x=2\r\n\r\n#EXTINF:1.0,\r\nhttps://h/b.ts\r\n";

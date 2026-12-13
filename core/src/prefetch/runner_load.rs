@@ -158,10 +158,10 @@ pub(super) async fn load_chunk(
 ) -> Result<(Vec<(String, u64)>, Option<String>), Outcome> {
     let mut parts = Vec::new();
     let mut init = None;
-    if let Some(url) = chunk.init.as_ref().filter(|_| !init_loaded) {
+    if let Some(url) = chunk.init.as_deref().filter(|_| !init_loaded) {
         let progress = Notify::new();
-        parts.push((url.clone(), bounded(timeout, &progress, loader.load(url, &source.headers, Priority::Prefetch, &progress)).await?));
-        init = Some(url.clone());
+        parts.push((url.to_string(), bounded(timeout, &progress, loader.load(url, &source.headers, Priority::Prefetch, &progress)).await?));
+        init = Some(url.to_string());
     }
     let progress = Notify::new();
     parts.push((chunk.segment.clone(), bounded(timeout, &progress, loader.load(&chunk.segment, &source.headers, Priority::Prefetch, &progress)).await?));

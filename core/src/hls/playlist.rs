@@ -1,5 +1,6 @@
 use super::Chunk;
 use bytes::Bytes;
+use std::sync::Arc;
 use url::Url;
 
 pub struct Playlist {
@@ -25,7 +26,7 @@ impl Playlist {
         let mut streams = 0;
         let mut dropping = false;
         let mut variant_next = false;
-        let mut init = None;
+        let mut init: Option<Arc<str>> = None;
         let mut duration = None;
         let mut timing_valid = true;
         let mut has_segments = false;
@@ -54,7 +55,7 @@ impl Playlist {
                     resolved.push_str("URI=\"");
                     let Some((uri, tail)) = after.split_once('"') else { rest = after; break };
                     let url = if uri.is_empty() { String::new() } else { resolve(&base, uri) };
-                    if trimmed.starts_with("#EXT-X-MAP") && !dropping { init = Some(url.clone()); }
+                    if trimmed.starts_with("#EXT-X-MAP") && !dropping { init = Some(Arc::from(url.as_str())); }
                     if is_http(&url) {
                         result.references.push(url.clone());
                         resolved.push_str("./");
@@ -105,8 +106,22 @@ impl Playlist {
         std::mem::size_of::<Self>() + self.body.len()
             + self.references.capacity() * std::mem::size_of::<String>() + self.references.iter().map(String::capacity).sum::<usize>()
             + self.variant.as_ref().map_or(0, String::capacity)
-            + self.chunks.capacity() * std::mem::size_of::<Chunk>() + self.chunks.iter().map(|chunk| chunk.segment.capacity() + chunk.init.as_ref().map_or(0, String::capacity)).sum::<usize>()
+            + self.chunks.capacity() * std::mem::size_of::<Chunk>() + self.chunks.iter().map(|chunk| chunk.segment.capacity()).sum::<usize>()
+            + self.map_bytes()
             + self.durations.capacity() * std::mem::size_of::<u64>()
+    }
+
+    fn map_bytes(&self) -> usize {
+        let counters = 2 * std::mem::size_of::<usize>();
+        let mut previous: Option<&Arc<str>> = None;
+        let mut bytes = 0;
+        for init in self.chunks.iter().filter_map(|chunk| chunk.init.as_ref()) {
+            if !previous.is_some_and(|last| Arc::ptr_eq(last, init)) {
+                bytes += counters + init.len();
+            }
+            previous = Some(init);
+        }
+        bytes
     }
 }
 

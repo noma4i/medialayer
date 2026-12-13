@@ -55,8 +55,8 @@ async fn load_stream(loader: &dyn Loader, source: &Source, timeout: Duration) ->
     let mut loaded_inits = std::collections::HashSet::new();
     let mut parts = Vec::new();
     for chunk in &plan.chunks {
-        let init = chunk.init.iter().filter(|init| loaded_inits.insert(init.as_str()));
-        for url in init.chain([&chunk.segment]) {
+        let init = chunk.init.as_deref().into_iter().filter(|init| loaded_inits.insert(*init));
+        for url in init.chain([chunk.segment.as_str()]) {
             let size = retried(|| async {
                 let progress = Notify::new();
                 bounded(timeout, &progress, loader.load(url, &source.headers, Priority::Prefetch, &progress)).await

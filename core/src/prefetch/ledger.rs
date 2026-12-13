@@ -180,7 +180,7 @@ impl PrefetchLedger {
             return NextLoad::Done;
         }
         let chunk = plan.chunks[entry.loaded].clone();
-        let init_loaded = chunk.init.as_ref().is_none_or(|init| entry.inits.contains(init));
+        let init_loaded = chunk.init.as_deref().is_none_or(|init| entry.inits.contains(init));
         NextLoad::Chunk { index: entry.loaded, chunk, init_loaded }
     }
 
