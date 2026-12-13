@@ -25,6 +25,8 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
   private var chosenPhotoSize: PixelSize?
   private var tokens: [NSObjectProtocol] = []
   private var previews: [ObjectIdentifier: WeakPreview] = [:]
+  /// Layers of queued attach and detach calls, guarded by `lock`.
+  private var pendingPreviews: [UUID: AVCaptureVideoPreviewLayer] = [:]
   private var previewLinks: [ObjectIdentifier: AVCaptureConnection] = [:]
   private var videoPort: AVCaptureInput.Port?
   /// Same rule as the movie connection (front lens and profile.mirrorFrontVideo, or mirrorFrontPhoto for a photo profile), so the preview shows the picture of the file.
@@ -187,7 +189,9 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
 
   /// The preview layer joins the session here, on the session queue: both the join and its connection take the session lock, so Main never touches the session.
   func attachPreviewLayer(_ layer: AVCaptureVideoPreviewLayer) {
+    let token = hold(layer)
     queue.async {
+      guard let layer = self.take(token) else { return }
       let id = ObjectIdentifier(layer)
       layer.setSessionWithNoConnection(self.session)
       self.previews[id] = WeakPreview(layer)
@@ -199,7 +203,9 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
   }
 
   func detachPreviewLayer(_ layer: AVCaptureVideoPreviewLayer) {
+    let token = hold(layer)
     queue.async {
+      guard let layer = self.take(token) else { return }
       let id = ObjectIdentifier(layer)
       self.previews[id] = nil
       if let link = self.previewLinks.removeValue(forKey: id) {
@@ -209,6 +215,17 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
       }
       layer.session = nil // a layer that still holds the session configures it on the thread that releases it
     }
+  }
+
+  /// Keeps the layer alive until the queued operation takes it. The queue block carries only the token.
+  private func hold(_ layer: AVCaptureVideoPreviewLayer) -> UUID {
+    let token = UUID()
+    lock.withLock { pendingPreviews[token] = layer }
+    return token
+  }
+
+  private func take(_ token: UUID) -> AVCaptureVideoPreviewLayer? {
+    lock.withLock { pendingPreviews.removeValue(forKey: token) }
   }
 
   private func linkPreview(_ id: ObjectIdentifier) {

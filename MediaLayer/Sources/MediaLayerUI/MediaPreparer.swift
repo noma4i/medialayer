@@ -61,7 +61,7 @@ public final class MediaPreparer: @unchecked Sendable {
           switch plan {
           case let .video(plan, _, audioBitrate, audioChannels, audioSampleRate, mirror):
             let audio = PrepareAudio(bitrate: audioBitrate, channels: audioChannels, sampleRate: audioSampleRate)
-            try await PrepareVideoWrite.run(source: URL(fileURLWithPath: job.source), output: temp, plan: plan, audio: audio, mirror: mirror, entry: entry, report: monotonic.report)
+            try await PrepareVideoWrite.run(source: URL(fileURLWithPath: job.source), output: temp, plan: plan, audio: audio, mirror: mirror, entry: entry, report: { @Sendable value in monotonic.report(value) })
             mime = "video/mp4"
           case let .image(plan, quality, format):
             try PrepareImageWrite.run(source: URL(fileURLWithPath: job.source), output: temp, plan: plan, quality: quality, format: format, probeFacts: photoFacts, photoFailure: photoFailure)

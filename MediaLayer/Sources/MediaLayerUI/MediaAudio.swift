@@ -50,15 +50,15 @@ public final class AudioPlayback {
     guard mount == nil else { return }
     let token = gate.open()
     let relay = PlaybackRelay(receive: { [weak self, gate] value in
-      gate.deliver(token) {
+      gate.deliver(token) { [weak self] in
         self?.playback = value
         self?.awake.set(playing: value.playing)
       }
     }, failure: { [weak self, gate] error in
-      gate.deliver(token) { self?.follow(.failed(detail: String(describing: error))) }
+      gate.deliver(token) { [weak self] in self?.follow(.failed(detail: String(describing: error))) }
     })
     mount = PlaceMount(places: places, item: item, playback: relay) { [weak self, gate] error in
-      gate.deliver(token) { self?.follow(.failed(detail: String(describing: error))) }
+      gate.deliver(token) { [weak self] in self?.follow(.failed(detail: String(describing: error))) }
     }
     push()
   }

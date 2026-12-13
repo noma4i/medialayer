@@ -154,8 +154,8 @@ final class PrepareEncodeJob: @unchecked Sendable {
       throw PrepareFailure(message: "the video cannot be read or written")
     }
     writer.startSession(atSourceTime: .zero)
-    async let video: Void = pump(input: videoInput, output: videoOutput, reportsProgress: true)
-    async let audio: Void = pumpAudio()
+    async let video: Void = pump(.video)
+    async let audio: Void = pump(.audio)
     _ = try await (video, audio)
     if isCancelled {
       await withCheckedContinuation { stopped.wait($0) }
@@ -175,12 +175,20 @@ final class PrepareEncodeJob: @unchecked Sendable {
 
   private var isCancelled: Bool { state.update { $0.cancelled } }
 
-  private func pumpAudio() async throws {
-    guard let audioInput, let audioOutput else { return }
-    try await pump(input: audioInput, output: audioOutput, reportsProgress: false)
+  private enum Track { case video, audio }
+
+  /// The writer input and the reader output of one track. Both are fixed at init, so every call gives the same pair.
+  private func channel(_ track: Track) -> (input: AVAssetWriterInput, output: AVAssetReaderOutput)? {
+    switch track {
+    case .video: return (videoInput, videoOutput)
+    case .audio:
+      guard let audioInput, let audioOutput else { return nil }
+      return (audioInput, audioOutput)
+    }
   }
 
-  private func pump(input: AVAssetWriterInput, output: AVAssetReaderOutput, reportsProgress: Bool) async throws {
+  private func pump(_ track: Track) async throws {
+    guard let writerInput = channel(track)?.input else { return }
     let gate = PreparePumpGate()
     if state.update({ state -> Bool in
       state.gates.append(gate)
@@ -188,7 +196,8 @@ final class PrepareEncodeJob: @unchecked Sendable {
     }) { gate.finish() }
     await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
       gate.wait(continuation)
-      input.requestMediaDataWhenReady(on: queue) { [self] in
+      writerInput.requestMediaDataWhenReady(on: queue) { [self] in
+        guard let (input, output) = channel(track) else { return gate.finish() }
         while input.isReadyForMoreMediaData {
           if isCancelled {
             gate.finish()
@@ -199,7 +208,7 @@ final class PrepareEncodeJob: @unchecked Sendable {
             gate.finish()
             return
           }
-          if reportsProgress, duration > 0 {
+          if track == .video, duration > 0 {
             report(min(max(CMSampleBufferGetPresentationTimeStamp(buffer).seconds / duration, 0), 1))
           }
         }
