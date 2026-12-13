@@ -7841,6 +7841,64 @@ public func FfiConverterTypeDominant_lower(_ value: Dominant) -> RustBuffer {
 }
 
 
+public struct DownloadCapacity: Equatable, Hashable {
+    public var occupied: UInt32
+    public var limit: UInt32
+    public var oldestActiveMs: UInt64?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(occupied: UInt32, limit: UInt32, oldestActiveMs: UInt64?) {
+        self.occupied = occupied
+        self.limit = limit
+        self.oldestActiveMs = oldestActiveMs
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension DownloadCapacity: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDownloadCapacity: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DownloadCapacity {
+        return
+            try DownloadCapacity(
+                occupied: FfiConverterUInt32.read(from: &buf), 
+                limit: FfiConverterUInt32.read(from: &buf), 
+                oldestActiveMs: FfiConverterOptionUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: DownloadCapacity, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.occupied, into: &buf)
+        FfiConverterUInt32.write(value.limit, into: &buf)
+        FfiConverterOptionUInt64.write(value.oldestActiveMs, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDownloadCapacity_lift(_ buf: RustBuffer) throws -> DownloadCapacity {
+    return try FfiConverterTypeDownloadCapacity.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDownloadCapacity_lower(_ value: DownloadCapacity) -> RustBuffer {
+    return FfiConverterTypeDownloadCapacity.lower(value)
+}
+
+
 /**
  * How to encode an image held in memory: the turn that makes it upright, whether the transparency is flattened onto white
  * (a JPEG has none) and the memory asked of the Ledger: one raster for the encoder and one more for each redraw.
@@ -8918,14 +8976,16 @@ public struct MediaFailure: Equatable, Hashable {
     public var url: String
     public var stage: FailureStage
     public var reason: String
+    public var download: DownloadCapacity?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(kind: Kind, url: String, stage: FailureStage, reason: String) {
+    public init(kind: Kind, url: String, stage: FailureStage, reason: String, download: DownloadCapacity? = nil) {
         self.kind = kind
         self.url = url
         self.stage = stage
         self.reason = reason
+        self.download = download
     }
 
     
@@ -8947,7 +9007,8 @@ public struct FfiConverterTypeMediaFailure: FfiConverterRustBuffer {
                 kind: FfiConverterTypeKind.read(from: &buf), 
                 url: FfiConverterString.read(from: &buf), 
                 stage: FfiConverterTypeFailureStage.read(from: &buf), 
-                reason: FfiConverterString.read(from: &buf)
+                reason: FfiConverterString.read(from: &buf), 
+                download: FfiConverterOptionTypeDownloadCapacity.read(from: &buf)
         )
     }
 
@@ -8956,6 +9017,7 @@ public struct FfiConverterTypeMediaFailure: FfiConverterRustBuffer {
         FfiConverterString.write(value.url, into: &buf)
         FfiConverterTypeFailureStage.write(value.stage, into: &buf)
         FfiConverterString.write(value.reason, into: &buf)
+        FfiConverterOptionTypeDownloadCapacity.write(value.download, into: &buf)
     }
 }
 
@@ -18149,6 +18211,30 @@ fileprivate struct FfiConverterOptionTypeCropLayout: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeCropLayout.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeDownloadCapacity: FfiConverterRustBuffer {
+    typealias SwiftType = DownloadCapacity?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeDownloadCapacity.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeDownloadCapacity.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
