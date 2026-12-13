@@ -51,7 +51,7 @@ async fn inv_heal_15_a_visible_wanted_key_without_ready_heals_once() {
     assert_eq!(rig.factory.created.lock().unwrap().len(), 2);
     assert_eq!(rig.parts.routes.barrier_entries(), 1);
     let reported = failures_until_closed(&stage.inner.failures, &log).await;
-    assert_eq!(reported, vec![crate::failures::MediaFailure { kind: Kind::Video, url: key, stage: crate::failures::FailureStage::Recovered, reason: "healed slot".into() }]);
+    assert_eq!(reported, vec![crate::failures::MediaFailure { kind: Kind::Video, url: key, stage: crate::failures::FailureStage::Recovered, reason: "healed slot".into(), download: None }]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -93,7 +93,7 @@ async fn inv_heal_17_a_key_whose_proxy_delivers_bytes_is_not_healed() {
     stage.inner.tick_finished.notified().await;
     assert_eq!(rig.parts.routes.barrier_entries(), 1);
     let reported = failures_until_closed(&stage.inner.failures, &log).await;
-    assert_eq!(reported, vec![crate::failures::MediaFailure { kind: Kind::Video, url: key, stage: crate::failures::FailureStage::Recovered, reason: "healed slot".into() }]);
+    assert_eq!(reported, vec![crate::failures::MediaFailure { kind: Kind::Video, url: key, stage: crate::failures::FailureStage::Recovered, reason: "healed slot".into(), download: None }]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -122,7 +122,7 @@ async fn inv_heal_15_proxy_repair_reports_the_route_used() {
             assert_eq!(route, rig.parts.routes.play_url(&video(&key)).url);
         }
         let reason = if stopped { "healed slot" } else { "healed proxy" };
-        assert_eq!(failures_until_closed(&stage.inner.failures, &log).await, vec![crate::failures::MediaFailure { kind: Kind::Video, url: key, stage: crate::failures::FailureStage::Recovered, reason: reason.into() }]);
+        assert_eq!(failures_until_closed(&stage.inner.failures, &log).await, vec![crate::failures::MediaFailure { kind: Kind::Video, url: key, stage: crate::failures::FailureStage::Recovered, reason: reason.into(), download: None }]);
     }
 }
 
@@ -171,7 +171,7 @@ async fn inv_heal_15_a_final_failure_does_not_start_a_heal_loop() {
     settle_tick(stage).await;
     eventually(|| stage.commands_idle()).await;
     assert_eq!(rig.parts.routes.barrier_entries(), 0);
-    assert_eq!(failures_until_closed(&stage.inner.failures, &log).await, vec![crate::failures::MediaFailure { kind: Kind::Video, url: key, stage: crate::failures::FailureStage::Play, reason: "decoder died".into() }]);
+    assert_eq!(failures_until_closed(&stage.inner.failures, &log).await, vec![crate::failures::MediaFailure { kind: Kind::Video, url: key, stage: crate::failures::FailureStage::Play, reason: "decoder died".into(), download: None }]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1142,7 +1142,7 @@ async fn inv_api_72_a_final_playback_failure_reaches_the_failure_listeners() {
     }
 
     let reported = failures_until_closed(&failures, &log).await;
-    let expected = crate::failures::MediaFailure { kind: Kind::Video, url: url_of(0), stage: crate::failures::FailureStage::Play, reason: "decoder died".to_string() };
+    let expected = crate::failures::MediaFailure { kind: Kind::Video, url: url_of(0), stage: crate::failures::FailureStage::Play, reason: "decoder died".to_string(), download: None };
     assert_eq!(reported, vec![expected]);
 }
 

@@ -4,9 +4,25 @@ import ImageIO
 import MediaLayer
 import UniformTypeIdentifiers
 
+func photoFileFacts(_ url: URL) -> (Bool?, Int64?) {
+  do {
+    let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+    return (true, (attributes[.size] as? NSNumber)?.int64Value)
+  } catch let error as NSError {
+    if error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError { return (false, nil) }
+    return (nil, nil)
+  }
+}
+
 enum PrepareImageWrite {
-  static func run(source sourceURL: URL, output: URL, plan: PhotoPlan, quality: Double, format: ImageFormat) throws {
+  static func run(source sourceURL: URL, output: URL, plan: PhotoPlan, quality: Double, format: ImageFormat, probeFacts: (Bool?, Int64?)? = nil, photoFailure: (@Sendable (PhotoReadFailure) -> Void)? = nil) throws {
+    func report(_ stage: String) {
+      guard let photoFailure, let probeFacts else { return }
+      let read = photoFileFacts(sourceURL)
+      photoFailure(PhotoReadFailure(stage: stage, probeExists: probeFacts.0, readExists: read.0, probeBytes: probeFacts.1, readBytes: read.1))
+    }
     guard let source = CGImageSourceCreateWithURL(sourceURL as CFURL, nil) else {
+      report("source_open")
       throw PrepareFailure(message: "\(sourceURL.path) is not an image")
     }
     let options: [CFString: Any] = [
@@ -16,6 +32,7 @@ enum PrepareImageWrite {
       kCGImageSourceThumbnailMaxPixelSize: plan.thumbnailSide
     ]
     guard var result = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+      report("thumbnail_decode")
       throw PrepareFailure(message: "\(sourceURL.path) is not an image")
     }
     let flatten = format != .png

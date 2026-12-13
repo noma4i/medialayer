@@ -213,6 +213,7 @@ impl Proxy {
                         url: url.to_string(),
                         stage: crate::failures::FailureStage::Store,
                         reason: "the stored response could not be read".to_string(),
+                        download: None,
                     });
                     self.fetch_direct(url, headers, limit).await
                 }
@@ -246,6 +247,7 @@ impl Proxy {
                 url: url.to_string(),
                 stage: crate::failures::FailureStage::Load,
                 reason: error.to_string(),
+                download: None,
             });
         }
         outcome
@@ -486,7 +488,7 @@ impl Proxy {
                 FlightOutcome::Failed(message) => return Err(ProxyError::Fetch(message)),
                 FlightOutcome::Unstorable => return Err(ProxyError::StoreRefused),
                 FlightOutcome::QueueFull => return Err(ProxyError::QueueFull),
-                FlightOutcome::Busy => return Err(ProxyError::Busy),
+                FlightOutcome::Busy(_) => return Err(ProxyError::Busy),
                 FlightOutcome::Cancelled | FlightOutcome::Running => {}
             }
         }

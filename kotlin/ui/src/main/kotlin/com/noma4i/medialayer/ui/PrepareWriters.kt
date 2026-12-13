@@ -168,9 +168,22 @@ internal suspend fun exportPrepared(request: VideoExport) = withContext(Dispatch
 }
 
 /** The image of the plan written to [destination]: JPEG on white when the source has alpha, PNG as it is. Returns the mime and the output size, or null when the file does not decode. */
-internal suspend fun writePreparedImage(source: File, destination: File, prepare: PreparePlan.Image): Triple<String, Int, Int>? {
+internal suspend fun writePreparedImage(source: File, destination: File, prepare: PreparePlan.Image, probeFacts: Pair<Boolean?, Long?>? = null, photoFailure: ((PhotoReadFailure) -> Unit)? = null): Triple<String, Int, Int>? {
   val plan = prepare.plan
-  val decoded = BitmapFactory.decodeFile(source.path, BitmapFactory.Options().apply { inSampleSize = plan.sample.toInt() }) ?: return null
+  val options = BitmapFactory.Options().apply { inSampleSize = plan.sample.toInt() }
+  fun report(stage: String) {
+    if (photoFailure != null && probeFacts != null) {
+      val read = photoFileFacts(source)
+      photoFailure(PhotoReadFailure(stage, probeFacts.first, read.first, probeFacts.second, read.second))
+    }
+  }
+  val decoded = if (photoFailure == null || probeFacts == null) BitmapFactory.decodeFile(source.path, options) else {
+    val stream = try { source.inputStream() } catch (_: java.io.FileNotFoundException) {
+      report("source_open")
+      return null
+    }
+    stream.use { BitmapFactory.decodeStream(it, null, options) }.also { if (it == null) report("thumbnail_decode") }
+  } ?: return null
   currentCoroutineContext().ensureActive()
   val turned = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, turnMatrix(plan.turn), true)
   val drawn = if (plan.needsDraw) redraw(turned, plan) else turned

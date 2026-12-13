@@ -73,7 +73,7 @@ impl BlockCursor {
             match (progress.outcome, progress.head) {
                 (FlightOutcome::Rejected(rejection), _) => return Err(OpenFailure::Rejected(rejection)),
                 (FlightOutcome::Failed(message), _) => return Err(OpenFailure::Failed(message)),
-                (FlightOutcome::Busy, _) => return Err(OpenFailure::Busy),
+                (FlightOutcome::Busy(_), _) => return Err(OpenFailure::Busy),
                 (FlightOutcome::StoredWhole, _) => return Err(OpenFailure::StoredWhole),
                 (FlightOutcome::Unstorable, _) => {
                     cursor.resumed = true;

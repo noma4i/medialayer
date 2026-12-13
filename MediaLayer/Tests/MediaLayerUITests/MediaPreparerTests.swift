@@ -906,3 +906,60 @@ struct MediaPrepareTransparencyTests {
     #expect(bottom.red >= 0.9 && bottom.green <= 0.3 && bottom.blue <= 0.3, "the turned opaque half stays red, got \(bottom)")
   }
 }
+
+@Suite(.serialized)
+struct MediaPreparePhotoReadTests {
+  @Test
+  func inv_send_66_secondReadReportsFreshFacts() async throws {
+    let directory = try scratch()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let fixture = try #require(Bundle.module.url(forResource: "exif6_editor", withExtension: "jpg", subdirectory: "Fixtures"))
+    let original = try Data(contentsOf: fixture)
+    let source = directory.appending(path: "photo.jpg")
+    let output = directory.appending(path: "result.jpg")
+    let descriptor = try editDescriptor(plainEdit)
+    for mode in ["valid", "missing", "cachedMissing", "empty", "corrupt"] {
+      try original.write(to: source)
+      let probe = await PrepareFacts.read(source, mime: nil, kind: .image)
+      guard case let .run(.image(plan, quality, format)) = mediaPrepareDecide(descriptor: descriptor, probe: probe) else {
+        Issue.record("expected an image plan")
+        return
+      }
+      let facts = photoFileFacts(source)
+      if mode == "cachedMissing" { _ = try? source.resourceValues(forKeys: [.fileSizeKey]) }
+      if mode == "missing" || mode == "cachedMissing" { try FileManager.default.removeItem(at: source) }
+      if mode == "empty" { try Data().write(to: source) }
+      if mode == "corrupt" {
+        var bytes = [UInt8](original)
+        let marker = try #require(bytes.indices.dropLast(5).first { bytes[$0] == 0xff && bytes[$0 + 1] == 0xc4 })
+        bytes[marker + 5] = 255
+        try Data(bytes).write(to: source)
+      }
+      let events = PrepareSerial([PhotoReadFailure]())
+      let readSource = mode == "missing" ? URL(fileURLWithPath: source.path) : source
+      do {
+        try PrepareImageWrite.run(source: readSource, output: output, plan: plan, quality: quality, format: format, probeFacts: facts) { event in
+          events.update { $0.append(event) }
+        }
+        #expect(mode == "valid")
+      } catch {
+        #expect(mode != "valid")
+        #expect(error.localizedDescription == "\(source.path) is not an image")
+      }
+      let captured = events.update { $0 }
+      if mode == "valid" { #expect(captured.isEmpty); continue }
+      let event = try #require(captured.first)
+      #expect(captured.count == 1)
+      #expect(event.probeExists == true && event.probeBytes == Int64(original.count))
+      #expect(event.readExists == (mode != "missing" && mode != "cachedMissing"))
+      #expect(event.readBytes == (mode == "missing" || mode == "cachedMissing" ? nil : mode == "empty" ? 0 : Int64(original.count)))
+      if mode == "missing" { #expect(event.stage == "source_open") }
+      if mode == "corrupt" { #expect(event.stage == "thumbnail_decode") }
+    }
+    try FileManager.default.removeItem(at: source)
+    let events = PrepareSerial([PhotoReadFailure]())
+    let outcome = await MediaPreparer().run(job: makeJob(88, source, output, descriptor), photoFailure: { event in events.update { $0.append(event) } }) { _ in }
+    guard case .cannotDecode = outcome else { Issue.record("expected initial refusal"); return }
+    #expect(events.update { $0 }.isEmpty)
+  }
+}

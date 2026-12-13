@@ -19,6 +19,15 @@ pub struct MediaFailure {
     pub url: String,
     pub stage: FailureStage,
     pub reason: String,
+    #[uniffi(default = None)]
+    pub download: Option<DownloadCapacity>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DownloadCapacity {
+    pub occupied: u32,
+    pub limit: u32,
+    pub oldest_active_ms: Option<u64>,
 }
 
 #[uniffi::export(with_foreign)]
@@ -151,7 +160,7 @@ mod tests {
     }
 
     fn failure(url: &str) -> MediaFailure {
-        MediaFailure { kind: Kind::Image, url: url.into(), stage: FailureStage::Load, reason: String::new() }
+        MediaFailure { kind: Kind::Image, url: url.into(), stage: FailureStage::Load, reason: String::new(), download: None }
     }
 
     #[test]

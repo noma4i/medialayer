@@ -283,7 +283,7 @@ impl Prefetcher {
                 super::source::SourceKind::Audio => crate::api::Kind::Audio,
             };
             let failures = self.shared.failures.lock().unwrap_or_else(PoisonError::into_inner).clone();
-            failures.report(crate::failures::MediaFailure { kind, url: source.url.clone(), stage: crate::failures::FailureStage::Load, reason: reason.clone() });
+            failures.report(crate::failures::MediaFailure { kind, url: source.url.clone(), stage: crate::failures::FailureStage::Load, reason: reason.clone(), download: None });
             let _ = self.shared.events.send(Settled { url: source.url, outcome: Outcome::Failed(reason) });
             return;
         }

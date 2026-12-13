@@ -9,6 +9,12 @@ import com.noma4i.medialayer.MediaPrepareIntent
 import com.noma4i.medialayer.MediaPrepareJob
 import com.noma4i.medialayer.MediaPrepareOutcome
 import com.noma4i.medialayer.mediaPrepareDescriptor
+import com.noma4i.medialayer.mediaPrepareDecide
+import com.noma4i.medialayer.PhotoEdit
+import com.noma4i.medialayer.ImageFormat
+import com.noma4i.medialayer.PrepareDecision
+import com.noma4i.medialayer.PreparePlan
+import android.graphics.Bitmap
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
@@ -24,6 +30,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(MediaLayerTestRunner::class)
 class MediaPreparerTest {
@@ -33,6 +40,48 @@ class MediaPreparerTest {
   private val bytes = byteArrayOf(1, 2, 3, 4)
 
   private fun source() = File(folder, "clip.mp4").apply { writeBytes(bytes) }
+
+  @Test
+  @GraphicsMode(GraphicsMode.Mode.NATIVE)
+  fun inv_send_66_second_read_reports_fresh_facts() = runBlocking {
+    val source = File(folder, "photo.jpg")
+    val output = File(folder, "photo-out.jpg")
+    val bitmap = Bitmap.createBitmap(40, 20, Bitmap.Config.ARGB_8888)
+    source.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it)) }
+    bitmap.recycle()
+    val original = source.readBytes()
+    val descriptor = mediaPrepareDescriptor(MediaPrepareIntent.Image(PhotoEdit(null, false, null, null, false, 0u), null, ImageFormat.JPEG))
+    for (mode in listOf("valid", "missing", "empty", "corrupt")) {
+      source.writeBytes(original)
+      val probe = probeOfImage(source)!!
+      val plan = (mediaPrepareDecide(descriptor, probe) as PrepareDecision.Run).plan as PreparePlan.Image
+      val facts = photoFileFacts(source)
+      when (mode) {
+        "missing" -> assertTrue(source.delete())
+        "empty" -> source.writeBytes(byteArrayOf())
+        "corrupt" -> source.writeBytes(ByteArray(original.size) { 7 })
+      }
+      val events = mutableListOf<PhotoReadFailure>()
+      val result = writePreparedImage(source, output, plan, facts) { events += it }
+      if (mode == "valid") {
+        assertTrue(result != null)
+        assertTrue(events.isEmpty())
+      } else {
+        assertNull(result)
+        val event = events.single()
+        assertEquals(true, event.probeExists)
+        assertEquals(original.size.toLong(), event.probeBytes)
+        assertEquals(mode != "missing", event.readExists)
+        assertEquals(if (mode == "missing") null else if (mode == "empty") 0L else original.size.toLong(), event.readBytes)
+        assertEquals(if (mode == "missing") "source_open" else "thumbnail_decode", event.stage)
+      }
+    }
+    source.delete()
+    val events = mutableListOf<PhotoReadFailure>()
+    val result = preparer().run(MediaPrepareJob(88u, source.path, output.path, descriptor), { events += it }, {})
+    assertTrue(result is MediaPrepareOutcome.Failed)
+    assertTrue(events.isEmpty())
+  }
 
   private fun descriptor(mirror: Boolean) = mediaPrepareDescriptor(MediaPrepareIntent.Video(null, mirror, CannotDecode.FAIL))
 

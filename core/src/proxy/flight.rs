@@ -36,7 +36,7 @@ pub(super) enum FlightOutcome {
     Rejected(Arc<Rejection>),
     Unstorable,
     QueueFull,
-    Busy,
+    Busy(crate::failures::DownloadCapacity),
     Failed(String),
     Cancelled,
     StoredWhole,
@@ -91,16 +91,16 @@ impl Flight {
 
     pub fn failure(&self, outcome: &FlightOutcome) -> Option<crate::failures::MediaFailure> {
         use crate::failures::{FailureStage, MediaFailure};
-        let (stage, reason) = match outcome {
-            FlightOutcome::Failed(message) => (FailureStage::Load, message.clone()),
-            FlightOutcome::Rejected(rejection) => (FailureStage::Load, format!("origin answered status {}", rejection.status)),
-            FlightOutcome::Busy => (FailureStage::Load, super::BUSY_REASON.to_string()),
-            FlightOutcome::Unstorable => (FailureStage::Store, "the cache refused the write".to_string()),
+        let (stage, reason, download) = match outcome {
+            FlightOutcome::Failed(message) => (FailureStage::Load, message.clone(), None),
+            FlightOutcome::Rejected(rejection) => (FailureStage::Load, format!("origin answered status {}", rejection.status), None),
+            FlightOutcome::Busy(capacity) => (FailureStage::Load, super::BUSY_REASON.to_string(), Some(capacity.clone())),
+            FlightOutcome::Unstorable => (FailureStage::Store, "the cache refused the write".to_string(), None),
             _ => return None,
         };
         let content_type = self.progress.borrow().head.as_ref().and_then(|head| head.content_type.clone());
         let kind = crate::cache::classify_kind(&self.url, &Meta { content_type, total_length: None }).into();
-        Some(MediaFailure { kind, url: self.url.clone(), stage, reason })
+        Some(MediaFailure { kind, url: self.url.clone(), stage, reason, download })
     }
 
     pub fn promote(&self) {
@@ -254,7 +254,7 @@ pub(super) async fn download(inner: &ProxyShared, flight: &Arc<Flight>, headers:
             _ = wait_retired(inner, flight) => return FlightOutcome::Cancelled,
             _ = tokio::time::sleep_until(deadline) => {
                 crate::trace!("heal", "capacity permit-timeout");
-                return FlightOutcome::Busy;
+                return FlightOutcome::Busy(inner.gate(priority).capacity());
             }
             _ = flight.promote.notified(), if priority.is_prefetch() => priority = priority.promoted(),
             permit = inner.gate(priority).acquire(priority) => match permit {

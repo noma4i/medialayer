@@ -85,6 +85,7 @@ async fn accept_loop(inner: Arc<ProxyShared>, socket: TcpListener, mut shutdown:
                             url: address.map_or_else(String::new, |address| format!("http://{address}")),
                             stage: crate::failures::FailureStage::Store,
                             reason: format!("proxy listener refused connections: {error}"),
+                            download: None,
                         });
                         failing = true;
                     }

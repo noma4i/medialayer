@@ -61,6 +61,18 @@ private final class StatsRecorder: StatsListener, @unchecked Sendable {
 }
 
 struct MediaLayerBridgeTests {
+  @Test
+  func inv_heal_18_failure_download_constructor_defaults_and_explicit_values() {
+    let plain = MediaFailure(kind: .image, url: "https://o.test/a", stage: .load, reason: "failure")
+    let capacity = DownloadCapacity(occupied: 1, limit: 1, oldestActiveMs: 10_000)
+    let detailed = MediaFailure(kind: .image, url: "https://o.test/a", stage: .load, reason: "failure", download: capacity)
+
+    #expect(plain.download == nil)
+    #expect(detailed.download?.occupied == 1)
+    #expect(detailed.download?.limit == 1)
+    #expect(detailed.download?.oldestActiveMs == 10_000)
+  }
+
   private func open(settings: MemorySettings) throws -> MediaLayer {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     return try MediaLayer.open(config: OpenConfig(

@@ -42,7 +42,8 @@ struct State {
     max: usize,
     max_waiting: usize,
     reserved: usize,
-    in_use: usize,
+    grants: Vec<(u64, tokio::time::Instant)>,
+    next_grant: u64,
     next: u64,
     playback: BTreeMap<u64, oneshot::Sender<Permit>>,
     prefetch: BTreeMap<u64, oneshot::Sender<Permit>>,
@@ -73,6 +74,7 @@ pub struct PrioritySlots {
 
 pub struct Permit {
     state: Option<Arc<Mutex<State>>>,
+    grant: u64,
 }
 
 thread_local! {
@@ -194,7 +196,8 @@ impl PrioritySlots {
                 max,
                 max_waiting,
                 reserved,
-                in_use: 0,
+                grants: Vec::new(),
+                next_grant: 0,
                 next: 0,
                 playback: BTreeMap::new(),
                 prefetch: BTreeMap::new(),
@@ -223,22 +226,31 @@ impl PrioritySlots {
     }
 
     pub fn in_use(&self) -> usize {
-        lock(&self.state).in_use
+        lock(&self.state).grants.len()
+    }
+
+    pub fn capacity(&self) -> crate::failures::DownloadCapacity {
+        let state = lock(&self.state);
+        let now = tokio::time::Instant::now();
+        crate::failures::DownloadCapacity {
+            occupied: state.grants.len().try_into().unwrap_or(u32::MAX),
+            limit: state.max.try_into().unwrap_or(u32::MAX),
+            oldest_active_ms: state.grants.iter().map(|(_, instant)| instant).min().map(|instant| now.duration_since(*instant).as_millis().try_into().unwrap_or(u64::MAX)),
+        }
     }
 
     pub async fn acquire(&self, priority: Priority) -> Result<Permit, QueueFull> {
         let (receiver, _waiting) = {
             let mut state = lock(&self.state);
             if state.can_take_now(priority) {
-                state.in_use += 1;
-                return Ok(Permit { state: Some(self.state.clone()) });
+                return Ok(state.grant(&self.state));
             }
             let prefetch = priority.is_prefetch();
             if prefetch && state.prefetch.len() >= state.max_waiting {
                 return Err(QueueFull);
             }
             let (sender, receiver) = oneshot::channel();
-            crate::trace!("slots", "wait {priority:?} in_use={} playback={} prefetch={}", state.in_use, state.playback.len(), state.prefetch.len());
+            crate::trace!("slots", "wait {priority:?} in_use={} playback={} prefetch={}", state.grants.len(), state.playback.len(), state.prefetch.len());
             let seq = state.next;
             state.next += 1;
             if prefetch {
@@ -258,23 +270,37 @@ impl PrioritySlots {
 }
 
 impl State {
+    fn grant(&mut self, shared: &Arc<Mutex<State>>) -> Permit {
+        let now = tokio::time::Instant::now();
+        let grant = self.next_grant;
+        self.next_grant = self.next_grant.wrapping_add(1);
+        self.grants.push((grant, now));
+        Permit { state: Some(shared.clone()), grant }
+    }
+
+    fn release(&mut self, grant: u64) {
+        if let Some(index) = self.grants.iter().position(|(id, _)| *id == grant) {
+            self.grants.swap_remove(index);
+        }
+    }
+
     fn prefetch_limit(&self) -> usize {
         self.max - self.reserved.min(self.max - 1)
     }
 
     fn can_take_now(&self, priority: Priority) -> bool {
         if priority.is_prefetch() {
-            self.in_use < self.prefetch_limit() && self.playback.is_empty() && self.prefetch.is_empty()
+            self.grants.len() < self.prefetch_limit() && self.playback.is_empty() && self.prefetch.is_empty()
         } else {
-            self.in_use < self.max && self.playback.is_empty()
+            self.grants.len() < self.max && self.playback.is_empty()
         }
     }
 
     fn hand_out(&mut self, shared: &Arc<Mutex<State>>) {
         loop {
-            let waiter = if self.in_use < self.max && !self.playback.is_empty() {
+            let waiter = if self.grants.len() < self.max && !self.playback.is_empty() {
                 self.playback.pop_first().map(|(_, sender)| sender)
-            } else if self.in_use < self.prefetch_limit() && self.playback.is_empty() {
+            } else if self.grants.len() < self.prefetch_limit() && self.playback.is_empty() {
                 self.prefetch.pop_first().map(|(_, sender)| sender)
             } else {
                 None
@@ -282,10 +308,9 @@ impl State {
             let Some(sender) = waiter else { return };
             #[cfg(test)]
             crate::test_signal::fire();
-            self.in_use += 1;
-            if let Err(mut returned) = sender.send(Permit { state: Some(shared.clone()) }) {
+            if let Err(mut returned) = sender.send(self.grant(shared)) {
                 returned.state = None;
-                self.in_use -= 1;
+                self.release(returned.grant);
             }
         }
     }
@@ -295,7 +320,7 @@ impl Drop for Permit {
     fn drop(&mut self) {
         let Some(shared) = self.state.take() else { return };
         let mut state = lock(&shared);
-        state.in_use -= 1;
+        state.release(self.grant);
         state.hand_out(&shared);
         #[cfg(test)]
         crate::test_signal::fire();

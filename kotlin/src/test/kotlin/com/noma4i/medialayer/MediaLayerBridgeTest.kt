@@ -111,6 +111,18 @@ class MediaLayerBridgeTest {
   init { NativeCallbacks.install() }
 
   @Test
+  fun inv_heal_18_failure_download_constructor_defaults_and_explicit_values() {
+    val plain = MediaFailure(Kind.IMAGE, "https://o.test/a", FailureStage.LOAD, "failure")
+    val capacity = DownloadCapacity(1u, 1u, 10_000uL)
+    val detailed = MediaFailure(Kind.IMAGE, "https://o.test/a", FailureStage.LOAD, "failure", capacity)
+
+    assertEquals(null, plain.download)
+    assertEquals(1u, detailed.download?.occupied)
+    assertEquals(1u, detailed.download?.limit)
+    assertEquals(10_000uL, detailed.download?.oldestActiveMs)
+  }
+
+  @Test
   fun inv_image_47_theImageSizeReachesTheCallerFromTheHeadOfAFile() = runBlocking {
     val media = openWith(TestFetcher(), LoggingSlots(), silent = true)
     val head = intArrayOf(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0x02, 0x80, 0, 0, 0x01, 0xe0, 8, 6, 0, 0, 0)

@@ -170,7 +170,7 @@ impl CacheShared {
     }
 
     pub fn report(&self, kind: Kind, url: String, error: impl std::fmt::Display) {
-        self.failures.report(crate::failures::MediaFailure { kind: kind.into(), url, stage: crate::failures::FailureStage::Store, reason: error.to_string() });
+        self.failures.report(crate::failures::MediaFailure { kind: kind.into(), url, stage: crate::failures::FailureStage::Store, reason: error.to_string(), download: None });
     }
 }
 

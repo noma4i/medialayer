@@ -15,6 +15,8 @@ import com.noma4i.medialayer.mediaPrepareFacts
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.nio.file.NoSuchFileException
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -25,6 +27,16 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+
+data class PhotoReadFailure(val stage: String, val probeExists: Boolean?, val readExists: Boolean?, val probeBytes: Long?, val readBytes: Long?)
+
+internal fun photoFileFacts(file: File): Pair<Boolean?, Long?> = try {
+  true to Files.readAttributes(file.toPath(), BasicFileAttributes::class.java).size()
+} catch (_: NoSuchFileException) {
+  false to null
+} catch (_: Exception) {
+  null to null
+}
 
 /**
  * Prepares a file for sending by a descriptor of `mediaPrepareDescriptor`: it probes the source, lets the core decide, then copies the source, writes the plan or refuses.
@@ -57,8 +69,10 @@ class MediaPreparer internal constructor(
   }
 
   /** Prepares the source of [job] into its destination. [progress] gets 0 to 1, never going back. */
-  suspend fun run(job: MediaPrepareJob, progress: (Double) -> Unit): MediaPrepareOutcome = coroutineScope {
-    val work = async(prepareDispatcher, start = CoroutineStart.LAZY) { write(job, steady(progress)) }
+  suspend fun run(job: MediaPrepareJob, progress: (Double) -> Unit): MediaPrepareOutcome = run(job, null, progress)
+
+  suspend fun run(job: MediaPrepareJob, photoFailure: ((PhotoReadFailure) -> Unit)?, progress: (Double) -> Unit): MediaPrepareOutcome = coroutineScope {
+    val work = async(prepareDispatcher, start = CoroutineStart.LAZY) { write(job, steady(progress), photoFailure) }
     val attempt = Attempt(work)
     running[job.attemptId] = attempt
     try {
@@ -96,7 +110,7 @@ class MediaPreparer internal constructor(
 
   private fun readVideo(file: File): PrepareProbe = probeOfVideo(videoFacts(file), metadataKeys(context, file), file.length())
 
-  private suspend fun write(job: MediaPrepareJob, progress: (Double) -> Unit): MediaPrepareOutcome {
+  private suspend fun write(job: MediaPrepareJob, progress: (Double) -> Unit, photoFailure: ((PhotoReadFailure) -> Unit)?): MediaPrepareOutcome {
     val source = File(job.source)
     val destination = File(job.destination)
     val temp = File(destination.absoluteFile.parentFile, ".${destination.name}.${job.attemptId}.tmp")
@@ -111,12 +125,13 @@ class MediaPreparer internal constructor(
       } catch (error: Exception) {
         PrepareProbe.Failed(error.message ?: error.javaClass.simpleName)
       }
+      val photoFacts = if (photoFailure != null && probe is PrepareProbe.Image) photoFileFacts(source) else null
       outcome = when (val decision = mediaPrepareDecide(job.descriptor, probe)) {
         is PrepareDecision.Refuse -> refused(decision.reason, decision.message)
         is PrepareDecision.Pass -> unchanged(job.descriptor, probe)
         is PrepareDecision.Run -> when (val plan = decision.plan) {
           is PreparePlan.Video -> writeVideo(job, source, temp, destination, plan, progress)
-          is PreparePlan.Image -> writeImage(source, temp, destination, plan, progress)
+          is PreparePlan.Image -> writeImage(source, temp, destination, plan, progress, photoFacts, photoFailure)
         }
       }
     } catch (error: CancellationException) {
@@ -154,8 +169,8 @@ class MediaPreparer internal constructor(
     return finish(temp, destination, "video/mp4", progress)
   }
 
-  private suspend fun writeImage(source: File, temp: File, destination: File, plan: PreparePlan.Image, progress: (Double) -> Unit): MediaPrepareOutcome {
-    val written = writePreparedImage(source, temp, plan) ?: return MediaPrepareOutcome.Failed("${source.path} is not an image")
+  private suspend fun writeImage(source: File, temp: File, destination: File, plan: PreparePlan.Image, progress: (Double) -> Unit, photoFacts: Pair<Boolean?, Long?>?, photoFailure: ((PhotoReadFailure) -> Unit)?): MediaPrepareOutcome {
+    val written = writePreparedImage(source, temp, plan, photoFacts, photoFailure) ?: return MediaPrepareOutcome.Failed("${source.path} is not an image")
     return finish(temp, destination, written.first, progress)
   }
 

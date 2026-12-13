@@ -92,7 +92,7 @@ impl Stage {
                 if stage.recreate_slot_for(target.slot, lane, "heal", Some(&target)) {
                     let reason = if repaired == crate::proxy::RepairOutcome::Rebound { "proxy" } else { "slot" };
                     crate::trace!("core", "heal reason={reason} key={}", crate::trace::tail(&target.key));
-                    stage.inner.failures.report(MediaFailure { kind: source.kind, url: source.url, stage: FailureStage::Recovered, reason: format!("healed {reason}") });
+                    stage.inner.failures.report(MediaFailure { kind: source.kind, url: source.url, stage: FailureStage::Recovered, reason: format!("healed {reason}"), download: None });
                 }
             }
             stage.finish_work(&target.key, token);
@@ -325,7 +325,7 @@ impl Stage {
                 let mut state = self.state();
                 if !state.is_loaded_as(&id.key, id.slot, id.generation) { return; }
                 if let Some(loaded) = state.loaded.get(&id.key) {
-                    let failure = MediaFailure { kind: loaded.source.kind, url: loaded.source.url.clone(), stage: FailureStage::Play, reason: reason.clone() };
+                    let failure = MediaFailure { kind: loaded.source.kind, url: loaded.source.url.clone(), stage: FailureStage::Play, reason: reason.clone(), download: None };
                     self.inner.failures.report(failure);
                 }
                 self.inner.places.failed(&id.key, &reason);

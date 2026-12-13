@@ -231,6 +231,8 @@ val info = media.mediaInfo(MediaSourceValue.file(clipFile, Kind.VIDEO))   // Med
 
 `MediaPreparer` makes a local file ready to upload. The app says what it wants with a descriptor (`mediaPrepareDescriptor`), the core decides, `MediaPreparer` reads the source and writes the result. It takes a file path, runs off the main thread, and cancelling a run stops the work and leaves no output file. The API is the same on both platforms: Swift `import MediaLayerUI`, Kotlin `com.noma4i.medialayer.ui.MediaPreparer`.
 
+`MediaPreparer.run` accepts an optional per-call `photoFailure` callback through its overload. It reports a second photo read failure once, before the run returns. `PhotoReadFailure.stage` is `source_open` or `thumbnail_decode`. `probeExists` and `readExists` are nullable booleans, and `probeBytes` and `readBytes` are nullable byte counts. A missing file has `false` and a null size. An unknown value is null. The event contains no path, URL, identifier, or content. Initial probe failures do not emit an event. The original overload keeps its behavior and cost.
+
 ```swift
 let preparer = MediaPreparer()   // one per app, kept for the session
 let video = try mediaPrepareDescriptor(intent: .video(limits: nil, mirror: false, onCannotDecode: .uploadSource))

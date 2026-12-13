@@ -83,5 +83,55 @@ async fn inv_heal_18_a_permit_timeout_is_reported_as_local_capacity_not_as_an_or
     assert_eq!(reported.len(), 1);
     assert_eq!((reported[0].kind, reported[0].url.as_str(), reported[0].stage), (Kind::Image, IMAGE, FailureStage::Load));
     assert_eq!(reported[0].reason, "the proxy found no free download slot in time");
+    assert_eq!(reported[0].download, Some(crate::failures::DownloadCapacity { occupied: 1, limit: 1, oldest_active_ms: Some(10_000) }));
+    drop(permit);
+}
+
+#[tokio::test(start_paused = true)]
+async fn inv_heal_18_capacity_tracks_grants_drops_and_resize() {
+    let slots = super::slots::PrioritySlots::new(2, 0, 8);
+    let first = slots.acquire(Priority::Image).await.unwrap();
+    tokio::time::advance(Duration::from_secs(2)).await;
+    let second = slots.acquire(Priority::Image).await.unwrap();
+    tokio::time::advance(Duration::from_secs(3)).await;
+    drop(first);
+    assert_eq!(slots.capacity(), crate::failures::DownloadCapacity { occupied: 1, limit: 2, oldest_active_ms: Some(3000) });
+    let third = slots.acquire(Priority::Image).await.unwrap();
+    slots.set_max(1);
+    drop(second);
+    assert_eq!(slots.capacity(), crate::failures::DownloadCapacity { occupied: 1, limit: 1, oldest_active_ms: Some(0) });
+    drop(third);
+    assert_eq!(slots.capacity(), crate::failures::DownloadCapacity { occupied: 0, limit: 1, oldest_active_ms: None });
+}
+
+#[tokio::test]
+async fn inv_heal_18_non_timeout_failure_has_no_download_capacity() {
+    let (rig, collected, _subscription) = watched_rig(config(8)).await;
+    rig.fetcher.set_offline(true);
+    assert!(within(10, rig.proxy.fetch_bytes(IMAGE, &HashMap::new(), 1 << 20)).await.is_err());
+    assert!(eventually(|| !collected.0.lock().unwrap().is_empty()).await);
+    let reported = collected.0.lock().unwrap();
+    assert_eq!(reported.len(), 1);
+    assert_eq!(reported[0].download, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn inv_heal_18_player_gets_503_on_permit_timeout() {
+    let mut config = config(1);
+    config.permit_wait = Duration::from_secs(10);
+    let (rig, collected, _subscription) = watched_rig(config).await;
+    let url = "https://o.test/video.mp4";
+    let permit = rig.proxy.inner.slots.acquire(Priority::Playback).await.unwrap();
+    let target = path_of(&rig.proxy.url_for(url, &HashMap::new()).unwrap());
+    let port = rig.proxy.port();
+    let request = tokio::spawn(async move { super::test_client::get(port, &target).await });
+    assert!(eventually(|| rig.proxy.inner.slots.waiting() == 1).await);
+    tokio::time::advance(Duration::from_secs(10)).await;
+    assert_eq!(request.await.unwrap().status, 503);
+    assert!(eventually(|| !collected.0.lock().unwrap().is_empty()).await);
+    let reported = collected.0.lock().unwrap();
+    assert_eq!(reported.len(), 1);
+    assert_eq!((reported[0].kind, reported[0].stage, reported[0].reason.as_str()), (Kind::Video, FailureStage::Load, "the proxy found no free download slot in time"));
+    assert_eq!(reported[0].download, Some(crate::failures::DownloadCapacity { occupied: 1, limit: 1, oldest_active_ms: Some(10_000) }));
     drop(permit);
 }

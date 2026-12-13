@@ -10,6 +10,7 @@ The library reports every media load failure, every cache store failure and ever
 | `url` | The source URL |
 | `stage` | `Load`: the origin failed (timeout, network error, status), or the proxy found no free download slot in time (reason `the proxy found no free download slot in time`, no origin answered). `Store`: the cache could not keep the response (budget reached with nothing to evict, disk full, write error). `Play`: the player gave up on a video or audio after its retries. `Recovered`: the core replaced the player or repaired the proxy for a visible item that was not Ready and received no bytes for 6 s; playback goes on, this is not a failure of the source |
 | `reason` | Short text of the cause. For `Play` it is the player's error text followed by `[domain#code, ...]`: the error domain and code, the underlying error and on iOS the last error log entry |
+| `download` | On a slot timeout, `occupied` counts active downloads and `limit` gives the slot limit for that queue. `oldestActiveMs` measures milliseconds since the oldest active download acquired its slot. It is null when no slot is in use. Other failures have a null `download`. |
 
 A store failure never leaves a view blank. The loaded bytes are still delivered: an image is shown from memory, a video plays from the network. The event only tells you the cache did not keep them.
 
@@ -20,7 +21,7 @@ Each failed load is reported once, however many views wait for it. A playback is
 ```swift
 Task {
   for await failure in media.failureStream() {
-    Sentry.capture(message: "\(failure.stage) \(failure.kind) \(failure.url): \(failure.reason)")
+    Sentry.capture(message: "\(failure.stage) \(failure.kind): \(failure.reason)")
   }
 }
 ```
@@ -30,7 +31,7 @@ Task {
 ```kotlin
 scope.launch {
   media.failureFlow().collect { failure ->
-    Sentry.captureMessage("${failure.stage} ${failure.kind} ${failure.url}: ${failure.reason}")
+    Sentry.captureMessage("${failure.stage} ${failure.kind}: ${failure.reason}")
   }
 }
 ```

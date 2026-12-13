@@ -2,6 +2,22 @@
 import Foundation
 import MediaLayer
 
+public struct PhotoReadFailure: Sendable {
+  public let stage: String
+  public let probeExists: Bool?
+  public let readExists: Bool?
+  public let probeBytes: Int64?
+  public let readBytes: Int64?
+
+  public init(stage: String, probeExists: Bool?, readExists: Bool?, probeBytes: Int64?, readBytes: Int64?) {
+    self.stage = stage
+    self.probeExists = probeExists
+    self.readExists = readExists
+    self.probeBytes = probeBytes
+    self.readBytes = readBytes
+  }
+}
+
 /// Prepares a file for sending by the descriptor of the app. The core decides (`mediaPrepareDecide`), this class reads the source facts and writes the plan.
 public final class MediaPreparer: @unchecked Sendable {
   private let running = PrepareSerial([UInt64: PrepareRunning]())
@@ -17,6 +33,10 @@ public final class MediaPreparer: @unchecked Sendable {
 
   /// One run: probe, decide, then pass, write or refuse. `progress` gets 0 to 1 and never goes back. A cancelled run removes its temp file and returns `.cancelled`.
   public func run(job: MediaPrepareJob, progress: @escaping @Sendable (Double) -> Void) async -> MediaPrepareOutcome {
+    await run(job: job, photoFailure: nil, progress: progress)
+  }
+
+  public func run(job: MediaPrepareJob, photoFailure: (@Sendable (PhotoReadFailure) -> Void)?, progress: @escaping @Sendable (Double) -> Void) async -> MediaPrepareOutcome {
     let entry = PrepareRunning()
     running.update { $0[job.attemptId] = entry }
     defer { running.update { $0[job.attemptId] = nil } }
@@ -25,6 +45,9 @@ public final class MediaPreparer: @unchecked Sendable {
       let temp = destination.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).preparing")
       do {
         let probe = await PrepareFacts.read(URL(fileURLWithPath: job.source), mime: nil, kind: mediaPrepareDescriptorKind(descriptor: job.descriptor))
+        let photoFacts: (Bool?, Int64?)? = if photoFailure != nil, case .image = probe {
+          photoFileFacts(URL(fileURLWithPath: job.source))
+        } else { nil }
         try Task.checkCancellation()
         switch mediaPrepareDecide(descriptor: job.descriptor, probe: probe) {
         case .pass:
@@ -41,7 +64,7 @@ public final class MediaPreparer: @unchecked Sendable {
             try await PrepareVideoWrite.run(source: URL(fileURLWithPath: job.source), output: temp, plan: plan, audio: audio, mirror: mirror, entry: entry, report: monotonic.report)
             mime = "video/mp4"
           case let .image(plan, quality, format):
-            try PrepareImageWrite.run(source: URL(fileURLWithPath: job.source), output: temp, plan: plan, quality: quality, format: format)
+            try PrepareImageWrite.run(source: URL(fileURLWithPath: job.source), output: temp, plan: plan, quality: quality, format: format, probeFacts: photoFacts, photoFailure: photoFailure)
             mime = format == .png ? "image/png" : "image/jpeg"
           }
           try Task.checkCancellation()
