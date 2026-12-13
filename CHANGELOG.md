@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.64.0 - 2026-12-13
+
+### Added
+
+- `MediaFailure.download` reports occupancy, limit, and oldest age on slot timeout.
+- `MediaPreparer.run` offers optional `photoFailure` diagnostics on the second read.
+
 ## 3.63.1 - 2026-12-13
 
 ### Fixed
