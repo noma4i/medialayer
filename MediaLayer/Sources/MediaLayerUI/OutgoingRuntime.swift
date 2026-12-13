@@ -100,6 +100,13 @@ private final class WeakEntry {
   init(_ entry: OutgoingEntry) { self.entry = entry }
 }
 
+/// Runs its action when its owner is deallocated.
+final class OutgoingLifetime: Sendable {
+  private let ended: @Sendable () -> Void
+  init(_ ended: @escaping @Sendable () -> Void) { self.ended = ended }
+  deinit { ended() }
+}
+
 /// The registry: one entry per key. A busy entry is held here so its fetch continues with no view; a finished one is held weakly.
 @MainActor
 final class OutgoingRuntime {
@@ -120,6 +127,18 @@ final class OutgoingRuntime {
     guard held[entry.key] === entry else { return }
     held[entry.key] = nil
     released[entry.key] = WeakEntry(entry)
+    let key = entry.key
+    entry.lifetime = OutgoingLifetime { [weak self] in
+      Task { @MainActor [weak self] in self?.forgetReleased(key) }
+    }
+  }
+
+  /// Test seam: how many keys of finished entries the registry still has.
+  var releasedCount: Int { released.count }
+
+  /// The cleanup of a finished entry; a live entry under the same key stays.
+  func forgetReleased(_ key: String) {
+    if released[key]?.entry == nil { released[key] = nil }
   }
 
   /// Test seam: the remote fetcher, the clock and the custody store behind every outgoing item.

@@ -22,11 +22,18 @@ final class OutgoingEntry {
   @ObservationIgnored private var holdsCustody = false
   @ObservationIgnored private var watchers: [UInt64: AsyncStream<OutgoingPhase>.Continuation] = [:]
   @ObservationIgnored private var nextWatcher: UInt64 = 0
+  /// Set by the registry on a finished entry; it goes away with the entry.
+  @ObservationIgnored var lifetime: OutgoingLifetime?
 
   init(runtime: OutgoingRuntime, key: String, kind: OutgoingKind, local: URL?, blurHash: String?) {
     self.runtime = runtime
     self.key = key
-    let kept = local.map { runtime.store.keep($0, for: key) ?? $0 } ?? runtime.store.stored(for: key)
+    let kept: URL?
+    if let local {
+      kept = runtime.store.keep(local, for: key) ?? local
+    } else {
+      kept = runtime.store.recover(key)
+    }
     localURL = kept
     holdsCustody = kept != nil
     let declared = outgoingDeclare(key: key, kind: kind, hasLocal: kept != nil, blurHash: blurHash)
@@ -45,7 +52,9 @@ final class OutgoingEntry {
   private(set) var swapping = false
 
   func redeclare(local: URL?, blurHash: String?) {
-    if let local, localURL == nil, phase != .ready {
+    if holdsCustody, phase != .ready {
+      runtime.store.renew(key)
+    } else if let local, localURL == nil, phase != .ready {
       localURL = runtime.store.keep(local, for: key) ?? local
       holdsCustody = true
       startCover(localURL!)
@@ -223,8 +232,11 @@ public final class OutgoingMedia {
 
   /// Folds DBlayer's upload states into the item until the stream ends. A repeated or older value changes nothing.
   public func forward<S: AsyncSequence>(uploads: S) async where S.Element == OutgoingUpload {
+    let drain: @Sendable () async throws -> Void = {
+      for try await value in uploads { await self.forward(upload: value) }
+    }
     do {
-      for try await value in uploads { entry.apply(.upload(upload: value)) }
+      try await drain()
     } catch {}
   }
 

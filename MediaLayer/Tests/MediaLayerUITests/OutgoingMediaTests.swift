@@ -107,6 +107,26 @@ private func identifiers(in object: Any?) -> [String] {
   return found
 }
 
+private final class FakeHours: @unchecked Sendable {
+  var hour: UInt64 = 0
+  var milliseconds: UInt64 { 1 + hour * 3_600_000 }
+}
+
+private final class HeldWork: @unchecked Sendable {
+  private(set) var work: [@Sendable () -> Void] = []
+  func add(_ next: @escaping @Sendable () -> Void) { work.append(next) }
+  func run() {
+    let due = work
+    work = []
+    for next in due { next() }
+  }
+}
+
+private func times(in store: OutgoingStore, _ key: String) -> [String: UInt64]? {
+  let meta = store.folder(for: key).appendingPathComponent("meta.json")
+  return (try? Data(contentsOf: meta)).flatMap { try? JSONDecoder().decode([String: UInt64].self, from: $0) }
+}
+
 private func isBlank(_ pixel: [UInt8]) -> Bool { pixel[3] == 0 }
 private func isRed(_ pixel: [UInt8]) -> Bool { pixel[0] > 200 && pixel[2] < 60 }
 private func isBlue(_ pixel: [UInt8]) -> Bool { pixel[2] > 200 && pixel[0] < 60 }
@@ -115,6 +135,27 @@ extension GlobalMedia {
   @MainActor
   @Suite(.timeLimit(.minutes(3)))
   struct OutgoingMediaTests {
+    @Test
+    func inv_outgoing_02_a_forwarded_stream_folds_every_value_in_order_and_an_old_one_changes_nothing() async {
+      let rig = Rig()
+      defer { rig.finish() }
+      let item = OutgoingMedia(key: "k02-stream", kind: .image, local: rig.local)
+      let (progress, sending) = AsyncStream.makeStream(of: OutgoingUpload.self)
+      sending.yield(.sending(progress: 0.6))
+      sending.yield(.sending(progress: 0.3))
+      sending.finish()
+      await item.forward(uploads: progress)
+      #expect(item.phase == .sending(progress: 0.6))
+
+      let (finished, sent) = AsyncStream.makeStream(of: OutgoingUpload.self)
+      sent.yield(.sending(progress: 0.9))
+      sent.yield(.sent)
+      sent.yield(.sending(progress: 0.4))
+      sent.finish()
+      await item.forward(uploads: finished)
+      #expect(item.phase == .awaitingRemote)
+    }
+
     @Test
     func inv_outgoing_12_no_frame_without_a_picture_from_sending_to_ready_with_a_remote_that_answers_late() async {
       let rig = Rig()
@@ -272,6 +313,114 @@ extension GlobalMedia {
       await until("the item is ready") { second.phase == .ready }
       #expect(rig.store.stored(for: "k17") == nil)
       #expect(Media.outgoing(key: "k17")?.phase == .ready)
+    }
+
+    @Test
+    func inv_outgoing_17_a_declaration_without_a_local_renews_the_kept_original_but_not_its_age() {
+      let rig = Rig()
+      defer { rig.finish() }
+      let hours = FakeHours()
+      let store = OutgoingStore(directory: rig.directory.appendingPathComponent("aged"), now: { hours.milliseconds })
+      OutgoingRuntime.shared.use(store: store)
+      _ = OutgoingMedia(key: "k17-restored", local: rig.local)
+      OutgoingRuntime.shared.forgetAll()
+      _ = OutgoingMedia(key: "k17-same", local: rig.local)
+      _ = OutgoingMedia(key: "k17-control", local: rig.local)
+      let kept = [store.stored(for: "k17-same"), store.stored(for: "k17-restored")]
+
+      hours.hour = 23
+      _ = OutgoingMedia(key: "k17-same")
+      _ = OutgoingMedia(key: "k17-restored")
+      hours.hour = 25
+      store.collectStale()
+      #expect([store.stored(for: "k17-same"), store.stored(for: "k17-restored")] == kept)
+      #expect(store.stored(for: "k17-control") == nil)
+
+      for hour: UInt64 in [46, 69, 92, 115, 138, 161, 168] {
+        hours.hour = hour
+        _ = OutgoingMedia(key: "k17-same")
+        _ = OutgoingMedia(key: "k17-restored")
+      }
+      store.collectStale()
+      #expect([store.stored(for: "k17-same"), store.stored(for: "k17-restored")] == kept)
+
+      hours.hour = 169
+      _ = OutgoingMedia(key: "k17-same")
+      _ = OutgoingMedia(key: "k17-restored")
+      store.collectStale()
+      #expect(store.stored(for: "k17-same") == nil)
+      #expect(store.stored(for: "k17-restored") == nil)
+    }
+
+    @Test
+    func inv_outgoing_17_repeated_declarations_write_once_later_and_never_restore_or_roll_back() {
+      let rig = Rig()
+      defer { rig.finish() }
+      let hours = FakeHours()
+      let held = HeldWork()
+      let store = OutgoingStore(
+        directory: rig.directory.appendingPathComponent("held"), now: { hours.milliseconds }, schedule: { held.add($0) })
+      OutgoingRuntime.shared.use(store: store)
+      func at(_ hour: UInt64) -> UInt64 { 1 + hour * 3_600_000 }
+      _ = OutgoingMedia(key: "k17-pending", local: rig.local)
+
+      for hour: UInt64 in [23, 24] {
+        hours.hour = hour
+        _ = OutgoingMedia(key: "k17-pending")
+      }
+      #expect(times(in: store, "k17-pending") == ["created": at(0), "lastDeclared": at(0)])
+      #expect(held.work.count == 1)
+      held.run()
+      #expect(times(in: store, "k17-pending") == ["created": at(0), "lastDeclared": at(24)])
+
+      hours.hour = 26
+      _ = OutgoingMedia(key: "k17-pending")
+      hours.hour = 30
+      store.keep(rig.local, for: "k17-pending")
+      held.run()
+      #expect(times(in: store, "k17-pending") == ["created": at(0), "lastDeclared": at(30)])
+
+      _ = OutgoingMedia(key: "k17-pending")
+      store.release("k17-pending")
+      held.run()
+      #expect(!FileManager.default.fileExists(atPath: store.folder(for: "k17-pending").path))
+
+      store.keep(rig.local, for: "k17-pending")
+      hours.hour = 31
+      _ = OutgoingMedia(key: "k17-pending")
+      store.release("k17-pending")
+      hours.hour = 40
+      store.keep(rig.local, for: "k17-pending")
+      held.run()
+      #expect(times(in: store, "k17-pending") == ["created": at(40), "lastDeclared": at(40)])
+    }
+
+    @Test
+    func inv_outgoing_17_a_released_finished_item_leaves_no_key_and_keeps_its_replacement() async {
+      let rig = Rig()
+      defer { rig.finish() }
+      let url = rig.remoteURL()
+      rig.remote.answer(url, .complete)
+
+      var item: OutgoingMedia? = OutgoingMedia(key: "k17-gone")
+      item?.remote = url
+      await until("the item is ready") { item?.phase == .ready }
+      #expect(Media.outgoing(key: "k17-gone")?.phase == .ready)
+      #expect(OutgoingRuntime.shared.releasedCount == 1)
+      item = nil
+      await until("the dead key is removed") { OutgoingRuntime.shared.releasedCount == 0 }
+
+      var old: OutgoingMedia? = OutgoingMedia(key: "k17-replaced")
+      old?.remote = url
+      await until("the old item is ready") { old?.phase == .ready }
+      old = nil
+      let replacement = OutgoingMedia(key: "k17-replaced")
+      replacement.remote = url
+      replacement.entry.apply(.remoteResult(result: .complete))
+      #expect(replacement.phase == .ready)
+      OutgoingRuntime.shared.forgetReleased("k17-replaced")
+      #expect(Media.outgoing(key: "k17-replaced")?.entry === replacement.entry)
+      #expect(OutgoingRuntime.shared.releasedCount == 1)
     }
 
     @Test
