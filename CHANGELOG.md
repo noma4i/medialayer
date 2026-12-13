@@ -1,5 +1,24 @@
 # Changelog
 
+## 3.65.0 - 2026-12-13
+
+### Changed
+
+- HLS segments share initialization URLs.
+- Rust `Chunk.init` uses `Option<Arc<str>>`.
+
+### Fixed
+
+- Background whole downloads respect limits.
+- Whole download admission takes constant time.
+- Re-declaring a failed replacement works.
+- Header variants report readiness correctly after purge and clear.
+- Outgoing copy recovery and retention work correctly.
+- Ready outgoing copies clean up their covers.
+- Background redeclaration renews kept original timestamps.
+- Streaming works with one-byte buffers.
+- Swift concurrency warnings are resolved.
+
 ## 3.64.0 - 2026-12-13
 
 ### Added
