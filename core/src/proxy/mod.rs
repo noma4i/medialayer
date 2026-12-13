@@ -189,6 +189,10 @@ impl Proxy {
         self.inner.windows.grow(playlist);
     }
 
+    pub(crate) fn namespaced(&self) -> bool {
+        !self.inner.config.namespace_headers.is_empty()
+    }
+
     pub fn key_for(&self, url: &str, headers: &HashMap<String, String>) -> String {
         self.inner.key(url, &self.inner.upstream_headers(url, headers))
     }

@@ -13,6 +13,11 @@ use std::collections::HashMap;
 use std::sync::{Arc, PoisonError, Weak};
 use super::Inner;
 
+fn image_settled(url: &str, outcome: Result<(), String>) -> crate::prefetch::Settled {
+    let outcome = outcome.map_or_else(crate::prefetch::Outcome::Failed, |()| crate::prefetch::Outcome::Loaded);
+    crate::prefetch::Settled { url: url.to_string(), outcome }
+}
+
 const MIN_RATE: f32 = 0.25;
 const MAX_RATE: f32 = 4.0;
 
@@ -58,9 +63,18 @@ impl Stage {
         self.inner.prefetcher.is_suspended()
     }
 
+    /// The outcomes of `settled` named by the cache identity instead of the url.
+    pub(crate) fn settled_by_key(&self) -> tokio::sync::broadcast::Receiver<crate::prefetch::Settled> {
+        self.inner.prefetcher.settled_by_key()
+    }
+
     pub fn announce_image(&self, url: &str, outcome: Result<(), String>) {
-        let outcome = outcome.map_or_else(crate::prefetch::Outcome::Failed, |()| crate::prefetch::Outcome::Loaded);
-        self.inner.prefetcher.announce(crate::prefetch::Settled { url: url.to_string(), outcome });
+        self.inner.prefetcher.announce(image_settled(url, outcome));
+    }
+
+    /// `announce_image` for a fetch whose cache identity differs from its url.
+    pub(crate) fn announce_fetched(&self, url: &str, key: String, outcome: Result<(), String>) {
+        self.inner.prefetcher.announce_keyed(key, image_settled(url, outcome));
     }
 
     /// A place whose source names no url fails here and never reaches a player or the prefetcher.

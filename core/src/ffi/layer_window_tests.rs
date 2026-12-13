@@ -169,3 +169,105 @@ fn inv_window_02_an_image_window_is_ready_when_every_source_of_the_active_page_i
     broken.replace_rows(vec![images(&["x"])]).unwrap();
     caller.block_on(eventually(|| failed.is_ready()));
 }
+
+/// Serves variant `a` at once and holds variant `b` until `release_b`; counts every request.
+#[derive(Default)]
+struct Variants {
+    open: std::sync::atomic::AtomicBool,
+    changed: tokio::sync::Notify,
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+impl Variants {
+    fn release_b(&self) {
+        self.open.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.changed.notify_waiters();
+    }
+
+    fn calls(&self) -> usize {
+        self.calls.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[async_trait]
+impl Fetcher for Variants {
+    async fn fetch(&self, request: super::FetchRequest) -> Result<super::FetchResponse, MediaError> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        while request.headers.values().any(|value| value == "b") {
+            let changed = self.changed.notified();
+            if self.open.load(std::sync::atomic::Ordering::SeqCst) {
+                break;
+            }
+            changed.await;
+        }
+        let body = Arc::new(Served(Mutex::new(Some(b"origin bytes".to_vec()))));
+        Ok(super::FetchResponse { status: 200, headers: HashMap::from([("Content-Type".to_string(), "image/jpeg".to_string())]), body })
+    }
+}
+
+fn variant(value: &str) -> MediaItem {
+    MediaItem {
+        strategy: crate::prefetch::CacheStrategy::Whole,
+        headers: HashMap::from([("X-Variant".to_owned(), value.to_owned())]),
+        ..MediaItem::bare("https://o.test/same.jpg", crate::api::Kind::Image)
+    }
+}
+
+#[test]
+fn inv_window_02_header_variants_are_loaded_and_awaited_by_cache_identity_and_reloaded_after_a_purge_or_a_clear() {
+    let caller = caller();
+    for (forwarded, loads) in [(vec!["X-Variant".to_owned()], 2), (Vec::new(), 1)] {
+        let dir = tempfile::tempdir().unwrap();
+        let origin = Arc::new(Variants::default());
+        let mut open = config(dir.path(), origin.clone(), shared::<FakeSettings>(), None);
+        open.namespace_headers = vec!["X-Variant".to_owned()];
+        open.forward_headers = Some(forwarded);
+        // One slot stays reserved for playback: the blocked variant must leave a second prefetch slot free.
+        open.defaults.max_concurrent = 3;
+        let layer = MediaLayer::open(open).unwrap();
+        let seen = Arc::new(ReadySeen::default());
+        let mut preparation = super::ingress::readiness::prepared();
+        let grid = layer.open_image_window("grid".to_string(), 1, false).unwrap();
+        grid.subscribe_ready(seen.clone()).unwrap();
+        let page = vec![vec![variant("a"), variant("b")]];
+
+        grid.replace_pages(0, page.clone()).unwrap();
+        caller.block_on(eventually_async(|| layer.is_cached(variant("a"))));
+        if loads == 2 {
+            caller.block_on(prepared(&mut preparation, "https://o.test/same.jpg"));
+            caller.block_on(eventually(|| origin.calls() == 2));
+            assert!(!seen.is_ready(), "variant a settled the blocked variant b");
+            origin.release_b();
+        }
+        caller.block_on(eventually(|| seen.is_ready()));
+        assert!(caller.block_on(layer.is_cached(variant("b"))));
+        assert_eq!(origin.calls(), loads);
+
+        caller.block_on(layer.purge(variant("a").url)).unwrap();
+        assert!(!caller.block_on(layer.is_cached(variant("a"))));
+        grid.replace_pages(0, page.clone()).unwrap();
+        caller.block_on(eventually_async(|| async { layer.is_cached(variant("a")).await && layer.is_cached(variant("b")).await }));
+        assert_eq!(origin.calls(), 2 * loads, "after purge");
+
+        caller.block_on(layer.clear(None)).unwrap();
+        assert!(!caller.block_on(layer.is_cached(variant("a"))));
+        grid.replace_pages(0, page).unwrap();
+        caller.block_on(eventually_async(|| async { layer.is_cached(variant("a")).await && layer.is_cached(variant("b")).await }));
+        assert_eq!(origin.calls(), 3 * loads, "after clear");
+    }
+}
+
+#[test]
+fn inv_window_02_public_announcement_retains_url() {
+    let dir = tempfile::tempdir().unwrap();
+    let layer = MediaLayer::open(config(dir.path(), Arc::new(Offline), shared::<FakeSettings>(), None)).unwrap();
+    let caller = caller();
+    let assembled = caller.block_on(layer.controlled(|assembled| async move { assembled })).unwrap();
+    let (mut by_url, mut by_key) = (assembled.stage.settled(), assembled.stage.settled_by_key());
+
+    assembled.stage.announce_image("https://o.test/x.jpg", Err("offline".to_string()));
+
+    for received in [by_url.try_recv().unwrap(), by_key.try_recv().unwrap()] {
+        assert_eq!((received.url.as_str(), received.outcome), ("https://o.test/x.jpg", crate::prefetch::Outcome::Failed("offline".to_string())));
+    }
+}

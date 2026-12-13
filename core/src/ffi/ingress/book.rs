@@ -15,7 +15,8 @@ use super::AudioOp;
 impl Book {
     pub fn new(assembled: Arc<Assembled>, queue: Arc<InputQueue>, handle: Handle) -> Book {
         assembled.stage.observe_playback();
-        Book { assembled, queue, handle, seq: 0, places: HashMap::new(), keys: HashMap::new(), windows: HashMap::new(), known: HashMap::new(), video_order: BTreeMap::new(), video_applied: None, subscriptions: HashMap::new(), suspensions: HashMap::new(), suspension_groups: HashMap::new(), allowed_groups: HashMap::new(), in_call: false, paused: false, pause_reason: None, declarations: HashMap::new(), deliveries: tokio::task::JoinSet::new() }
+        let known = crate::api::Known::keyed_by(&assembled.routes);
+        Book { assembled, queue, handle, seq: 0, places: HashMap::new(), keys: HashMap::new(), windows: HashMap::new(), known, video_order: BTreeMap::new(), video_applied: None, subscriptions: HashMap::new(), suspensions: HashMap::new(), suspension_groups: HashMap::new(), allowed_groups: HashMap::new(), in_call: false, paused: false, pause_reason: None, declarations: HashMap::new(), deliveries: tokio::task::JoinSet::new() }
     }
 
     pub(super) fn next_seq(&mut self) -> u64 {
@@ -24,6 +25,9 @@ impl Book {
     }
 
     pub fn apply(&mut self, command: Declared, reserve: Reserve, slot: EntryPlace) {
+        if matches!(command, Declared::VideoWindow { sources: Some(_), .. } | Declared::ImageWindow { pages: Some(_), .. }) {
+            self.known.observe(self.assembled.controls.revision());
+        }
         let (command, wholes) = super::clean::declared(command, &mut self.known);
         match command {
             Declared::PlaceOpen { owner, item } => self.open_place(owner, item, reserve),
@@ -103,7 +107,12 @@ impl Book {
             Query::Capture(bytes) => self.running(reserve, slot, async move { Finished::Capture(assembled.routes.reserve_capture(bytes).await) }),
             Query::Image { url, headers } => self.running(reserve, slot, async move {
                 let result = assembled.routes.image_bytes(&url, &headers, crate::memory::InputLimits::default().response_bytes).await;
-                assembled.stage.announce_image(&url, result.as_ref().map(|_| ()).map_err(ToString::to_string));
+                let outcome = result.as_ref().map(|_| ()).map_err(ToString::to_string);
+                if assembled.routes.namespaced() {
+                    assembled.stage.announce_fetched(&url, assembled.routes.cache_key(&url, &headers), outcome);
+                } else {
+                    assembled.stage.announce_image(&url, outcome);
+                }
                 Finished::Image(result)
             }),
         }

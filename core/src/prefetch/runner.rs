@@ -11,7 +11,7 @@ use crate::pages::Sliced;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 use tokio::runtime::Handle;
 use tokio::sync::{broadcast, watch, Notify};
@@ -37,6 +37,7 @@ impl Prefetcher {
             state: Mutex::new(PrefetchState { ledger, windows: HashMap::new(), last: HashMap::new(), running: HashMap::new(), wholes: HashMap::new(), pending_wholes: 0, next_id: 0, busy: false, suspended: false }),
             live: AtomicUsize::new(0),
             events: broadcast::channel(EVENT_CAPACITY).0,
+            keyed_events: OnceLock::new(),
             #[cfg(test)]
             finished: watch::channel(0).0,
             handle: Handle::current(),
@@ -241,7 +242,7 @@ impl Prefetcher {
             self.start(&mut state, StartJob { key: key.clone(), source, distance: job.priority.unsigned_abs() as usize, entering: true }, now, &tuning);
         }
         if let Some(source) = refused {
-            self.refuse_whole(state, source);
+            self.refuse_whole(state, key, source);
         }
     }
 
@@ -288,7 +289,7 @@ impl Prefetcher {
         let key = self.shared.loader.cache_key(&source.url, &source.headers);
         let mut state = self.shared.state();
         if !state.has_whole_room(&key, shown, self.shared.tuning().max_entries) {
-            self.refuse_whole(state, source);
+            self.refuse_whole(state, key, source);
             return;
         }
         let held = state.wholes.entry(key.clone()).or_insert_with(|| WholeHold { source: source.clone(), owners: HashSet::new(), pending: false, shown: false, traced: false });
@@ -304,7 +305,7 @@ impl Prefetcher {
     }
 
     /// One explicit declaration or retry that found the whole queue full; the report goes out after the lock.
-    fn refuse_whole(&self, mut state: MutexGuard<'_, PrefetchState>, source: Source) {
+    fn refuse_whole(&self, mut state: MutexGuard<'_, PrefetchState>, key: String, source: Source) {
         state.ledger.counters.requested += 1;
         state.ledger.counters.failed += 1;
         drop(state);
@@ -316,7 +317,7 @@ impl Prefetcher {
         };
         let failures = self.shared.failures.lock().unwrap_or_else(PoisonError::into_inner).clone();
         failures.report(crate::failures::MediaFailure { kind, url: source.url.clone(), stage: crate::failures::FailureStage::Load, reason: reason.clone(), download: None });
-        let _ = self.shared.events.send(Settled { url: source.url, outcome: Outcome::Failed(reason) });
+        self.shared.send_settled(Some(key), Settled { url: source.url, outcome: Outcome::Failed(reason) });
     }
 
     pub fn release_whole(&self, owner: u64, source: &Source) {
@@ -402,13 +403,23 @@ impl Prefetcher {
     }
 
     pub fn announce(&self, settled: Settled) {
-        let _ = self.shared.events.send(settled);
+        self.shared.send_settled(None, settled);
+        #[cfg(test)]
+        crate::test_signal::fire();
+    }
+
+    pub(crate) fn announce_keyed(&self, key: String, settled: Settled) {
+        self.shared.send_settled(Some(key), settled);
         #[cfg(test)]
         crate::test_signal::fire();
     }
 
     pub fn settled(&self) -> broadcast::Receiver<Settled> {
         self.shared.events.subscribe()
+    }
+
+    pub(crate) fn settled_by_key(&self) -> broadcast::Receiver<Settled> {
+        self.shared.keyed_events.get_or_init(|| broadcast::channel(EVENT_CAPACITY).0).subscribe()
     }
 
     #[cfg(test)]

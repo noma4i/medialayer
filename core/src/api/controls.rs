@@ -35,6 +35,8 @@ pub struct Controls {
     stats_hub: Hub<MediaStats>,
     change: Arc<Change>,
     wakes: AtomicU64,
+    /// Completed clears and purges: what was declared before may be gone from the cache.
+    revision: AtomicU64,
     closed: AtomicBool,
 }
 
@@ -53,8 +55,13 @@ impl Controls {
             stats_hub: Hub::new(handle),
             change,
             wakes: AtomicU64::new(0),
+            revision: AtomicU64::new(0),
             closed: AtomicBool::new(false),
         }
+    }
+
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision.load(Ordering::SeqCst)
     }
 
     pub fn count_wake(&self) {
@@ -111,6 +118,7 @@ impl Controls {
         self.ports.prefetch.forget_loaded(None);
         let result = self.ports.cache.clear(kind.map(Into::into)).await;
         self.ports.transport.forget_downloads(None);
+        self.revision.fetch_add(1, Ordering::SeqCst);
         if matches!(kind, None | Some(Kind::Image)) {
             let release = self.ports.release.clone();
             let _ = tokio::task::spawn_blocking(move || release.drop_caches()).await;
@@ -129,6 +137,7 @@ impl Controls {
         self.ports.tones.forget(url);
         self.ports.cache.purge(url).await;
         self.ports.transport.forget_downloads(Some(url));
+        self.revision.fetch_add(1, Ordering::SeqCst);
         self.publish_stats().await;
     }
 

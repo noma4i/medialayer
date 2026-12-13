@@ -2,6 +2,7 @@ use super::super::assembled::Assembled;
 use super::super::layer::WindowReadyListener;
 use crate::api::{AbortOnDrop, Kind, MediaItem, MediaState};
 use crate::prefetch::{CacheStrategy, Outcome, Settled};
+use std::borrow::Cow;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::runtime::Handle;
 use tokio::sync::{broadcast, watch};
@@ -85,7 +86,8 @@ impl Sink {
 
 pub(super) struct PageReadiness {
     sink: Arc<Sink>,
-    watched: Option<Option<Vec<MediaItem>>>,
+    /// The followed page and the clear/purge revision it was checked at.
+    watched: Option<(u64, Option<Vec<MediaItem>>)>,
     _task: Option<AbortOnDrop>,
 }
 
@@ -99,7 +101,11 @@ impl PageReadiness {
     }
 
     pub fn follow(&mut self, assembled: &Arc<Assembled>, handle: &Handle, page: Option<Vec<MediaItem>>) {
-        if !self.sink.listening() || self.watched.as_ref() == Some(&page) {
+        if !self.sink.listening() {
+            return;
+        }
+        let revision = assembled.controls.revision();
+        if self.watched.as_ref().is_some_and(|(checked, watched)| *checked == revision && watched == &page) {
             return;
         }
         let epoch = self.sink.begin();
@@ -108,10 +114,11 @@ impl PageReadiness {
         }
         self._task = page.clone().map(|items| {
             // Every receiver exists before the task runs: an outcome that lands while the cache is checked or an earlier source is awaited stays queued for its own.
-            let receivers = items.iter().map(|_| assembled.stage.settled()).collect();
+            let namespaced = assembled.routes.namespaced();
+            let receivers = items.iter().map(|_| if namespaced { assembled.stage.settled_by_key() } else { assembled.stage.settled() }).collect();
             AbortOnDrop::new(handle.spawn(prepare(assembled.clone(), items, receivers, self.sink.clone(), epoch)))
         });
-        self.watched = Some(page);
+        self.watched = Some((revision, page));
     }
 }
 
@@ -163,15 +170,21 @@ async fn all_available(assembled: &Assembled, items: &[MediaItem]) -> bool {
     true
 }
 
+/// How the outcomes of this source are named on the receiver `follow` picked.
+fn awaited_name<'a>(assembled: &Assembled, item: &'a MediaItem) -> Cow<'a, str> {
+    if assembled.routes.namespaced() { Cow::Owned(assembled.routes.cache_key(&item.url, &item.headers)) } else { Cow::Borrowed(&item.url) }
+}
+
 /// Ends when the source is in the cache: at once, or when a load of that url ends.
 async fn cached(assembled: &Assembled, item: &MediaItem, settled: &mut broadcast::Receiver<Settled>) {
+    let awaited = awaited_name(assembled, item);
     loop {
         if assembled.routes.is_cached(&item.url, &item.headers).await {
             return;
         }
         loop {
             match settled.recv().await {
-                Ok(done) if done.url == item.url && done.outcome == Outcome::Loaded => return,
+                Ok(done) if done.url == awaited && done.outcome == Outcome::Loaded => return,
                 Ok(_) => {}
                 Err(broadcast::error::RecvError::Lagged(_)) => break,
                 Err(broadcast::error::RecvError::Closed) => std::future::pending::<()>().await,
@@ -184,13 +197,14 @@ async fn cached_or_failed(assembled: &Assembled, item: &MediaItem, mut settled: 
     if item.is_local() || item.strategy == CacheStrategy::OnDemand {
         return;
     }
+    let awaited = awaited_name(assembled, item);
     loop {
         if assembled.routes.is_cached(&item.url, &item.headers).await {
             return;
         }
         loop {
             match settled.recv().await {
-                Ok(done) if done.url == item.url && done.outcome != Outcome::Cancelled => return,
+                Ok(done) if done.url == awaited && done.outcome != Outcome::Cancelled => return,
                 Ok(_) => {}
                 Err(broadcast::error::RecvError::Lagged(_)) => break,
                 Err(broadcast::error::RecvError::Closed) => std::future::pending::<()>().await,

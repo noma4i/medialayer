@@ -101,6 +101,15 @@ impl Routes {
         }
     }
 
+    pub(crate) fn namespaced(&self) -> bool {
+        self.proxy.namespaced()
+    }
+
+    /// The identity a load of this source is stored under: the url, plus the forwarded namespace headers.
+    pub(crate) fn cache_key(&self, url: &str, headers: &HashMap<String, String>) -> String {
+        self.proxy.key_for(url, headers)
+    }
+
     pub fn set_playhead(&self, playhead: Arc<dyn Playhead>) {
         self.proxy.set_playhead(playhead);
     }

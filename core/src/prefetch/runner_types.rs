@@ -10,7 +10,7 @@ use crate::cache::Clock;
 use crate::limits::{LeadingChunks, Limits, MIB};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 use tokio::runtime::Handle;
 use tokio::sync::{broadcast, watch, Notify};
@@ -144,6 +144,8 @@ pub(super) struct Shared {
     pub(super) state: Mutex<PrefetchState>,
     pub(super) live: AtomicUsize,
     pub(super) events: broadcast::Sender<Settled>,
+    /// The same outcomes with the cache identity in `url`, for readiness under namespace headers.
+    pub(super) keyed_events: OnceLock<broadcast::Sender<Settled>>,
     #[cfg(test)]
     pub(super) finished: tokio::sync::watch::Sender<usize>,
     pub(super) handle: Handle,
@@ -156,6 +158,14 @@ impl Shared {
 
     pub(super) fn tuning(&self) -> Tuning {
         self.tuning.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// `key` is the cache identity when it may differ from the url.
+    pub(super) fn send_settled(&self, key: Option<String>, settled: Settled) {
+        if let Some(keyed) = self.keyed_events.get() {
+            let _ = keyed.send(Settled { url: key.unwrap_or_else(|| settled.url.clone()), outcome: settled.outcome.clone() });
+        }
+        let _ = self.events.send(settled);
     }
 }
 
