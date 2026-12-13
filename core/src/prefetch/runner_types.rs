@@ -23,6 +23,11 @@ pub(super) const WINDOW_OWNER: u64 = 0;
 pub(super) struct WholeHold {
     pub(super) source: Source,
     pub(super) owners: HashSet<u64>,
+    /// Queued, suspended or running: the hold takes one place of the whole queue. A failed hold is kept without it.
+    pub(super) pending: bool,
+    /// A place shows the source: the entry limit does not refuse it.
+    pub(super) shown: bool,
+    pub(super) traced: bool,
 }
 
 pub(super) struct Job {
@@ -47,7 +52,8 @@ pub(super) struct PrefetchState {
     pub(super) last: HashMap<WindowKey, (Vec<PrefetchJob>, HashMap<String, Source>)>,
     pub(super) running: HashMap<String, Job>,
     pub(super) wholes: HashMap<String, WholeHold>,
-    pub(super) mixed: HashSet<String>,
+    /// The number of holds in `wholes` with `pending`; changed only by the methods below.
+    pub(super) pending_wholes: usize,
     pub(super) next_id: u64,
     pub(super) busy: bool,
     pub(super) suspended: bool,
@@ -68,6 +74,29 @@ impl PrefetchState {
         if self.running.get(key).is_some_and(|job| job.id == id) {
             self.running.remove(key);
         }
+    }
+
+    /// False when the hold needs a place of the whole queue and none is free. A key without a hold asks for a new place.
+    pub(super) fn has_whole_room(&self, key: &str, shown: bool, limit: usize) -> bool {
+        shown || self.wholes.get(key).is_some_and(|held| held.pending || held.shown) || self.pending_wholes < limit
+    }
+
+    pub(super) fn set_whole_pending(&mut self, key: &str, pending: bool) {
+        let Some(held) = self.wholes.get_mut(key) else { return };
+        if held.pending == pending {
+            return;
+        }
+        held.pending = pending;
+        if pending {
+            self.pending_wholes += 1;
+        } else {
+            self.pending_wholes -= 1;
+        }
+    }
+
+    pub(super) fn drop_whole(&mut self, key: &str) {
+        self.set_whole_pending(key, false);
+        self.wholes.remove(key);
     }
 
     pub(super) fn is_wanted(&self, key: &str) -> bool {

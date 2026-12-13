@@ -183,15 +183,17 @@ pub(super) fn settle(state: &mut PrefetchState, url: &str, id: u64, outcome: &Ou
     match outcome {
         Outcome::Loaded => {
             state.ledger.counters.completed += 1;
-            state.wholes.remove(url);
+            state.drop_whole(url);
         }
         Outcome::Failed(_) | Outcome::TimedOut => {
             state.ledger.counters.failed += 1;
+            state.set_whole_pending(url, false);
             for jobs in state.windows.values_mut() {
                 jobs.retain(|job| job.key != url);
             }
         }
-        Outcome::Cancelled | Outcome::OverBudget => {}
+        Outcome::OverBudget => state.set_whole_pending(url, false),
+        Outcome::Cancelled => {}
     }
     state.finish_job(url, id);
 }

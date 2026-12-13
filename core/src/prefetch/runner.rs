@@ -11,7 +11,7 @@ use crate::pages::Sliced;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::runtime::Handle;
 use tokio::sync::{broadcast, watch, Notify};
@@ -34,7 +34,7 @@ impl Prefetcher {
             gate: Gate::new(limits.max_concurrent as usize),
             whole_gates: [Gate::new(WHOLE_MEDIA_PARALLEL), Gate::new(WHOLE_IMAGE_PARALLEL)],
             clock,
-            state: Mutex::new(PrefetchState { ledger, windows: HashMap::new(), last: HashMap::new(), running: HashMap::new(), wholes: HashMap::new(), mixed: HashSet::new(), next_id: 0, busy: false, suspended: false }),
+            state: Mutex::new(PrefetchState { ledger, windows: HashMap::new(), last: HashMap::new(), running: HashMap::new(), wholes: HashMap::new(), pending_wholes: 0, next_id: 0, busy: false, suspended: false }),
             live: AtomicUsize::new(0),
             events: broadcast::channel(EVENT_CAPACITY).0,
             #[cfg(test)]
@@ -123,11 +123,11 @@ impl Prefetcher {
     pub fn cancel(&self, url: &str) {
         let mut state = self.shared.state();
         let mut keys: HashSet<String> = state.running.iter().filter(|(_, job)| job.url == url).map(|(key, _)| key.clone()).collect();
-        state.wholes.retain(|key, held| {
-            if held.source.url != url { return true; }
-            keys.insert(key.clone());
-            false
-        });
+        let held: Vec<String> = state.wholes.iter().filter(|(_, held)| held.source.url == url).map(|(key, _)| key.clone()).collect();
+        for key in held {
+            state.drop_whole(&key);
+            keys.insert(key);
+        }
         for (jobs, sources) in state.last.values_mut() {
             sources.retain(|key, source| {
                 if source.url != url { return true; }
@@ -180,6 +180,8 @@ impl Prefetcher {
         let keys: Vec<String> = state.running.iter().filter(|(_, job)| url.is_none_or(|url| job.url == url)).map(|(key, _)| key.clone()).collect();
         for key in keys {
             state.cancel_job(&key);
+            // Nothing restarts the load before the next declaration or resume, so the hold waits without a place.
+            state.set_whole_pending(&key, false);
         }
         state.ledger.forget_loaded(url);
     }
@@ -225,13 +227,21 @@ impl Prefetcher {
             let job = jobs.iter().find(|job| job.key == key)?.clone();
             Some((window.clone(), job, sources.get(&key)?.clone()))
         }).collect();
+        let mut refused = None;
         if let Some(whole) = state.wholes.get(&key).map(|held| held.source.clone()) {
-            self.start_whole(&mut state, key.clone(), whole, now, true);
+            if state.has_whole_room(&key, false, tuning.max_entries) {
+                self.start_whole(&mut state, key.clone(), whole, now, true);
+            } else {
+                refused = Some(whole);
+            }
         }
         for (window, job, source) in wanted {
             let jobs = state.windows.entry(window).or_default();
             if !jobs.iter().any(|held| held.key == key) { jobs.push(job.clone()); }
             self.start(&mut state, StartJob { key: key.clone(), source, distance: job.priority.unsigned_abs() as usize, entering: true }, now, &tuning);
+        }
+        if let Some(source) = refused {
+            self.refuse_whole(state, source);
         }
     }
 
@@ -243,7 +253,10 @@ impl Prefetcher {
     /// The place left the screen: its queued whole goes back behind the places that are still seen.
     pub fn unshow_whole(&self, source: &Source) {
         let key = self.shared.loader.cache_key(&source.url, &source.headers);
-        let state = self.shared.state();
+        let mut state = self.shared.state();
+        if let Some(held) = state.wholes.get_mut(&key) {
+            held.shown = false;
+        }
         if let Some(job) = state.running.get(&key) {
             job.distance.store(usize::MAX, Ordering::SeqCst);
         }
@@ -251,12 +264,14 @@ impl Prefetcher {
 
     /// A place shows a url that a whole hold also holds, with another strategy: one trace line per url, the load itself is shared by key.
     pub fn note_shown_strategy(&self, source: &Source) {
-        if source.strategy == CacheStrategy::Whole {
+        if source.strategy == CacheStrategy::Whole || !crate::trace::enabled() {
             return;
         }
         let key = self.shared.loader.cache_key(&source.url, &source.headers);
         let mut state = self.shared.state();
-        if state.wholes.contains_key(&key) && state.mixed.insert(key) {
+        let Some(held) = state.wholes.get_mut(&key) else { return };
+        if !held.traced {
+            held.traced = true;
             crate::trace!("prefetch", "mixed strategy {} shown as {:?} while held whole", crate::trace::tail(&source.url), source.strategy);
         }
     }
@@ -272,28 +287,36 @@ impl Prefetcher {
         let now = Duration::from_millis(self.shared.clock.now_ms());
         let key = self.shared.loader.cache_key(&source.url, &source.headers);
         let mut state = self.shared.state();
-        if !shown && !state.wholes.contains_key(&key) && state.wholes.keys().filter(|held| state.running.contains_key(*held)).count() >= self.shared.tuning().max_entries {
-            state.ledger.counters.requested += 1;
-            state.ledger.counters.failed += 1;
-            drop(state);
-            let reason = "whole queue is full".to_string();
-            let kind = match source.kind {
-                super::source::SourceKind::Image => crate::api::Kind::Image,
-                super::source::SourceKind::Video => crate::api::Kind::Video,
-                super::source::SourceKind::Audio => crate::api::Kind::Audio,
-            };
-            let failures = self.shared.failures.lock().unwrap_or_else(PoisonError::into_inner).clone();
-            failures.report(crate::failures::MediaFailure { kind, url: source.url.clone(), stage: crate::failures::FailureStage::Load, reason: reason.clone(), download: None });
-            let _ = self.shared.events.send(Settled { url: source.url, outcome: Outcome::Failed(reason) });
+        if !state.has_whole_room(&key, shown, self.shared.tuning().max_entries) {
+            self.refuse_whole(state, source);
             return;
         }
-        state.wholes.entry(key.clone()).or_insert_with(|| WholeHold { source: source.clone(), owners: HashSet::new() }).owners.insert(owner);
+        let held = state.wholes.entry(key.clone()).or_insert_with(|| WholeHold { source: source.clone(), owners: HashSet::new(), pending: false, shown: false, traced: false });
+        held.owners.insert(owner);
+        held.shown |= shown;
+        state.set_whole_pending(&key, true);
         self.start_whole(&mut state, key.clone(), source, now, true);
         if shown {
             if let Some(job) = state.running.get(&key) {
                 job.distance.store(0, Ordering::SeqCst);
             }
         }
+    }
+
+    /// One explicit declaration or retry that found the whole queue full; the report goes out after the lock.
+    fn refuse_whole(&self, mut state: MutexGuard<'_, PrefetchState>, source: Source) {
+        state.ledger.counters.requested += 1;
+        state.ledger.counters.failed += 1;
+        drop(state);
+        let reason = "whole queue is full".to_string();
+        let kind = match source.kind {
+            super::source::SourceKind::Image => crate::api::Kind::Image,
+            super::source::SourceKind::Video => crate::api::Kind::Video,
+            super::source::SourceKind::Audio => crate::api::Kind::Audio,
+        };
+        let failures = self.shared.failures.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        failures.report(crate::failures::MediaFailure { kind, url: source.url.clone(), stage: crate::failures::FailureStage::Load, reason: reason.clone(), download: None });
+        let _ = self.shared.events.send(Settled { url: source.url, outcome: Outcome::Failed(reason) });
     }
 
     pub fn release_whole(&self, owner: u64, source: &Source) {
@@ -316,8 +339,7 @@ impl Prefetcher {
         if !held.owners.is_empty() {
             return;
         }
-        state.wholes.remove(key);
-        state.mixed.remove(key);
+        state.drop_whole(key);
         if state.running.get(key).is_some_and(|job| job.whole) && !state.is_wanted(key) {
             state.cancel_job(key);
             state.ledger.set_distance(key, usize::MAX);
@@ -325,6 +347,11 @@ impl Prefetcher {
     }
 
     fn start_whole(&self, state: &mut PrefetchState, key: String, source: Source, now: Duration, entering: bool) {
+        // A failed hold gave its place back: without a free one it waits for a later restart.
+        if !state.has_whole_room(&key, false, self.shared.tuning().max_entries) {
+            return;
+        }
+        state.set_whole_pending(&key, true);
         if state.suspended {
             return;
         }
@@ -340,7 +367,7 @@ impl Prefetcher {
             return;
         }
         if !state.ledger.needed(&key, usize::MAX, now, entering) {
-            state.wholes.remove(&key);
+            state.drop_whole(&key);
             if entering {
                 state.ledger.counters.deduped += 1;
             }
@@ -357,6 +384,7 @@ impl Prefetcher {
         let mut state = self.shared.state();
         state.last.clear();
         state.wholes.clear();
+        state.pending_wholes = 0;
     }
 
     pub(super) fn cancel_everything(shared: &Shared) {

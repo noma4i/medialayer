@@ -1,4 +1,5 @@
 use super::loader::ProxyLoader;
+use super::runner_types::WINDOW_OWNER as WINDOW;
 use super::runner_tests::{eventually, next, rig, rig_with, Rig};
 use super::whole_tests::{stack, Stack};
 use super::*;
@@ -286,4 +287,142 @@ async fn inv_prefetch_25_a_whole_that_failed_does_not_hold_a_place_in_the_whole_
     let settled = next(&mut events).await;
     assert_eq!(settled.url, item(3).url);
     assert_ne!(settled.outcome, Outcome::Failed("whole queue is full".to_string()), "settled failures still hold the whole queue");
+}
+
+#[tokio::test]
+async fn inv_strategy_32_preload_holds_made_in_the_background_stop_at_the_entry_limit() {
+    let rig = rig_with(|limits| limits.dedupe_max_entries = 4);
+    rig.loader.hang_all();
+    let mut events = rig.prefetcher.settled();
+    rig.prefetcher.suspend();
+    for index in 0..100 {
+        rig.prefetcher.hold_whole(1, item(index));
+    }
+    for index in 0..4 {
+        rig.prefetcher.hold_whole(1, item(index));
+        rig.prefetcher.hold_whole(2, item(index));
+    }
+    for index in 4..100 {
+        let refused = next(&mut events).await;
+        assert_eq!((refused.url, refused.outcome), (item(index).url, Outcome::Failed("whole queue is full".to_string())));
+    }
+    assert!(events.try_recv().is_err());
+    assert_eq!((rig.prefetcher.counters().failed, rig.prefetcher.live_tasks(), rig.loader.urls().len()), (96, 0, 0));
+
+    rig.prefetcher.resume();
+    assert_eq!(rig.prefetcher.live_tasks(), 4);
+    rig.prefetcher.suspend();
+    rig.prefetcher.keep_shown_whole(item(100));
+    rig.prefetcher.hold_whole(3, item(101));
+    assert_eq!(rig.prefetcher.counters().failed, 97, "admitted and shown holds keep their places while suspended");
+    rig.prefetcher.release_owner(1);
+    rig.prefetcher.release_owner(2);
+    rig.prefetcher.release_owner(WINDOW);
+    for index in 200..205 {
+        rig.prefetcher.hold_whole(3, item(index));
+    }
+    assert_eq!(rig.prefetcher.counters().failed, 98, "released places are free again, exactly four of them");
+}
+
+#[tokio::test(start_paused = true)]
+async fn inv_prefetch_25_a_failed_hold_takes_a_free_place_again_before_it_restarts() {
+    for (shown, first_owner_leaves) in [(false, false), (false, true), (true, false)] {
+        let rig = rig_with(|limits| limits.dedupe_max_entries = 1);
+        let mut events = rig.prefetcher.settled();
+        let failed = item(0);
+        let next_one = item(1);
+        rig.loader.fail(&failed.url, true);
+        if shown { rig.prefetcher.keep_shown_whole(failed.clone()) } else { rig.prefetcher.hold_whole(1, failed.clone()) }
+        assert!(matches!(next(&mut events).await.outcome, Outcome::Failed(_)));
+        rig.loader.fail(&failed.url, false);
+        rig.loader.hang(&failed.url);
+        rig.loader.hang(&next_one.url);
+        rig.prefetcher.hold_whole(2, next_one.clone());
+        eventually(|| rig.loader.alive() == [next_one.url.clone()]).await;
+
+        rig.prefetcher.retry(&failed);
+        assert_eq!(rig.prefetcher.live_tasks(), if shown { 2 } else { 1 }, "shown: {shown}");
+        if shown {
+            continue;
+        }
+        let full = Outcome::Failed("whole queue is full".to_string());
+        let retried = next(&mut events).await;
+        assert_eq!((retried.url, retried.outcome), (failed.url.clone(), full.clone()), "an explicit retry is answered");
+        rig.prefetcher.hold_whole(3, failed.clone());
+        assert_eq!(next(&mut events).await.outcome, full);
+        rig.prefetcher.resume();
+        assert!(events.try_recv().is_err(), "an automatic restart refuses nothing");
+        let counters = rig.prefetcher.counters();
+        assert_eq!((counters.requested, counters.failed, rig.prefetcher.live_tasks()), (4, 3, 1));
+        if first_owner_leaves {
+            rig.prefetcher.release_owner(1);
+        }
+
+        rig.loader.release(&next_one.url);
+        assert_eq!(next(&mut events).await.outcome, Outcome::Loaded);
+        rig.loader.release(&failed.url);
+        if first_owner_leaves {
+            let calls = rig.loader.urls().len();
+            rig.prefetcher.retry(&failed);
+            assert_eq!((rig.prefetcher.live_tasks(), rig.loader.urls().len()), (0, calls), "the refused owner holds nothing");
+            continue;
+        }
+        rig.prefetcher.retry(&failed);
+        let restarted = next(&mut events).await;
+        assert_eq!((restarted.url, restarted.outcome), (failed.url.clone(), Outcome::Loaded), "the hold keeps its retry");
+    }
+}
+
+#[tokio::test]
+async fn inv_prefetch_25_forget_releases_capacity() {
+    let rig = rig_with(|limits| limits.dedupe_max_entries = 1);
+    let mut events = rig.prefetcher.settled();
+    let (first, second) = (item(0), item(1));
+    rig.loader.hang(&first.url);
+    rig.loader.hang(&second.url);
+    rig.prefetcher.hold_whole(1, first.clone());
+    eventually(|| rig.loader.alive() == [first.url.clone()]).await;
+
+    rig.prefetcher.forget_loaded(Some(&first.url));
+    let forgotten = next(&mut events).await;
+    assert_eq!((forgotten.url, forgotten.outcome), (first.url.clone(), Outcome::Cancelled));
+    rig.prefetcher.hold_whole(2, second.clone());
+    eventually(|| rig.loader.alive() == [second.url.clone()]).await;
+    assert_eq!(rig.prefetcher.counters().failed, 0);
+
+    rig.loader.release(&second.url);
+    assert_eq!(next(&mut events).await.outcome, Outcome::Loaded);
+    rig.prefetcher.resume();
+    eventually(|| rig.loader.alive() == [first.url.clone()]).await;
+}
+
+#[tokio::test]
+async fn inv_strategy_35_the_mixed_strategy_mark_ends_with_its_hold() {
+    let _owner = crate::trace::sink_test_guard();
+    let lines = std::sync::Arc::new(Lines(Default::default()));
+    crate::trace::set_trace_sink(Some(lines.clone()));
+    let rig = rig();
+    let mut events = rig.prefetcher.settled();
+    let held = clip("mixed-ends");
+    let shown = Source { strategy: CacheStrategy::Window, ..held.clone() };
+    let seen = || lines.0.lock().unwrap().iter().filter(|line| line.contains("mixed strategy") && line.contains("mixed-ends")).count();
+    rig.loader.hang(&held.url);
+
+    rig.prefetcher.keep_whole(held.clone());
+    rig.prefetcher.note_shown_strategy(&shown);
+    rig.prefetcher.release_owner(WINDOW);
+    rig.prefetcher.keep_whole(held.clone());
+    rig.prefetcher.note_shown_strategy(&shown);
+    assert_eq!(seen(), 2, "released hold");
+    assert_eq!(next(&mut events).await.outcome, Outcome::Cancelled);
+
+    rig.loader.release(&held.url);
+    assert_eq!(next(&mut events).await.outcome, Outcome::Loaded);
+    rig.prefetcher.note_shown_strategy(&shown);
+    rig.prefetcher.forget_loaded(Some(&held.url));
+    rig.loader.hang(&held.url);
+    rig.prefetcher.keep_whole(held.clone());
+    rig.prefetcher.note_shown_strategy(&shown);
+    crate::trace::set_trace_sink(None);
+    assert_eq!(seen(), 3, "completed hold");
 }
