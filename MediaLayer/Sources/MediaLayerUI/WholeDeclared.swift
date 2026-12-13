@@ -20,7 +20,10 @@ public final class MediaWholeHold {
       let next = Set(items)
       let fresh = items.filter { !held.contains($0) }
       let gone = held.subtracting(next)
-      if !gone.isEmpty { try open.remove(items: Array(gone)) }
+      if !gone.isEmpty {
+        try open.remove(items: Array(gone))
+        held.subtract(gone)
+      }
       if !fresh.isEmpty { try open.add(items: fresh) }
       held = next
       Media.clearFailure()

@@ -91,6 +91,40 @@ struct WholeHoldTests {
 
   @MainActor
   @Test
+  func inv_strategy_21_a_refused_replacement_forgets_the_removed_sources() async throws {
+    let origin = HeldOrigin()
+    var events = origin.events.stream.makeAsyncIterator()
+    let media = try MediaLayer.open(config: OpenConfig(
+      dir: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path,
+      fetcher: origin, settings: HoldSettings(), slots: nil,
+      device: DeviceMemory(totalMb: 4096, heapClassMb: nil, lowRam: false),
+      defaults: defaultLimits(), pool: defaultPoolSettings(),
+      ingress: IngressLimits(entries: 256, owners: 256, bytes: 8192), audioFocus: .exclusive
+    ))
+    let hold = MediaWholeHold()
+    let a = photo("a.jpg")
+
+    hold.declare([a], in: media)
+    while let event = await events.next(), !event.contains("a.jpg") {}
+
+    hold.declare((0..<100).map { photo("large\($0).jpg") }, in: media)
+    let refused = if case .Overloaded = Media.failure { true } else { false }
+    #expect(refused, "\(String(describing: Media.failure))")
+    while origin.releaseCount < 1 { _ = await events.next() }
+
+    hold.declare([a], in: media)
+    #expect(Media.failure == nil)
+    while origin.fetches("a.jpg") < 2 { _ = await events.next() }
+    #expect(origin.fetches("a.jpg") == 2, "\(origin.counters)")
+    #expect(origin.releaseCount == 1, "\(origin.counters)")
+
+    hold.release()
+    while origin.releaseCount < 2 { _ = await events.next() }
+    withExtendedLifetime(media) {}
+  }
+
+  @MainActor
+  @Test
   func inv_strategy_21_a_hold_opens_adds_and_closes_the_declaration() async throws {
     let origin = HeldOrigin()
     var events = origin.events.stream.makeAsyncIterator()

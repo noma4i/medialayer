@@ -83,6 +83,42 @@ class WholeHoldTest {
   }
 
   @Test
+  fun inv_strategy_21_a_refused_replacement_forgets_the_removed_sources() = runBlocking {
+    val origin = HeldOrigin()
+    val media = MediaLayer.open(OpenConfig(
+      audioFocus = com.noma4i.medialayer.AudioFocus.EXCLUSIVE,
+      dir = Files.createTempDirectory("whole-hold").toString(),
+      fetcher = origin,
+      settings = object : SettingsStore {
+        override fun read(key: String): String? = null
+        override fun write(key: String, value: String) {}
+        override fun remove(key: String) {}
+      },
+      slots = null, device = DeviceMemory(4096u, null, false), defaults = defaultLimits(), pool = defaultPoolSettings(),
+      ingress = IngressLimits(256u, 256u, 8192uL)
+    ))
+    val hold = MediaWholeHold()
+    val a = photo("a.jpg")
+    try {
+      hold.declare(media, listOf(a))
+      origin.reaches { origin.reading.any { it.contains("a.jpg") } }
+
+      hold.declare(media, (0 until 100).map { photo("large$it.jpg") })
+      assertEquals(MediaException.Overloaded::class.java, Media.failure?.javaClass)
+      origin.reaches { origin.released.get() >= 1 }
+
+      hold.declare(media, listOf(a))
+      assertEquals(null, Media.failure)
+      origin.reaches { origin.fetches("a.jpg") >= 2 }
+      assertEquals(origin.counters(), 2, origin.fetches("a.jpg"))
+      assertEquals(origin.counters(), 1, origin.released.get())
+    } finally {
+      hold.release()
+      media.close()
+    }
+  }
+
+  @Test
   fun inv_strategy_21_a_hold_opens_adds_and_closes_the_declaration() = runBlocking {
     val origin = HeldOrigin()
     val media = MediaLayer.open(OpenConfig(

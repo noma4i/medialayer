@@ -23,7 +23,10 @@ class MediaWholeHold {
       val next = items.toSet()
       val fresh = items.filter { it !in held }
       val gone = held - next
-      if (gone.isNotEmpty()) open.remove(gone.toList())
+      if (gone.isNotEmpty()) {
+        open.remove(gone.toList())
+        held.removeAll(gone)
+      }
       if (fresh.isNotEmpty()) open.add(fresh)
       held = next.toMutableSet()
       Media.failure = null
