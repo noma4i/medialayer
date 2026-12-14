@@ -2,6 +2,7 @@ package com.noma4i.medialayer.ui
 
 import android.graphics.Bitmap
 import android.os.Looper
+import android.os.SystemClock
 import java.time.Duration
 import java.util.Collections
 import java.util.IdentityHashMap
@@ -47,11 +48,112 @@ class GifPlaybackTest {
     settle()
   }
 
-  private fun playback(painter: FakePainter, repeats: Repeats = Repeats.Forever, rate: Double = 1.0): GifPlayback {
+  private fun playback(painter: FakePainter, repeats: Repeats = Repeats.Forever, rate: Double = 1.0, delays: IntArray = intArrayOf(100, 200, 300)): GifPlayback {
     val first = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
     painter.frames[first] = 0
     val spare = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
-    return GifPlayback(AnimationTimeline(intArrayOf(100, 200, 300)), painter, first, spare, rate, repeats).also { playbacks.add(it) }
+    return GifPlayback(AnimationTimeline(delays), painter, first, spare, rate, repeats).also { playbacks.add(it) }
+  }
+
+  private val even = intArrayOf(100, 100, 100)
+
+  /** Moves the clock until it stands [phase] ms after a multiple of 100 ms. */
+  private fun atPhase(phase: Long) = advance((phase - SystemClock.uptimeMillis() % 100 + 100) % 100)
+
+  private fun assertChangesAfter(ms: Long, frame: Int, playback: GifPlayback, painter: FakePainter) {
+    val before = frameOf(playback, painter)
+    advance(ms - 1)
+    assertEquals("1 ms before the deadline", before, frameOf(playback, painter))
+    advance(1)
+    assertEquals("at the deadline", frame, frameOf(playback, painter))
+  }
+
+  @Test
+  fun inv_image_79_aFirstStartMovesToTheNearestMultipleOfTheDelayInBothDirections() {
+    // Phase 30 moves 30 ms back, 70 moves 30 ms forward, the middle moves half a delay forward.
+    listOf(0L to 100L, 30L to 70L, 49L to 51L, 50L to 150L, 70L to 130L).forEach { (phase, firstFrameMs) ->
+      val painter = FakePainter()
+      val playback = playback(painter, delays = even)
+      atPhase(phase)
+      playback.start()
+
+      assertChangesAfter(firstFrameMs, 1, playback, painter)
+      assertChangesAfter(100, 2, playback, painter)
+      assertChangesAfter(100, 0, playback, painter)
+      playback.stop()
+    }
+  }
+
+  @Test
+  fun inv_image_79_firstStartsAroundOneMultipleShareTheirDeadlines() {
+    val early = FakePainter()
+    val late = FakePainter()
+    val first = playback(early, delays = even)
+    val second = playback(late, delays = even)
+    atPhase(70)
+    first.start()
+    atPhase(20)
+    second.start()
+
+    advance(79)
+    assertEquals(0 to 0, frameOf(first, early) to frameOf(second, late))
+    advance(1)
+    assertEquals(1 to 1, frameOf(first, early) to frameOf(second, late))
+  }
+
+  @Test
+  fun inv_image_79_aResumeAndANewRateKeepTheShiftedPosition() {
+    val painter = FakePainter()
+    val playback = playback(painter, delays = even)
+    atPhase(70)
+    playback.start()
+    playback.stop()
+    atPhase(20)
+    playback.start()
+    assertChangesAfter(130, 1, playback, painter)
+
+    val faster = FakePainter()
+    val rated = playback(faster, delays = even)
+    atPhase(70)
+    rated.start()
+    rated.rateTo(2.0)
+    assertChangesAfter(65, 1, rated, faster)
+
+    val resumed = FakePainter()
+    val back = playback(resumed, delays = even)
+    atPhase(30)
+    back.start()
+    advance(40)
+    back.stop()
+    atPhase(20)
+    back.start()
+    assertChangesAfter(30, 1, back, resumed)
+  }
+
+  @Test
+  fun inv_image_79_finiteUnevenAndRatedFirstStartsKeepTheirTime() {
+    fun assertFirstFrame(ms: Long, repeats: Repeats = Repeats.Forever, rate: Double = 1.0, delays: IntArray = even) {
+      val painter = FakePainter()
+      val playback = playback(painter, repeats, rate, delays)
+      atPhase(30)
+      playback.start()
+      assertChangesAfter(ms, 1, playback, painter)
+      playback.stop()
+    }
+    assertFirstFrame(100, repeats = Repeats.Times(2))
+    assertFirstFrame(100, delays = intArrayOf(100, 100, 200))
+    assertFirstFrame(50, rate = 2.0)
+
+    // The first start at another rate is used up: the next start at rate 1 does not move.
+    val painter = FakePainter()
+    val playback = playback(painter, rate = 2.0, delays = even)
+    atPhase(30)
+    playback.start()
+    playback.stop()
+    playback.rateTo(1.0)
+    atPhase(30)
+    playback.start()
+    assertChangesAfter(100, 1, playback, painter)
   }
 
   /** A paint goes Main, paint thread, Main; a second round covers the paint asked by the first one. */

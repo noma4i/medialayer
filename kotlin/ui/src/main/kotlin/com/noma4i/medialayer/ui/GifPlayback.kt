@@ -104,6 +104,7 @@ internal class GifPlayback(
   private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
   private var rate = playbackRateOf(rate)
   private var running = false
+  private var started = false
   private var finished = false
   private var anchorAt = 0L
   private var anchorPosition = 0.0
@@ -171,8 +172,22 @@ internal class GifPlayback(
     discard()
     running = true
     anchorAt = SystemClock.uptimeMillis()
+    if (!started) {
+      started = true
+      anchorAt = sharedPhase(anchorAt)
+    }
     GifClock.add(this)
     GifClock.pump()
+  }
+
+  /**
+   * The anchor of the first start. An endless playback at rate 1 with equal delays takes the nearest multiple of its delay, so such
+   * playbacks share their deadlines. The first frame then lasts up to half a delay more or less. A later start keeps its position.
+   */
+  private fun sharedPhase(now: Long): Long {
+    val delay = timeline.uniformDelayMs ?: return now
+    if (plays != null || rate != 1.0) return now
+    return (now + delay / 2) / delay * delay
   }
 
   override fun stop() {

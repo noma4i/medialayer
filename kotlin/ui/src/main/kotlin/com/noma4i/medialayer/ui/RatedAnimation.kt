@@ -39,6 +39,9 @@ internal class AnimationTimeline(delaysMs: IntArray) {
   val frameEnds = LongArray(frameCount)
   val durationMs: Long
 
+  /** The delay that every frame has, or `null` when the delays differ. */
+  val uniformDelayMs: Long? = delaysMs.firstOrNull()?.takeIf { first -> delaysMs.all { it == first } }?.toLong()
+
   init {
     var sum = 0L
     delaysMs.forEachIndexed { index, delay ->
