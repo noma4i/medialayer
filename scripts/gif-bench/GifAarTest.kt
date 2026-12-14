@@ -46,7 +46,8 @@ import org.junit.runner.RunWith
 /**
  * GIF timing of the minified UI AAR through its public API only.
  *
- * Args: `dataset=alone|notes3|mix15` (1, 3 or 15 independent files from `assets/<dataset>/`), `hz=60|90`,
+ * Args: `dataset=alone|notes3|mix15` (1, 3 or 15 independent files from `assets/<dataset>/`), the delay threshold sets
+ * `d20|d30|d40|d50|d60|d70|d30100` (1 file) and `one15` (15 files, `period` reads `clock0.gif`), `hz=60|90`,
  * `check=cost|scroll|period|gc|rest` (`rest` needs `alone`). Output: logcat tag `MediaLayerProbe` and the instrumentation
  * stream, lines `PROBE <name> key=value`. The center marker of every GIF is red, green, blue, yellow by quarter of its loop.
  */
@@ -82,7 +83,7 @@ class GifAarTest {
   @Test
   fun acceptGifThroughThePublicApi() {
     val arguments = InstrumentationRegistry.getArguments()
-    val dataset = checkNotNull(arguments.getString("dataset")) { "pass -e dataset alone|notes3|mix15" }
+    val dataset = checkNotNull(arguments.getString("dataset")) { "pass -e dataset ${COUNTS.keys.joinToString("|")}" }
     val count = checkNotNull(COUNTS[dataset]) { "dataset=$dataset" }
     val hz = checkNotNull(arguments.getString("hz")?.toFloatOrNull()?.takeIf { it == 60f || it == 90f }) { "pass -e hz 60|90" }
     val check = checkNotNull(arguments.getString("check")?.takeIf { it in CHECKS }) { "pass -e check ${CHECKS.joinToString("|")}" }
@@ -157,7 +158,7 @@ class GifAarTest {
       when (check) {
         "cost" -> cost()
         "scroll" -> scroll(launched, grid, views, refresh)
-        "period" -> period(window, centers(launched, views).first(), if (dataset == "notes3") NOTES_LOOP_MS else LOOP_MS)
+        "period" -> period(window, centers(launched, views).first(), OTHER_LOOPS_MS[dataset] ?: LOOP_MS)
         "gc" -> gc(window, centers(launched, views))
         "rest" -> rest(launched, window, centers(launched, views).first())
       }
@@ -358,15 +359,16 @@ class GifAarTest {
   }
 
   private companion object {
-    val COUNTS = mapOf("alone" to 1, "notes3" to 3, "mix15" to 15)
+    val COUNTS = mapOf("alone" to 1, "notes3" to 3, "mix15" to 15, "d20" to 1, "d30" to 1, "d40" to 1, "d50" to 1, "d60" to 1, "d70" to 1, "d30100" to 1, "one15" to 15)
     val CHECKS = listOf("cost", "scroll", "period", "gc", "rest")
     val CYCLE = listOf("red", "green", "blue", "yellow")
     const val READY_MS = 20_000L
     const val POLL_MS = 50L
     const val SETTLE_MS = 500L
     const val FIXED_MS = 12_000L
-    const val NOTES_LOOP_MS = 4_200L
     const val LOOP_MS = 6_000L
+    /** Datasets whose loop is not [LOOP_MS]. */
+    val OTHER_LOOPS_MS = mapOf("notes3" to 4_200L, "d70" to 5_880L, "d30100" to 6_240L)
     const val LOOPS = 3
     const val PERIOD_SAMPLE_MS = 25L
     const val PERIOD_BOUND_MS = 40_000L
