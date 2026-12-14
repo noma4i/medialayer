@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Diagnostic GIF clock bench: replaces kotlin/ui/src/main/AndroidManifest.xml in a temporary checkout only. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+  <instrumentation
+    android:name="androidx.test.runner.AndroidJUnitRunner"
+    android:targetPackage="com.noma4i.medialayer.gifclock.bench" />
+
+  <application android:label="gifbench">
+    <activity
+      android:name="androidx.activity.ComponentActivity"
+      android:exported="false" />
+  </application>
+</manifest>
