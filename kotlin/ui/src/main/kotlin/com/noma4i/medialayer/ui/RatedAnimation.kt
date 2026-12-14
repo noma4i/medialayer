@@ -1,12 +1,9 @@
-@file:Suppress("DEPRECATION")
-
 package com.noma4i.medialayer.ui
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
-import android.graphics.Movie
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
@@ -25,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import okio.ByteString.Companion.encodeUtf8
 
 internal fun playbackRateOf(rate: Double): Double = if (rate > 0 && rate.isFinite()) rate else 1.0
 
@@ -65,8 +63,6 @@ internal class AnimationTimeline(delaysMs: IntArray) {
   }
 
   fun endOf(tick: Long): Double = (tick / frameCount) * durationMs.toDouble() + frameEnds[(tick % frameCount).toInt()]
-
-  fun middleOf(index: Int): Int = frameStarts[index] + ((frameEnds[index] - frameStarts[index]) / 2).toInt()
 }
 
 internal fun interface FramePainter {
@@ -197,14 +193,6 @@ internal class RatedAnimation(
   override fun getIntrinsicHeight() = shown.height
 }
 
-private class MoviePainter(private val movie: Movie, private val timeline: AnimationTimeline, private val multiplier: Double) : FramePainter {
-  override fun paint(index: Int, into: Bitmap) {
-    into.eraseColor(Color.TRANSPARENT)
-    movie.setTime(timeline.middleOf(index))
-    movie.draw(Canvas(into).apply { scale(multiplier.toFloat(), multiplier.toFloat()) }, 0f, 0f)
-  }
-}
-
 private class WebpPainter(private val animation: WebpAnimation, private val surface: BitmapSurface) : FramePainter {
   private var composed = -1
 
@@ -224,10 +212,9 @@ private class WebpPainter(private val animation: WebpAnimation, private val surf
 
 internal class GifFrames(val delaysMs: IntArray, val bytes: ByteArray)
 
-/** The frame delays of a GIF, and a copy of its bytes where a delay under 20 ms reads 100 ms, so the platform movie follows the same table. */
-internal fun gifFrames(source: ByteArray): GifFrames? {
-  if (source.size < 14) return null
-  val bytes = source.copyOf()
+/** The frame delays of an animated GIF, where a delay under 20 ms reads 100 ms, and its bytes as they came. */
+internal fun gifFrames(bytes: ByteArray): GifFrames? {
+  if (bytes.size < 14) return null
   val delays = ArrayList<Int>()
   var position = 13 + colorTableSize(bytes[10].toInt())
   var delayAt = -1
@@ -239,15 +226,8 @@ internal fun gifFrames(source: ByteArray): GifFrames? {
       }
       IMAGE -> {
         if (position + 10 > bytes.size) break
-        var raw = if (delayAt >= 0) (bytes[delayAt].toInt() and 0xFF) or ((bytes[delayAt + 1].toInt() and 0xFF) shl 8) else 0
-        if (raw * 10 < MINIMUM_DELAY_MS) {
-          raw = DEFAULT_DELAY_MS / 10
-          if (delayAt >= 0) {
-            bytes[delayAt] = raw.toByte()
-            bytes[delayAt + 1] = 0
-          }
-        }
-        delays.add(raw * 10)
+        val raw = if (delayAt >= 0) (bytes[delayAt].toInt() and 0xFF) or ((bytes[delayAt + 1].toInt() and 0xFF) shl 8) else 0
+        delays.add(frameDelayMs(raw * 10))
         delayAt = -1
         position += 10 + colorTableSize(bytes[position + 9].toInt()) + 1
         position = skipBlocks(bytes, position)
@@ -275,38 +255,42 @@ private fun skipBlocks(bytes: ByteArray, from: Int): Int {
 }
 
 internal fun ratedAnimation(bytes: ByteArray, multiplier: Double, rate: Double, repeats: Repeats, executor: Executor = Dispatchers.Default.asExecutor(), check: () -> Unit = {}): RatedAnimation? {
-  val format = animatedFormat(bytes) ?: return null
-  val timeline: AnimationTimeline
-  val painter: FramePainter
-  val width: Int
-  val height: Int
-  when (format) {
-    AnimatedFormat.Webp -> {
-      val animation = WebpAnimation.parse(bytes)
-      if (animation.frames.size < 2) return null
-      timeline = AnimationTimeline(IntArray(animation.frames.size) { frameDelayMs(animation.frames[it].durationMs) })
-      val surface = BitmapSurface(animation.width, animation.height, multiplier)
-      painter = WebpPainter(animation, surface)
-      width = surface.bitmap.width
-      height = surface.bitmap.height
-    }
-    AnimatedFormat.Gif -> {
-      val gif = gifFrames(bytes) ?: return null
-      val movie = Movie.decodeByteArray(gif.bytes, 0, gif.bytes.size) ?: return null
-      if (movie.width() <= 0 || movie.height() <= 0) return null
-      timeline = AnimationTimeline(gif.delaysMs)
-      painter = MoviePainter(movie, timeline, multiplier)
-      width = scaledSide(movie.width(), multiplier)
-      height = scaledSide(movie.height(), multiplier)
-    }
-  }
+  if (animatedFormat(bytes) != AnimatedFormat.Webp) return null
+  val animation = WebpAnimation.parse(bytes)
+  if (animation.frames.size < 2) return null
+  val timeline = AnimationTimeline(IntArray(animation.frames.size) { frameDelayMs(animation.frames[it].durationMs) })
+  val surface = BitmapSurface(animation.width, animation.height, multiplier)
+  val painter = WebpPainter(animation, surface)
   check()
-  val first = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-  val spare = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+  val first = Bitmap.createBitmap(surface.bitmap.width, surface.bitmap.height, Bitmap.Config.ARGB_8888)
+  val spare = Bitmap.createBitmap(surface.bitmap.width, surface.bitmap.height, Bitmap.Config.ARGB_8888)
   painter.paint(0, first)
   check()
   return RatedAnimation(timeline, painter, first, spare, rate, repeats, executor = executor)
 }
+
+internal fun gifPlayback(bytes: ByteArray, multiplier: Double, rate: Double, repeats: Repeats, check: () -> Unit): GifPlayback? {
+  val gif = gifFrames(bytes) ?: return null
+  val canvasWidth = gifSide(bytes, 6)
+  val canvasHeight = gifSide(bytes, 8)
+  if (canvasWidth == 0 || canvasHeight == 0) return null
+  val width = scaledSide(canvasWidth, multiplier)
+  val height = scaledSide(canvasHeight, multiplier)
+  check()
+  val painter = GifPixels(gif.bytes, width, height)
+  // The painter opens again on its next paint, so a loaded image that never plays holds no native decoder.
+  try {
+    val first = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val spare = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    painter.paint(0, first)
+    check()
+    return GifPlayback(AnimationTimeline(gif.delaysMs), painter, first, spare, rate, repeats)
+  } finally {
+    painter.close()
+  }
+}
+
+private fun gifSide(bytes: ByteArray, at: Int): Int = (bytes[at].toInt() and 0xFF) or ((bytes[at + 1].toInt() and 0xFF) shl 8)
 
 internal class RatedAnimationDecoder(private val result: SourceFetchResult, private val options: Options, private val admit: DecodeAdmit, private val rate: Double, private val repeats: Repeats) : Decoder {
   override suspend fun decode(): DecodeResult? {
@@ -317,7 +301,10 @@ internal class RatedAnimationDecoder(private val result: SourceFetchResult, priv
     val hold = admit(plan.bytes + 2 * plan.shown + bytes.size)
     try {
       val check = coroutineContext
-      val animation = withContext(Dispatchers.Default) { ratedAnimation(bytes, plan.multiplier, rate, repeats) { check.ensureActive() } } ?: return null
+      val animation: Drawable = withContext(Dispatchers.Default) {
+        if (animatedFormat(bytes) == AnimatedFormat.Gif) gifPlayback(bytes, plan.multiplier, rate, repeats) { check.ensureActive() }
+        else ratedAnimation(bytes, plan.multiplier, rate, repeats) { check.ensureActive() }
+      } ?: return null
       return DecodeResult(animation.asImage(false), true)
     } finally {
       hold.close()
@@ -325,6 +312,11 @@ internal class RatedAnimationDecoder(private val result: SourceFetchResult, priv
   }
 
   class Factory(private val admit: DecodeAdmit, private val rate: Double, private val repeats: Repeats) : Decoder.Factory {
-    override fun create(result: SourceFetchResult, options: Options, imageLoader: ImageLoader): Decoder = RatedAnimationDecoder(result, options, admit, rate, repeats)
+    override fun create(result: SourceFetchResult, options: Options, imageLoader: ImageLoader): Decoder? {
+      if (rate == 1.0 && !result.source.source().peek().rangeEquals(0, GIF_MAGIC)) return null
+      return RatedAnimationDecoder(result, options, admit, rate, repeats)
+    }
   }
 }
+
+private val GIF_MAGIC = "GIF8".encodeUtf8()

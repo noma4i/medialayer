@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -146,7 +147,7 @@ private fun ImageBody(source: MediaSource, preview: MediaSource?, item: MediaIte
     if (preview == null && resting == null && animation.repeats == Repeats.Forever && !rated) environment.imageLoader.interim(source.url, source.headers, pixels, dimensions, scale) else null
   }
   val request = remember(media, source, pixels, scale, placementPixels, resting, animation.repeats, dimensions, rated, loadTurn) {
-    val request = imageRequest(context, source, pixels, scale, media, placementPixels, resting, animation.repeats, media.viewDecodeAdmit(), dimensions, rate)
+    val request = imageRequest(context, source, pixels, scale, media, placementPixels, resting, animation.repeats, media.viewDecodeAdmit(), dimensions, rate, playback = true)
     request.newBuilder().apply {
       if (loadTurn != 0uL) memoryCacheKeyExtra("retry", loadTurn.toString())
     }.build()
@@ -161,16 +162,39 @@ private fun ImageBody(source: MediaSource, preview: MediaSource?, item: MediaIte
   }
   val animated = remember { mutableStateOf<Animatable?>(null) }
   LaunchedEffect(failure.value, item) { failure.value.of(item)?.let { state.value = it } }
-  LaunchedEffect(animated.value, rate) { (animated.value as? RatedAnimation)?.rateTo(rate) }
-  LaunchedEffect(screen) {
+  // The load the animated drawable belongs to: after an item swap the old drawable reports nothing.
+  val drawnLoad = remember { mutableStateOf<List<Any?>?>(null) }
+  val currentRate by rememberUpdatedState(rate)
+  LaunchedEffect(animated.value, rate) {
+    (animated.value as? RatedAnimation)?.rateTo(rate)
+    (animated.value as? GifPlayback)?.rateTo(rate)
+  }
+  LaunchedEffect(screen, mount, state, finished) {
+    val load = item.loadIdentity()
     snapshotFlow { animated.value to screen.visible }.onStart { stats.recordLater(ImageWork.Observe) }.onCompletion { stats.recordLater(ImageWork.Unobserve) }.collectLatest { (drawable, visible) ->
+      val gif = drawable as? GifPlayback
       if (visible) {
+        if (gif != null && drawnLoad.value == load) {
+          gif.onFailure { error ->
+            imageFailure(error)?.let {
+              state.value = it
+              mount.report(it)
+              heardBy.value = mount
+            }
+          }
+          gif.rateTo(currentRate)
+        }
         drawable?.repeating()?.onFinished { finished.value = true }
         drawable?.start()
       } else {
         drawable?.stop()
       }
-      try { awaitCancellation() } finally { drawable?.stop() }
+      try {
+        awaitCancellation()
+      } finally {
+        gif?.onFailure(null)
+        drawable?.stop()
+      }
     }
   }
   val loader = remember(environment.imageLoader, screen) {
@@ -204,6 +228,7 @@ private fun ImageBody(source: MediaSource, preview: MediaSource?, item: MediaIte
     AsyncImage(model = previewRequest, contentDescription = null, imageLoader = loader, alignment = alignment, contentScale = contentScale, colorFilter = colorFilter, onState = { previewReady.value = it is AsyncImagePainter.State.Success }, modifier = Modifier.fillMaxSize().testTag(PREVIEW_TAG))
   }
   val onState: (AsyncImagePainter.State) -> Unit = { painterState ->
+      drawnLoad.value = item.loadIdentity()
       animated.value = ((painterState as? AsyncImagePainter.State.Success)?.result?.image as? DrawableImage)?.drawable as? Animatable
       painterState.toMediaState()?.let { reached ->
         state.value = reached
@@ -262,14 +287,19 @@ internal fun decodeInput(constraints: Constraints, density: Float, source: Media
   return PixelSizeMemo.Args(width, height, density.toDouble(), declared, contentScale.toScale() == Scale.FILL)
 }
 
-internal fun imageRequest(context: Context, source: MediaSource, pixels: PixelSize?, scale: Scale, media: MediaLayer, placementPixels: Long = 0, rest: RestFrame? = null, repeats: Repeats = Repeats.Forever, admit: DecodeAdmit, dimensions: PixelSizeMemo.Args? = null, rate: Double = 1.0): ImageRequest =
+internal fun imageRequest(context: Context, source: MediaSource, pixels: PixelSize?, scale: Scale, media: MediaLayer, placementPixels: Long = 0, rest: RestFrame? = null, repeats: Repeats = Repeats.Forever, admit: DecodeAdmit, dimensions: PixelSizeMemo.Args? = null, rate: Double = 1.0, playback: Boolean = false): ImageRequest =
   ImageRequest.Builder(context)
     .data(MediaImageData(source.url, source.headers.toMap(), media, if (pixels == null) source.size?.let { PixelSize(it.first.toUInt(), it.second.toUInt()) } else null, pixels, rest, repeats, dimensions, playsAtRate(rate, rest)))
     .apply {
       when (rest) {
         RestFrame.First -> decoderFactory(AdmittedDecoders(admit, BitmapFactoryDecoder.Factory()))
         RestFrame.Last -> decoderFactory(RestFrameDecoder.Factory(admit))
-        null -> if (playsAtRate(rate, null)) decoderFactory(RatedAnimationDecoder.Factory(admit, playbackRateOf(rate), repeats)) else (repeats as? Repeats.Times)?.let { repeatCount(maxOf(it.count, 1) - 1) }
+        null -> {
+          val rated = playsAtRate(rate, null)
+          // At rate 1 the factory takes only a GIF; every other source keeps the Coil decoder and its repeat count.
+          if (!rated) (repeats as? Repeats.Times)?.let { repeatCount(maxOf(it.count, 1) - 1) }
+          if (rated || playback) decoderFactory(RatedAnimationDecoder.Factory(admit, playbackRateOf(rate), repeats))
+        }
       }
     }
     .fetcherCoroutineContext(Dispatchers.IO)

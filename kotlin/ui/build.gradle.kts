@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
   id("com.android.library") version "9.4.1"
   id("org.jetbrains.kotlin.plugin.compose") version "2.4.21"
@@ -10,9 +12,26 @@ android {
   namespace = "com.noma4i.medialayer.ui"
   compileSdk = 37
 
+  System.getenv("ANDROID_NDK_HOME")?.takeIf { it.isNotBlank() }?.let { home ->
+    ndkPath = home
+    ndkVersion = Properties().apply { file("$home/source.properties").inputStream().use { load(it) } }.getProperty("Pkg.Revision")
+  }
+
   defaultConfig {
     minSdk = 33
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    consumerProguardFiles("consumer-rules.pro")
+    ndk {
+      abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+    }
+  }
+
+  externalNativeBuild {
+    ndkBuild {
+      path = file("src/main/jni/Android.mk")
+      // Outside the module build directory, as AGP requires, and still ignored by git.
+      buildStagingDirectory = file("../build/ui-cxx")
+    }
   }
 
   publishing {

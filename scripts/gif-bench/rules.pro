@@ -6,6 +6,8 @@
 -keep class junit.** { *; }
 -keep class org.hamcrest.** { *; }
 -keep class com.noma4i.medialayer.ui.GifClockDeviceTest { *; }
+-keep class com.noma4i.medialayer.ui.GifAarTest { *; }
+-keep class com.noma4i.medialayer.ui.CameraAarTest { *; }
 
 # JNA reads interface and method names at run time.
 -keep class com.sun.jna.** { *; }
@@ -13,9 +15,6 @@
 
 # AImageDecoder borrows the buffer until delete. Check the input field in the release mapping.
 -keepclassmembers class com.noma4i.medialayer.ui.NativeGifPainter { java.nio.ByteBuffer input; }
-
-# libgifclock.so binds by the JNI name of this class and its methods.
--keep class com.noma4i.medialayer.ui.GifClockNative { *; }
 
 # The test compares this class by name.
 -keepnames class coil3.size.ScaleDrawable

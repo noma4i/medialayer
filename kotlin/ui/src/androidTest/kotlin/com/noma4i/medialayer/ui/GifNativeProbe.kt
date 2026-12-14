@@ -31,11 +31,6 @@ internal interface JniBitmap : Library {
 
 private val jniBitmap: JniBitmap by lazy { Native.load("jnigraphics", JniBitmap::class.java, mapOf(Library.OPTION_ALLOW_OBJECTS to true)) }
 
-/** `scripts/gif-bench/gif_clock.c` as `libgifclock.so`, loaded by a `batched` painter only. */
-internal object GifClockNative {
-  external fun decodeFrames(decoder: Long, previous: Int, index: Int, output: ByteBuffer, stride: Int, height: Int): Int
-}
-
 private const val DECODER_SUCCESS = 0
 private const val BYTES_PER_PIXEL = 4
 
@@ -72,7 +67,6 @@ internal class NativeGifPainter(source: ByteArray, cover: Int? = null, private v
 
   init {
     require(!batched || !direct) { "batched needs the output buffer, not direct" }
-    if (batched) System.loadLibrary("gifclock")
     val created = PointerByReference()
     requireDecoded("createFromBuffer", jniGraphics.AImageDecoder_createFromBuffer(Native.getDirectBufferPointer(input), NativeLong(source.size.toLong()), created))
     val open = checkNotNull(created.value) { "createFromBuffer returned no decoder" }

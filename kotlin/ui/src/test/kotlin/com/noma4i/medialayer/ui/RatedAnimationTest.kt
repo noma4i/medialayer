@@ -4,12 +4,22 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.drawable.Drawable
 import androidx.test.core.app.ApplicationProvider
+import coil3.ImageLoader
+import coil3.decode.DataSource
+import coil3.decode.ImageSource
+import coil3.fetch.SourceFetchResult
+import coil3.request.ImageRequest
+import coil3.request.Options
 import coil3.size.Scale
 import com.noma4i.medialayer.Kind
 import com.noma4i.medialayer.MediaSource
 import java.util.Base64
 import java.util.concurrent.Executor
+import okio.Buffer
+import okio.FileSystem
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
@@ -63,6 +73,20 @@ private class Stage {
 class RatedAnimationTest {
   private val context = ApplicationProvider.getApplicationContext<Context>()
   private val layer = RecordingLayer()
+
+  /** Whether the decoder factory of the request takes these bytes; the sniff leaves the source unread. */
+  private fun takes(request: ImageRequest, bytes: ByteArray): Boolean {
+    val source = ImageSource(Buffer().write(bytes), FileSystem.SYSTEM)
+    val loader = ImageLoader.Builder(context).build()
+    try {
+      val decoder = request.decoderFactory!!.create(SourceFetchResult(source, null, DataSource.MEMORY), Options(context), loader)
+      assertArrayEquals(bytes, source.source().readByteArray())
+      return decoder != null
+    } finally {
+      loader.shutdown()
+      source.close()
+    }
+  }
 
   @Test
   fun inv_image_76_theFrameShownAtTimeTWithRateRIsTheFrameOfTheUnscaledAnimationAtTTimesR() {
@@ -154,15 +178,25 @@ class RatedAnimationTest {
   }
 
   @Test
-  fun inv_image_79_aRateOfOneKeepsTheRequestPathAndAnotherRateDecodesWithTheScaledClock() {
+  fun inv_image_79_aPlayingGifUsesElapsedTimeAtEveryRate() {
     val plain = imageRequest(context, ratedPage, null, Scale.FIT, layer, admit = freeAdmit)
-    val one = imageRequest(context, ratedPage, null, Scale.FIT, layer, admit = freeAdmit, rate = 1.0)
-    val half = imageRequest(context, ratedPage, null, Scale.FIT, layer, admit = freeAdmit, rate = 0.5)
-    val resting = imageRequest(context, ratedPage, null, Scale.FIT, layer, rest = RestFrame.Last, admit = freeAdmit, rate = 0.5)
+    val one = imageRequest(context, ratedPage, null, Scale.FIT, layer, admit = freeAdmit, rate = 1.0, playback = true)
+    val half = imageRequest(context, ratedPage, null, Scale.FIT, layer, admit = freeAdmit, rate = 0.5, playback = true)
+    val resting = imageRequest(context, ratedPage, null, Scale.FIT, layer, rest = RestFrame.Last, admit = freeAdmit, rate = 0.5, playback = true)
+    val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
 
-    assertNull(one.decoderFactory)
+    assertNull("a request nobody plays keeps the Coil path", plain.decoderFactory)
     assertEquals(plain.data, one.data)
-    assertTrue(half.decoderFactory is RatedAnimationDecoder.Factory)
+    assertTrue(takes(one, fixtureGif))
+    assertTrue(takes(half, fixtureGif))
+    assertFalse("a WebP at rate 1 stays with Coil", takes(one, fixtureWebp))
+    assertFalse("a still at rate 1 stays with Coil", takes(one, png))
+    assertFalse("a source shorter than the header stays with Coil", takes(one, byteArrayOf(0x47, 0x49)))
+    assertTrue(takes(half, fixtureWebp))
+    assertTrue(
+      "a WebP at rate 1 keeps the Coil repeat count",
+      imageRequest(context, ratedPage, null, Scale.FIT, layer, repeats = Repeats.Times(3), admit = freeAdmit, playback = true).extras.asMap().values.contains(2)
+    )
     assertTrue("a resting image decodes its rest frame at any rate", resting.decoderFactory is RestFrameDecoder.Factory)
     val key = com.noma4i.medialayer.PixelSize(24u, 24u)
     assertNotEquals(imageMemoryKey("k", key, Scale.FIT), imageMemoryKey("k", key, Scale.FIT, rated = true))
@@ -173,20 +207,23 @@ class RatedAnimationTest {
   }
 
   @Test
-  fun inv_image_79_aGifGivesItsFrameDelaysAndTheMovieReadsTheSameTable() {
+  fun inv_image_79_aGifNormalizesOnlyDelaysBelowTwentyMilliseconds() {
     val gif = gifFrames(fixtureGif)
     assertNotNull(gif)
     assertEquals(listOf(100, 100, 100), gif!!.delaysMs.toList())
 
-    val fast = fixtureGif.copyOf()
-    val control = (0 until fast.size - 2).first { fast[it] == 0x21.toByte() && fast[it + 1] == 0xF9.toByte() && fast[it + 2] == 4.toByte() }
-    fast[control + 4] = 1
-    fast[control + 5] = 0
-    val rewritten = gifFrames(fast)!!
+    val control = (0 until fixtureGif.size - 2).first { fixtureGif[it] == 0x21.toByte() && fixtureGif[it + 1] == 0xF9.toByte() && fixtureGif[it + 2] == 4.toByte() }
+    listOf(0 to 100, 1 to 100, 2 to 20, 3 to 30, 4 to 40).forEach { (centiseconds, expected) ->
+      val source = fixtureGif.copyOf()
+      source[control + 4] = centiseconds.toByte()
+      source[control + 5] = 0
+      val before = source.copyOf()
+      val read = gifFrames(source)!!
 
-    assertEquals("a delay under 20 ms reads 100 ms", listOf(100, 100, 100), rewritten.delaysMs.toList())
-    assertEquals("the movie gets the rewritten delay", 10, rewritten.bytes[control + 4].toInt())
-    assertEquals("the source bytes stay as they came", 1, fast[control + 4].toInt())
+      assertEquals("a delay of ${centiseconds * 10} ms", listOf(expected, 100, 100), read.delaysMs.toList())
+      assertSame("the decoder reads the source itself", source, read.bytes)
+      assertArrayEquals("the source bytes stay as they came", before, source)
+    }
     val controls = (0 until fixtureGif.size - 2).filter { fixtureGif[it] == 0x21.toByte() && fixtureGif[it + 1] == 0xF9.toByte() && fixtureGif[it + 2] == 4.toByte() }
     assertNull("one frame is not an animation", gifFrames(fixtureGif.copyOf(controls[1]) + 0x3B.toByte()))
   }

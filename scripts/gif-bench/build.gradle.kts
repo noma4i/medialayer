@@ -8,6 +8,18 @@ android {
   namespace = "com.noma4i.medialayer.gifclock.bench"
   compileSdk = 37
 
+  System.getenv("ANDROID_NDK_HOME")?.takeIf { it.isNotBlank() }?.let { home ->
+    ndkPath = home
+    ndkVersion = java.util.Properties().apply { file("$home/source.properties").inputStream().use { load(it) } }.getProperty("Pkg.Revision")
+  }
+
+  externalNativeBuild {
+    ndkBuild {
+      path = file("src/main/jni/Android.mk")
+      buildStagingDirectory = file("../build/ui-cxx")
+    }
+  }
+
   defaultConfig {
     applicationId = "com.noma4i.medialayer.gifclock.bench"
     minSdk = 33
@@ -21,7 +33,7 @@ android {
     release {
       isDebuggable = false
       isMinifyEnabled = true
-      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "rules.pro")
+      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "rules.pro", "consumer-rules.pro")
       signingConfig = signingConfigs.getByName("debug")
     }
   }

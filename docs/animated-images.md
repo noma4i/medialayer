@@ -24,7 +24,9 @@ An image that is off screen, in a hidden window or in the background draws no fr
 
 - iOS decodes frames from the bytes the core delivered (`FrameStream`). A GIF or WebP over the byte budget keeps a window of three frames. Decoding runs off the main thread and ends when the view leaves.
 - iOS presents a frame by setting `CALayer.contents` of the animation view on a display-link tick, one write per frame change on the main thread. A frame that is not decoded yet leaves the previous frame on screen. The display link runs only while the image plays, so an image that is off screen, rested or in the background has no link. There is no `UIImageView.image` write per frame.
-- Android decodes through the Coil animated decoder and plays it with `AnimatedImageDrawable`. At a playback rate other than 1 it paints the frames off the main thread (a GIF with `Movie`, a WebP frame by frame) and shows each frame at the scaled time, because the platform drawable has no speed control.
+- Android plays an animated GIF on its own elapsed-time clock at every rate, 1 included. It paints the frames off the main thread and shows each frame at its time. A frame delay under 20 ms plays as 100 ms. A GIF with one frame is a still image.
+- Android plays an animated WebP at rate 1 through the Coil animated decoder and `AnimatedImageDrawable`. At another rate it paints the frames off the main thread and shows each frame at the scaled time, because the platform drawable has no speed control.
+- The preview picture of `MediaImage` and a video cover keep the Coil decoder.
 
 ## Playback rate
 
@@ -33,8 +35,8 @@ An image that is off screen, in a hidden window or in the background draws no fr
 Swift: `MediaImage(source, playbackRate: 0.5)`.
 Compose: `MediaImage(source, playbackRate = 0.5)`.
 
-The rate scales the clock only. Frame order, frame delays, `repeats`, the rest frame, the reduce-motion rest and the pause off screen stay as at rate 1. A new rate changes the speed of the playing image from the frame it shows. On Android a change between two rates other than 1 loads nothing again. A change between 1 and another rate decodes the image again from the library cache, because rate 1 plays the platform drawable and any other rate plays the library clock.
+The rate scales the clock only. Frame order, frame delays, `repeats`, the rest frame, the reduce-motion rest and the pause off screen stay as at rate 1. A new rate changes the speed of the playing image from the frame it shows. On Android a change between two rates other than 1 loads nothing again. A change between 1 and another rate decodes the image again from the library cache, because the two have separate request identities.
 
 ## Rest frame on Android
 
-A resting image never shows the running animated drawable. `RestFrame.First` asks Coil for a still decode of the source. `RestFrame.Last` decodes the last frame off the main thread: an animated WebP is parsed by its RIFF chunks and composed frame by frame, a GIF is read with `Movie` at its end. A source that is not animated falls through to the next decoder. The image that finished its `repeats` rests on its rest frame the same way, so Swift and Compose show the same frame.
+A resting image never shows the running animated drawable. `RestFrame.First` asks Coil for a still decode of the source. `RestFrame.Last` decodes the last frame off the main thread: an animated WebP is parsed by its RIFF chunks and composed frame by frame, the last frame of a GIF is read with `Movie`. A source that is not animated falls through to the next decoder. The image that finished its `repeats` rests on its rest frame the same way, so Swift and Compose show the same frame.

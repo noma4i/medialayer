@@ -38,6 +38,12 @@ done
 [ -n "$(find "$tmp/core-classes/com/noma4i/medialayer" -name '*.class' -print -quit 2>/dev/null)" ] || fail 'medialayer AAR missing Kotlin classes'
 (cd "$tmp/ui-aar" && unzip -q "$staging/com/noma4i/medialayer-ui/$version/medialayer-ui-$version.aar")
 [ -s "$tmp/ui-aar/classes.jar" ] || fail 'medialayer-ui AAR missing classes.jar'
+for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+  [ -s "$tmp/ui-aar/jni/$abi/libgifclock.so" ] || fail "medialayer-ui AAR missing libgifclock.so for $abi"
+done
+for class in GifClockNative GifPixels; do
+  grep -Fq "com.noma4i.medialayer.ui.$class " "$tmp/ui-aar/proguard.txt" || fail "medialayer-ui AAR missing consumer rule for $class"
+done
 grep -Fq '<artifactId>medialayer</artifactId>' "$staging/com/noma4i/medialayer-ui/$version/medialayer-ui-$version.pom" || fail 'medialayer-ui POM missing medialayer dependency'
 (cd "$tmp/testing-aar" && unzip -q "$staging/com/noma4i/medialayer-testing/$version/medialayer-testing-$version.aar")
 [ -s "$tmp/testing-aar/classes.jar" ] || fail 'medialayer-testing AAR missing classes.jar'
