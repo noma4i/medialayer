@@ -14,6 +14,8 @@ internal object GifClockNative {
 
   external fun decodeFrames(decoder: Long, previous: Int, index: Int, output: ByteBuffer, stride: Int, height: Int): Int
 
+  external fun decodeBitmap(decoder: Long, previous: Int, index: Int, into: Bitmap): Int
+
   external fun delete(decoder: Long)
 }
 
@@ -24,10 +26,11 @@ private const val BYTES_PER_PIXEL = 4
  * GIF frames by `AImageDecoder` as premultiplied RGBA 8888 at `width` x `height`.
  *
  * The decoder blends a frame onto the previous one, so one scratch buffer is kept and every frame up to the asked one is decoded into it in order.
+ * With [independent] every frame covers the whole canvas opaquely: the frames are decoded straight into the target bitmap and no scratch buffer exists.
  * The buffers and the decoder live from the first paint to [close] or a failed paint; the next paint opens them again from `source`.
  * The owner paints one frame at a time; the lock keeps a [close] from another thread out of a running decode.
  */
-internal class GifPixels(private val source: ByteArray, val width: Int, val height: Int) : FramePainter, AutoCloseable {
+internal class GifPixels(private val source: ByteArray, val width: Int, val height: Int, private val independent: Boolean = false) : FramePainter, AutoCloseable {
   /** The decoder reads this memory until it is deleted. */
   private var input: ByteBuffer? = null
   private var output: ByteBuffer? = null
@@ -46,13 +49,16 @@ internal class GifPixels(private val source: ByteArray, val width: Int, val heig
     require(!into.isRecycled && into.isMutable && into.config == Bitmap.Config.ARGB_8888 && into.width == width && into.height == height) { "not a mutable software $width x $height bitmap: $into" }
     try {
       if (decoder == 0L) open()
-      val pixels = checkNotNull(output)
-      val count = GifClockNative.decodeFrames(decoder, decoded, index, pixels, width * BYTES_PER_PIXEL, height)
+      val pixels = output
+      val count = if (pixels == null) GifClockNative.decodeBitmap(decoder, decoded, index, into)
+      else GifClockNative.decodeFrames(decoder, decoded, index, pixels, width * BYTES_PER_PIXEL, height)
       Reference.reachabilityFence(input)
-      check(count >= 0) { "decodeFrames returned $count" }
+      check(count >= 0) { "decode returned $count" }
       decoded = index
-      pixels.rewind()
-      into.copyPixelsFromBuffer(pixels)
+      if (pixels != null) {
+        pixels.rewind()
+        into.copyPixelsFromBuffer(pixels)
+      }
     } catch (failure: Throwable) {
       close()
       throw failure
@@ -62,7 +68,7 @@ internal class GifPixels(private val source: ByteArray, val width: Int, val heig
   private fun open() {
     val bytes = ByteBuffer.allocateDirect(source.size).apply { put(source) }
     input = bytes
-    output = ByteBuffer.allocateDirect(width * height * BYTES_PER_PIXEL)
+    output = if (independent) null else ByteBuffer.allocateDirect(width * height * BYTES_PER_PIXEL)
     decoder = GifClockNative.open(bytes, width, height)
   }
 

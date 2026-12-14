@@ -31,6 +31,23 @@ import org.junit.runner.RunWith
 private val fixtureWebp = Base64.getDecoder().decode("UklGRrQAAABXRUJQVlA4WAoAAAACAAAADwAADwAAQU5JTQYAAAAAAAAAAABBTk1GKAAAAAAAAAAAAAcAAAcAAGQAAANWUDhMDwAAAC8HwAEABxD9j/4HIqL/AQBBTk1GKAAAAAIAAAAAAAcAAAcAAGQAAAFWUDhMDwAAAC8HwAEABxD9j/4HIqL/AQBBTk1GKAAAAAQAAAAAAAcAAAcAAGQAAABWUDhMDwAAAC8HwAEABxD9j/4HIqL/AQA=")
 private val fixtureGif = Base64.getDecoder().decode("R0lGODlhEAAQAIEAAAAAAP8AAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQJCgAAACwAAAAAEAAQAAAIMAADCBwoEIDBgwYJEkSIUOFAhgcdFoQIQGIAihUlYrS4USPGjyBDihxJsqTJkyADAgAh+QQJCgAAACwEAAAACAAIAIEAAAD/AAAAAAAAAAAIDwADCBxIsKDBgwgTKkwYEAAh+QQJCgAAACwIAAAACAAIAIEAAAD/AAAAAAAAAAAIDwADCBxIsKDBgwgTKkwYEAA7")
 
+private fun bytesOf(vararg values: Int): ByteArray = ByteArray(values.size) { values[it].toByte() }
+
+private val gifPalette = bytesOf(0, 0, 0, 255, 255, 255)
+
+/** A synthetic 4 x 4 GIF for the parser; the image data is not real LZW. */
+private fun gifOf(vararg parts: ByteArray, signature: String = "GIF89a", globalTable: Boolean = true): ByteArray {
+  val header = signature.toByteArray() + bytesOf(4, 0, 4, 0, if (globalTable) 0x80 else 0, 0, 0)
+  return parts.fold(if (globalTable) header + gifPalette else header) { all, part -> all + part } + bytesOf(0x3B)
+}
+
+private fun gifControl(flags: Int): ByteArray = bytesOf(0x21, 0xF9, 4, flags, 10, 0, 0, 0)
+
+private fun gifImage(left: Int = 0, top: Int = 0, width: Int = 4, height: Int = 4, localTable: Boolean = false, data: ByteArray = bytesOf(2, 2, 0x4C, 0x01, 0)): ByteArray {
+  val descriptor = bytesOf(0x2C, left, 0, top, 0, width, 0, height, 0, if (localTable) 0x80 else 0)
+  return (if (localTable) descriptor + gifPalette else descriptor) + data
+}
+
 private val ratedPage = object : MediaSource {
   override val url = "https://o.test/rated.gif"
   override val kind = Kind.IMAGE
@@ -226,6 +243,53 @@ class RatedAnimationTest {
     }
     val controls = (0 until fixtureGif.size - 2).filter { fixtureGif[it] == 0x21.toByte() && fixtureGif[it + 1] == 0xF9.toByte() && fixtureGif[it + 2] == 4.toByte() }
     assertNull("one frame is not an animation", gifFrames(fixtureGif.copyOf(controls[1]) + 0x3B.toByte()))
+  }
+
+  @Test
+  fun inv_image_79_aGifOfFullOpaqueFramesIsReadAsIndependent() {
+    val netscape = bytesOf(0x21, 0xFF, 11) + "NETSCAPE2.0".toByteArray() + bytesOf(3, 1, 0, 0, 0)
+    val comment = bytesOf(0x21, 0xFE, 2, 0x68, 0x69, 0)
+    val cases = listOf(
+      "no control blocks" to gifOf(gifImage(), gifImage()),
+      "disposal 0 and 1" to gifOf(gifControl(0), gifImage(), gifControl(1 shl 2), gifImage()),
+      "loop and comment blocks" to gifOf(netscape, comment, gifImage(), gifImage()),
+      "local color tables only" to gifOf(gifImage(localTable = true), gifImage(localTable = true), globalTable = false),
+      "version 87a" to gifOf(gifImage(), gifImage(), signature = "GIF87a")
+    )
+    cases.forEach { (name, bytes) -> assertTrue(name, gifFrames(bytes)!!.independent) }
+  }
+
+  @Test
+  fun inv_image_79_aGifThatMayNeedAnEarlierFrameKeepsTheComposedRoute() {
+    val full = gifOf(gifImage(), gifImage())
+    fun second(vararg parts: ByteArray) = gifOf(gifImage(), *parts)
+    val cases = listOf(
+      "narrower frame" to second(gifImage(width = 3)),
+      "lower frame" to second(gifImage(height = 3)),
+      "frame at a left offset" to second(gifImage(left = 1)),
+      "frame at a top offset" to second(gifImage(top = 1)),
+      "transparency" to second(gifControl(1), gifImage()),
+      "restore to background" to second(gifControl(2 shl 2), gifImage()),
+      "restore to previous" to second(gifControl(3 shl 2), gifImage()),
+      "reserved disposal" to second(gifControl(4 shl 2), gifImage()),
+      "two control blocks" to second(gifControl(0), gifControl(0), gifImage()),
+      "control block without an image" to second(gifImage(), gifControl(0)),
+      "control block of a wrong size" to second(bytesOf(0x21, 0xF9, 5, 0, 10, 0, 0, 0, 0), gifImage()),
+      "plain text block" to second(bytesOf(0x21, 0x01, 1, 0, 0), gifImage()),
+      "unknown extension" to second(bytesOf(0x21, 0x42, 1, 0, 0), gifImage()),
+      "unknown block" to full.copyOf(full.size - 1) + bytesOf(0x00, 0x3B),
+      "no trailer" to full.copyOf(full.size - 1),
+      "cut inside the last frame" to full.copyOf(full.size - 3),
+      "no color table" to gifOf(gifImage(), gifImage(), globalTable = false),
+      "empty image data" to second(gifImage(data = bytesOf(2, 0))),
+      "unknown signature" to gifOf(gifImage(), gifImage(), signature = "GIF00a"),
+      "cropped and transparent fixture" to fixtureGif
+    )
+    cases.forEach { (name, bytes) ->
+      val read = gifFrames(bytes)
+      assertNotNull(name, read)
+      assertFalse(name, read!!.independent)
+    }
   }
 
   @Test

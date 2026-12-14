@@ -1,4 +1,6 @@
 // Diagnostic GIF clock bench: replaces kotlin/ui/build.gradle.kts in a temporary checkout only, never in the product tree.
+import java.util.Properties
+
 plugins {
   id("com.android.application")
   id("org.jetbrains.kotlin.plugin.compose") version "2.4.21"
@@ -10,7 +12,7 @@ android {
 
   System.getenv("ANDROID_NDK_HOME")?.takeIf { it.isNotBlank() }?.let { home ->
     ndkPath = home
-    ndkVersion = java.util.Properties().apply { file("$home/source.properties").inputStream().use { load(it) } }.getProperty("Pkg.Revision")
+    ndkVersion = Properties().apply { file("$home/source.properties").inputStream().use { load(it) } }.getProperty("Pkg.Revision")
   }
 
   externalNativeBuild {

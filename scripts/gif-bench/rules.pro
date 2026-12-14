@@ -6,6 +6,7 @@
 -keep class junit.** { *; }
 -keep class org.hamcrest.** { *; }
 -keep class com.noma4i.medialayer.ui.GifClockDeviceTest { *; }
+-keep class com.noma4i.medialayer.ui.GifBitmapDeviceTest { *; }
 -keep class com.noma4i.medialayer.ui.GifAarTest { *; }
 -keep class com.noma4i.medialayer.ui.CameraAarTest { *; }
 

@@ -210,37 +210,72 @@ private class WebpPainter(private val animation: WebpAnimation, private val surf
   }
 }
 
-internal class GifFrames(val delaysMs: IntArray, val bytes: ByteArray)
+/** [independent] is true only when the walk proves that every frame covers the whole canvas opaquely and needs no earlier frame. */
+internal class GifFrames(val delaysMs: IntArray, val bytes: ByteArray, val independent: Boolean)
 
-/** The frame delays of an animated GIF, where a delay under 20 ms reads 100 ms, and its bytes as they came. */
+/** The frame delays of an animated GIF, where a delay under 20 ms reads 100 ms, its bytes as they came, and whether its frames are [GifFrames.independent]. */
 internal fun gifFrames(bytes: ByteArray): GifFrames? {
   if (bytes.size < 14) return null
   val delays = ArrayList<Int>()
   var position = 13 + colorTableSize(bytes[10].toInt())
   var delayAt = -1
+  val canvasWidth = gifSide(bytes, 6)
+  val canvasHeight = gifSide(bytes, 8)
+  // Anything the walk does not prove clears `plain`; only the trailer then turns it into `independent`.
+  var plain = GIF_SIGNATURES.any { signature -> signature.indices.all { bytes[it] == signature[it].code.toByte() } } && canvasWidth > 0 && canvasHeight > 0
+  var complete = false
   while (position < bytes.size) {
     when (bytes[position].toInt() and 0xFF) {
       EXTENSION -> {
-        if (position + 6 <= bytes.size && bytes[position + 1].toInt() and 0xFF == GRAPHIC_CONTROL) delayAt = position + 4
+        val label = if (position + 1 < bytes.size) bytes[position + 1].toInt() and 0xFF else -1
+        if (label == GRAPHIC_CONTROL) plain = plain && delayAt < 0 && isPlainControl(bytes, position)
+        else if (label != COMMENT && label != APPLICATION) plain = false
+        if (position + 6 <= bytes.size && label == GRAPHIC_CONTROL) delayAt = position + 4
         position = skipBlocks(bytes, position + 2)
       }
       IMAGE -> {
         if (position + 10 > bytes.size) break
+        plain = plain && isFullFrame(bytes, position, canvasWidth, canvasHeight)
         val raw = if (delayAt >= 0) (bytes[delayAt].toInt() and 0xFF) or ((bytes[delayAt + 1].toInt() and 0xFF) shl 8) else 0
         delays.add(frameDelayMs(raw * 10))
         delayAt = -1
         position += 10 + colorTableSize(bytes[position + 9].toInt()) + 1
         position = skipBlocks(bytes, position)
       }
+      TRAILER -> {
+        // A control block with no image after it is ambiguous.
+        complete = delayAt < 0
+        break
+      }
       else -> break
     }
   }
-  return if (delays.size < 2) null else GifFrames(delays.toIntArray(), bytes)
+  return if (delays.size < 2) null else GifFrames(delays.toIntArray(), bytes, plain && complete)
 }
 
 private const val EXTENSION = 0x21
 private const val IMAGE = 0x2C
+private const val TRAILER = 0x3B
 private const val GRAPHIC_CONTROL = 0xF9
+private const val COMMENT = 0xFE
+private const val APPLICATION = 0xFF
+private val GIF_SIGNATURES = listOf("GIF87a", "GIF89a")
+
+/** A graphic control block of 4 bytes with no transparency and disposal 0 or 1. */
+private fun isPlainControl(bytes: ByteArray, at: Int): Boolean {
+  if (at + 8 > bytes.size || bytes[at + 2].toInt() != 4 || bytes[at + 7].toInt() != 0) return false
+  val flags = bytes[at + 3].toInt()
+  return flags and 1 == 0 && ((flags shr 2) and 7) <= 1
+}
+
+/** An image at offset 0 of the canvas size, with a color table and some LZW data. The caller has checked the 10 bytes of the descriptor. */
+private fun isFullFrame(bytes: ByteArray, at: Int, canvasWidth: Int, canvasHeight: Int): Boolean {
+  if (gifSide(bytes, at + 1) != 0 || gifSide(bytes, at + 3) != 0 || gifSide(bytes, at + 5) != canvasWidth || gifSide(bytes, at + 7) != canvasHeight) return false
+  val flags = bytes[at + 9].toInt()
+  if ((bytes[10].toInt() or flags) and 0x80 == 0) return false
+  val codeSizeAt = at + 10 + colorTableSize(flags)
+  return codeSizeAt + 1 < bytes.size && bytes[codeSizeAt].toInt() in 2..8 && bytes[codeSizeAt + 1].toInt() != 0
+}
 
 private fun colorTableSize(flags: Int): Int = if (flags and 0x80 != 0) 3 * (1 shl ((flags and 7) + 1)) else 0
 
@@ -277,7 +312,7 @@ internal fun gifPlayback(bytes: ByteArray, multiplier: Double, rate: Double, rep
   val width = scaledSide(canvasWidth, multiplier)
   val height = scaledSide(canvasHeight, multiplier)
   check()
-  val painter = GifPixels(gif.bytes, width, height)
+  val painter = GifPixels(gif.bytes, width, height, gif.independent)
   // The painter opens again on its next paint, so a loaded image that never plays holds no native decoder.
   try {
     val first = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)

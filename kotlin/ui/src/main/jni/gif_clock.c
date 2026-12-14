@@ -1,6 +1,8 @@
 // GIF frames by AImageDecoder: open, the decode loop of one paint in one JNI call, delete. Built as libgifclock.so by Android.mk.
+#include <android/bitmap.h>
 #include <android/imagedecoder.h>
 #include <jni.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -9,6 +11,7 @@
 #define GIF_CLOCK_NULL (-1000)
 #define GIF_CLOCK_ARGUMENT (-1001)
 #define GIF_CLOCK_LENGTH (-1002)
+#define GIF_CLOCK_BITMAP (-1003)
 
 static void throw_illegal_state(JNIEnv *env, const char *call, int result) {
   char message[96];
@@ -50,7 +53,29 @@ JNIEXPORT void JNICALL Java_com_noma4i_medialayer_ui_GifClockNative_delete(JNIEn
   if (handle != 0) AImageDecoder_delete((AImageDecoder *)(intptr_t)handle);
 }
 
-// Decodes every frame after `previous` up to `index` into `output`, rewinding first when `index` is behind. Returns the decoded count.
+// Decodes every frame after `decoded` up to `index` into `pixels`, rewinding first when `index` is behind.
+// With `independent`, `index` equal to `decoded` rewinds too and draws it again: the target may hold another frame. Returns the decoded count.
+static jint decode_up_to(AImageDecoder *decoder, jint decoded, jint index, bool independent, void *pixels, size_t stride, size_t size) {
+  jint count = 0;
+  if (index < decoded || (independent && index == decoded)) {
+    int result = AImageDecoder_rewind(decoder);
+    if (result != ANDROID_IMAGE_DECODER_SUCCESS) return result;
+    decoded = -1;
+  }
+  while (decoded < index) {
+    if (decoded >= 0) {
+      int result = AImageDecoder_advanceFrame(decoder);
+      if (result != ANDROID_IMAGE_DECODER_SUCCESS) return result;
+    }
+    decoded += 1;
+    int result = AImageDecoder_decodeImage(decoder, pixels, stride, size);
+    if (result != ANDROID_IMAGE_DECODER_SUCCESS) return result;
+    count += 1;
+  }
+  return count;
+}
+
+// `decode_up_to` into the direct `output`.
 JNIEXPORT jint JNICALL Java_com_noma4i_medialayer_ui_GifClockNative_decodeFrames(JNIEnv *env, jobject self, jlong handle, jint previous, jint index, jobject output, jint stride, jint height) {
   (void)self;
   AImageDecoder *decoder = (AImageDecoder *)(intptr_t)handle;
@@ -62,23 +87,25 @@ JNIEXPORT jint JNICALL Java_com_noma4i_medialayer_ui_GifClockNative_decodeFrames
   jlong capacity = (*env)->GetDirectBufferCapacity(env, output);
   if (pixels == NULL) return GIF_CLOCK_NULL;
   if (capacity < 0 || (uint64_t)capacity < (uint64_t)size) return GIF_CLOCK_LENGTH;
+  return decode_up_to(decoder, previous, index, false, pixels, (size_t)stride, size);
+}
 
-  jint decoded = previous;
-  jint count = 0;
-  if (index < decoded) {
-    int result = AImageDecoder_rewind(decoder);
-    if (result != ANDROID_IMAGE_DECODER_SUCCESS) return result;
-    decoded = -1;
+// `decode_up_to` straight into the locked pixels of `bitmap`, for a GIF whose every frame covers the whole canvas opaquely.
+JNIEXPORT jint JNICALL Java_com_noma4i_medialayer_ui_GifClockNative_decodeBitmap(JNIEnv *env, jobject self, jlong handle, jint previous, jint index, jobject bitmap) {
+  (void)self;
+  AImageDecoder *decoder = (AImageDecoder *)(intptr_t)handle;
+  if (decoder == NULL || bitmap == NULL) return GIF_CLOCK_NULL;
+  if (previous < -1 || index < 0) return GIF_CLOCK_ARGUMENT;
+  AndroidBitmapInfo info;
+  if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS) return GIF_CLOCK_BITMAP;
+  if (info.format != ANDROID_BITMAP_FORMAT_RGBA_8888 || info.width == 0 || info.height == 0) return GIF_CLOCK_BITMAP;
+  if ((uint64_t)info.stride < (uint64_t)info.width * 4 || (size_t)info.height > SIZE_MAX / (size_t)info.stride) return GIF_CLOCK_LENGTH;
+  void *pixels = NULL;
+  if (AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS) return GIF_CLOCK_BITMAP;
+  jint count = GIF_CLOCK_NULL;
+  if (pixels != NULL) {
+    count = decode_up_to(decoder, previous, index, true, pixels, (size_t)info.stride, (size_t)info.stride * (size_t)info.height);
   }
-  while (decoded < index) {
-    if (decoded >= 0) {
-      int result = AImageDecoder_advanceFrame(decoder);
-      if (result != ANDROID_IMAGE_DECODER_SUCCESS) return result;
-    }
-    decoded += 1;
-    int result = AImageDecoder_decodeImage(decoder, pixels, (size_t)stride, size);
-    if (result != ANDROID_IMAGE_DECODER_SUCCESS) return result;
-    count += 1;
-  }
+  if (AndroidBitmap_unlockPixels(env, bitmap) != ANDROID_BITMAP_RESULT_SUCCESS) return GIF_CLOCK_BITMAP;
   return count;
 }
