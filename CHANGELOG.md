@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.66.0 - 2026-12-15
+
+### Changed
+
+- Uniform looping Android GIFs share frame timing at normal speed.
+- Their first frame varies up to half its duration.
+
+### Fixed
+
+- Android GIFs play at the correct speed.
+
 ## 3.65.0 - 2026-12-13
 
 ### Changed
