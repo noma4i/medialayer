@@ -10,6 +10,9 @@
 -keep class com.noma4i.medialayer.ui.GifAarTest { *; }
 -keep class com.noma4i.medialayer.ui.CameraAarTest { *; }
 
+# check=idle reads the internal clock by reflection. Diagnostic APK only.
+-keep class com.noma4i.medialayer.ui.GifClock { *; }
+
 # JNA reads interface and method names at run time.
 -keep class com.sun.jna.** { *; }
 -keep interface * extends com.sun.jna.Library { *; }

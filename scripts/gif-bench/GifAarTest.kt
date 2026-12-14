@@ -48,7 +48,7 @@ import org.junit.runner.RunWith
  *
  * Args: `dataset=alone|notes3|mix15` (1, 3 or 15 independent files from `assets/<dataset>/`), the delay threshold sets
  * `d20|d30|d40|d50|d60|d70|d30100` (1 file) and `one15` (15 files, `period` reads `clock0.gif`), `hz=60|90`,
- * `check=cost|scroll|period|gc|rest` (`rest` needs `alone`). Output: logcat tag `MediaLayerProbe` and the instrumentation
+ * `check=cost|scroll|period|gc|rest|idle` (`rest` needs `alone`; `idle` reads `GifClock` by reflection, see `rules.pro`). Output: logcat tag `MediaLayerProbe` and the instrumentation
  * stream, lines `PROBE <name> key=value`. The center marker of every GIF is red, green, blue, yellow by quarter of its loop.
  */
 @RunWith(AndroidJUnit4::class)
@@ -161,6 +161,7 @@ class GifAarTest {
         "period" -> period(window, centers(launched, views).first(), OTHER_LOOPS_MS[dataset] ?: LOOP_MS)
         "gc" -> gc(window, centers(launched, views))
         "rest" -> rest(launched, window, centers(launched, views).first())
+        "idle" -> idle(launched, grid, count)
       }
       assertTrue("an image failed: ${failure.get()}", failure.get() == null)
 
@@ -358,9 +359,45 @@ class GifAarTest {
     assertEquals(CYCLE + "red", sequence("red", CYCLE.size + 1, HOLD_MS, ImageAnimation(repeats = Repeats.Times(1), rest = RestFrame.First)))
   }
 
+  /** `GifClock` is internal to the AAR, so it is read by name. Its state belongs to Main, and `drain` blocks. */
+  private fun idle(scenario: ActivityScenario<ComponentActivity>, grid: FrameLayout, count: Int) {
+    val type = Class.forName("com.noma4i.medialayer.ui.GifClock")
+    val clock = checkNotNull(type.getField("INSTANCE").get(null))
+    val field = { name: String -> type.getDeclaredField(name).apply { isAccessible = true } }
+    val active = field("active")
+    val timers = field("timerCallbacks")
+    val wakes = field("wakeCallbacks")
+    val drain = type.getDeclaredMethod("drain")
+    fun read(): Triple<Int, Int, Int> {
+      lateinit var counts: Triple<Int, Int, Int>
+      instrumentation.runOnMainSync { counts = Triple((active.get(clock) as Collection<*>).size, timers.getInt(clock), wakes.getInt(clock)) }
+      return counts
+    }
+    /** Two reads [IDLE_WINDOW_MS] apart: running playbacks at both ends and the callbacks between them. */
+    fun measure(stage: String): List<Int> {
+      val (activeBefore, timersBefore, wakesBefore) = read()
+      SystemClock.sleep(IDLE_WINDOW_MS)
+      val (activeAfter, timersAfter, wakesAfter) = read()
+      val counts = listOf(activeBefore, activeAfter, timersAfter - timersBefore, wakesAfter - wakesBefore)
+      probe("idle", "stage" to stage, "activeBefore" to counts[0], "activeAfter" to counts[1], "timers" to counts[2], "wakes" to counts[3], "windowMs" to IDLE_WINDOW_MS)
+      return counts
+    }
+
+    val visible = measure("visible")
+    assertTrue("not all $count tiles run: $visible", visible[0] == count && visible[1] == count)
+    assertTrue("no timer callbacks while visible: $visible", visible[2] > 0)
+
+    scenario.onActivity { grid.removeAllViews() }
+    instrumentation.waitForIdleSync()
+    drain.invoke(clock)
+    instrumentation.waitForIdleSync()
+    SystemClock.sleep(SETTLE_MS)
+    assertEquals("work off screen: activeBefore, activeAfter, timers, wakes", listOf(0, 0, 0, 0), measure("removed"))
+  }
+
   private companion object {
     val COUNTS = mapOf("alone" to 1, "notes3" to 3, "mix15" to 15, "d20" to 1, "d30" to 1, "d40" to 1, "d50" to 1, "d60" to 1, "d70" to 1, "d30100" to 1, "one15" to 15)
-    val CHECKS = listOf("cost", "scroll", "period", "gc", "rest")
+    val CHECKS = listOf("cost", "scroll", "period", "gc", "rest", "idle")
     val CYCLE = listOf("red", "green", "blue", "yellow")
     const val READY_MS = 20_000L
     const val POLL_MS = 50L
@@ -376,5 +413,6 @@ class GifAarTest {
     const val GC_SAMPLE_MS = 200L
     const val HOLD_MS = 2_500L
     const val JOIN_MS = 2_000L
+    const val IDLE_WINDOW_MS = 1_500L
   }
 }
