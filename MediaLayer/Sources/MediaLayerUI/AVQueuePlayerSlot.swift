@@ -563,7 +563,7 @@ public final class AVQueuePlayerSlot: NSObject, PlayerSlot, @unchecked Sendable 
   private func traceSnapshot() {
     guard key != nil || player.rate != 0 else { return }
     let buffered = item?.loadedTimeRanges.first?.timeRangeValue.end.seconds ?? 0
-    let seconds = player.currentTime().seconds
+    let seconds = playbackSeconds
     MediaTrace.emit(
       "snapshot",
       "slot=\(id) key=\(key.map(MediaTrace.tail) ?? "-") rate=\(player.rate) control=\(player.timeControlStatus.rawValue) "
@@ -572,8 +572,14 @@ public final class AVQueuePlayerSlot: NSObject, PlayerSlot, @unchecked Sendable 
     )
   }
 
+  // Read the current item's clock without synchronizing with the player's playback queue.
+  private var playbackSeconds: Double {
+    guard let timebase = player.currentItem?.timebase else { return 0 }
+    return CMTimebaseGetTime(timebase).seconds
+  }
+
   private func positionMs() -> UInt64 {
-    let seconds = player.currentTime().seconds
+    let seconds = playbackSeconds
     return seconds.isFinite && seconds > 0 ? UInt64(seconds * 1000) : 0
   }
 

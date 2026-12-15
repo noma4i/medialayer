@@ -217,6 +217,28 @@ struct AVQueuePlayerSlotTests {
   }
 
   @Test
+  func pausedPositionSurvivesAudibilityAndAttachmentChangesAndResetsOnReplacement() async {
+    let log = PlayerEventLog()
+    let slot = await makeSlot(log)
+    await slot.load(key: "first", route: route(Self.silentClip))
+    await log.wait(for: "ready")
+    await slot.seek(positionMs: 300)
+    await slot.unmute()
+    let host = CALayer()
+    await MainActor.run { slot.attach(to: host) }
+    await drainMain()
+    #expect((290...310).contains(slot.sample().positionMs))
+    await slot.mute()
+    await slot.detach()
+    await drainMain()
+    #expect((290...310).contains(slot.sample().positionMs))
+    await slot.load(key: "second", route: route(Self.silentClip))
+    await drainMain()
+    #expect(slot.sample().positionMs == 0)
+    await slot.unload()
+  }
+
+  @Test
   func muteAndUnmuteTouchOnlyThePlayerFlag() async throws {
     let slot = await makeSlot(PlayerEventLog())
 
