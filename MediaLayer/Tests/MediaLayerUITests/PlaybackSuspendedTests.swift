@@ -35,8 +35,17 @@ private final class SuspendProbeSettings: SettingsStore, @unchecked Sendable {
   func remove(key: String) {}
 }
 
+private final class SuspendProbeLog: @unchecked Sendable {
+  private let lock = NSLock()
+  private var lines: [String] = []
+  func record(_ line: String) { lock.withLock { lines.append(line) } }
+  var text: String { lock.withLock { lines.joined(separator: ",") } }
+  func count(_ line: String) -> Int { lock.withLock { lines.filter { $0 == line }.count } }
+}
+
 @Observable
 private final class SuspendProbeModel {
+  @ObservationIgnored let log = SuspendProbeLog()
   var active = false
   var groups: [String] = []
   var mounted = true
@@ -45,16 +54,22 @@ private final class SuspendProbeModel {
 }
 
 private struct SuspendProbeCell: View {
-  let model: SuspendProbeModel
+  @Bindable var model: SuspendProbeModel
   let context: MediaContext
 
   var body: some View {
     let _ = model.unrelated
     Group {
       if model.mounted {
-        TabView(selection: Binding(get: { model.tab }, set: { model.tab = $0 })) {
-          Color.clear.mediaPlaybackSuspended(active: model.active, allowGroups: model.groups).tag(0)
-          Color.clear.tag(1)
+        TabView(selection: $model.tab) {
+          Color.clear.mediaPlaybackSuspended(active: model.active, allowGroups: model.groups)
+            .onAppear { model.log.record("appear0") }
+            .onDisappear { model.log.record("disappear0") }
+            .tag(0)
+          Color.clear
+            .onAppear { model.log.record("appear1") }
+            .onDisappear { model.log.record("disappear1") }
+            .tag(1)
         }
       }
     }
@@ -87,6 +102,16 @@ private struct SuspendRig {
     host = UIHostingController(rootView: SuspendProbeCell(model: model, context: MediaContext(places: media)))
     window.rootViewController = host
     window.isHidden = false
+  }
+
+  func select(_ tab: Int) {
+    var transaction = Transaction()
+    transaction.disablesAnimations = true
+    UIView.performWithoutAnimation {
+      withTransaction(transaction) { model.tab = tab }
+      host.view.layoutIfNeeded()
+      window.layoutIfNeeded()
+    }
   }
 
   func tearDown() {
@@ -141,10 +166,25 @@ extension GlobalMedia {
       rig.model.active = true
       #expect(await waits { rig.slot.transport == ["play", "pause"] })
 
-      rig.model.tab = 1
-      #expect(await waits { rig.slot.transport == ["play", "pause", "play"] })
-      rig.model.tab = 0
-      #expect(await waits { rig.slot.transport == ["play", "pause", "play", "pause"] })
+      func snapshot(_ stage: String, requested: Int) -> String {
+        "tabprobe \(stage) requested=\(requested) observed=\(rig.model.tab) transport=\(rig.slot.transport) events=[\(rig.model.log.text)]"
+      }
+      let before = snapshot("before", requested: 1)
+      let appearsBefore = rig.model.log.count("appear0")
+      rig.select(1)
+      let reachedPlay = await waits {
+        rig.model.log.count("disappear0") == 1 && rig.model.log.count("appear1") == 1
+          && rig.slot.transport == ["play", "pause", "play"]
+      }
+      let afterWait = snapshot("afterWait", requested: 1)
+      #expect(reachedPlay, Comment(rawValue: "\(before) | \(afterWait)"))
+      rig.select(0)
+      let reachedPause = await waits {
+        rig.model.log.count("appear0") == appearsBefore + 1
+          && rig.slot.transport == ["play", "pause", "play", "pause"]
+      }
+      let afterReturn = snapshot("afterReturn", requested: 0)
+      #expect(reachedPause, Comment(rawValue: "\(before) | \(afterWait) | \(afterReturn)"))
 
       rig.model.mounted = false
       #expect(await waits { rig.slot.transport == ["play", "pause", "play", "pause", "play"] })
