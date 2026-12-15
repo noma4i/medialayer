@@ -459,6 +459,63 @@ struct AVQueuePlayerSlotTests {
   }
 
   @Test
+  func inv_idle_05_a_paused_looping_slot_keeps_its_position_and_restarts_at_zero_on_the_next_round() async {
+    let log = PlayerEventLog()
+    let slot = await makeSlot(log)
+    await slot.load(key: "clip", route: route(Self.silentClip, looping: true))
+    await log.wait(for: "ready")
+    await slot.seek(positionMs: 300)
+    #expect((290...310).contains(slot.sample().positionMs))
+    let queued = await MainActor.run { () -> ObjectIdentifier? in
+      let items = slot.player.items()
+      return items.count > 1 ? ObjectIdentifier(items[1]) : nil
+    }
+    #expect(queued != nil)
+
+    await MainActor.run { slot.player.advanceToNextItem() }
+    await eventually("the queued round is the loaded item") { await MainActor.run { slot.loadedItem.map(ObjectIdentifier.init) == queued } }
+    await eventually("the queued round is the current item") { await MainActor.run { slot.player.currentItem.map(ObjectIdentifier.init) == queued } }
+    await eventually("the next round is loaded") { await MainActor.run { slot.player.currentItem?.status == .readyToPlay } }
+    await eventually("the next round starts at zero") { slot.sample().positionMs == 0 }
+
+    #expect(await MainActor.run { slot.loadedItem.map(ObjectIdentifier.init) == queued })
+    #expect(await MainActor.run { slot.player.currentItem.map(ObjectIdentifier.init) == queued })
+    #expect(slot.sample().isLooping)
+    #expect(log.count("ended") == 0)
+    await slot.seek(positionMs: 300)
+    #expect((290...310).contains(slot.sample().positionMs))
+    await slot.unload()
+  }
+
+  @Test
+  func inv_idle_05_a_replacement_that_is_not_ready_reports_no_position_from_the_old_item() async {
+    let log = PlayerEventLog()
+    let slot = await makeSlot(log)
+    await slot.load(key: "a", route: route(Self.silentClip))
+    await log.wait(for: "ready")
+    await slot.seek(positionMs: 300)
+    #expect((290...310).contains(slot.sample().positionMs))
+
+    await slot.load(key: "b", route: route("http://192.0.2.1/never.mp4"))
+    await drainMain()
+    #expect(await MainActor.run { slot.player.currentItem?.status } == .unknown)
+    #expect(slot.sample().positionMs == 0)
+    #expect(slot.sample().durationMs == nil)
+
+    let pending = Task { await slot.seek(positionMs: 300) }
+    await eventually("the seek waits for the item") { await MainActor.run { slot.isSeeking } }
+    await slot.unmute()
+    await drainMain()
+    #expect(await MainActor.run { slot.player.currentItem?.status } == .unknown)
+    #expect(slot.sample().positionMs == 0)
+    #expect(slot.sample().durationMs == nil)
+
+    await slot.unload()
+    await pending.value
+    #expect(slot.sample().positionMs == 0)
+  }
+
+  @Test
   func aSeekFinishesOnThePlayerBeforeTheNextCommandOfTheLaneRuns() async {
     let log = PlayerEventLog()
     let slot = await makeSlot(log)
