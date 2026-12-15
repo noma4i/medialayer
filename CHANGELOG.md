@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.66.1 - 2026-12-15
+
+### Fixed
+
+- Video position updates avoid blocking the main thread on iOS.
+
 ## 3.66.0 - 2026-12-15
 
 ### Changed
