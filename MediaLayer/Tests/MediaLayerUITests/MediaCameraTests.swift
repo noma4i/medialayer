@@ -622,6 +622,49 @@ struct MediaCameraTests {
   }
 
   @Test
+  func inv_capture_94_native_outputs_and_audio() {
+    var video = CaptureProfile.moment
+    video.audio = true
+    let photo = CaptureProfile.photo
+    var dual = photoMovie()
+    dual.audio = true
+    let plans = [photo, video, dual].map(CaptureOutputPlan.init(profile:))
+    #expect(plans.map(\.photo) == [true, false, true])
+    #expect(plans.map(\.movie) == [false, true, true])
+    #expect(plans.map(\.microphoneAtBind) == [false, true, false], "single modes keep the microphone in the bind, the dual preview never opens it")
+    #expect(plans.map(\.microphoneAtStart) == [false, false, true], "only the dual movie joins the microphone at its start")
+    var silent = dual
+    silent.audio = false
+    let quiet = CaptureOutputPlan(profile: silent)
+    #expect(quiet.photo && quiet.movie && !quiet.microphoneAtBind && !quiet.microphoneAtStart, "audio false never touches a microphone")
+  }
+
+  @Test
+  func inv_capture_94_movie_callback_ownership() {
+    let gate = MovieCallbackGate()
+    let a = UUID()
+    let b = UUID()
+    var log: [String] = []
+    gate.begin(a)
+    gate.begin(b)
+    gate.start(a) { log.append("start A") }
+    gate.finish(a, detach: { log.append("detach A") }, emit: { log.append("finish A") })
+    #expect(log.isEmpty, "stale callbacks of take A change nothing")
+    gate.start(b) { log.append("start B") }
+    gate.finish(b, detach: { log.append("detach B") }, emit: { log.append("finish B") })
+    gate.finish(b, detach: { log.append("detach B") }, emit: { log.append("finish B") })
+    #expect(log == ["start B", "detach B", "finish B"], "the finish is consumed once, the microphone leaves first")
+    log = []
+    gate.begin(a)
+    gate.finish(a, detach: nil, emit: { log.append("finish silent") })
+    gate.begin(b)
+    gate.invalidate()
+    gate.start(b) { log.append("start after unbind") }
+    gate.finish(b, detach: { log.append("detach after unbind") }, emit: { log.append("finish after unbind") })
+    #expect(log == ["finish silent"], "a silent movie finishes once with no detach, an unbind makes the take stale")
+  }
+
+  @Test
   func inv_api_63_a_camera_preview_on_screen_keeps_the_screen_on() async throws {
     let screen = ScreenSwitch()
     let rig = try makeRig(.moment, screen: screen)

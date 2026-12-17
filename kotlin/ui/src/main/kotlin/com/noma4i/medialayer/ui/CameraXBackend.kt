@@ -68,6 +68,19 @@ internal fun CaptureProfile.videoMirrorMode(): Int = if (mirrorFrontVideo) Mirro
 /** The preview mirror mode of the flag that `mirrorsFrontPreview` computed once for the bind. */
 internal fun previewMirrorMode(flag: Boolean): Int = if (flag) MirrorMode.MIRROR_MODE_ON_FRONT_ONLY else MirrorMode.MIRROR_MODE_OFF
 
+/**
+ * What one bind puts on the camera and when the sound is needed. The dual mode binds the photo and the video use cases together with one preview.
+ * `audioAtBind` is the permission checked before the bind (single modes, as before); `audioAtStart` is the sound of the pending recording only.
+ */
+internal class BindPlan(val photo: Boolean, val video: Boolean, val audioAtBind: Boolean, val audioAtStart: Boolean)
+
+internal fun CaptureProfile.bindPlan(): BindPlan = BindPlan(
+  photo = mode == CaptureMode.PHOTO || mode == CaptureMode.PHOTO_VIDEO,
+  video = mode == CaptureMode.VIDEO || mode == CaptureMode.PHOTO_VIDEO,
+  audioAtBind = audio && mode != CaptureMode.PHOTO_VIDEO,
+  audioAtStart = audio && (mode == CaptureMode.VIDEO || mode == CaptureMode.PHOTO_VIDEO),
+)
+
 /** The step of the plan the camera stopped at: each one is its own text in the failure, so a device report tells which one it was. */
 internal enum class PlanRefusal(val step: String) {
   NO_STREAM_MAP("the camera has no SCALER_STREAM_CONFIGURATION_MAP"),
@@ -148,7 +161,7 @@ internal class CameraXBackend(private val context: Context) : CaptureBackend {
     val host = view
     val lifecycle = owner
     if (host == null || lifecycle == null) return sink(CaptureEvent.Refuse(CameraRefusal.CONFIGURE_FAILED))
-    if (!granted(Manifest.permission.CAMERA) || (profile.audio && !granted(Manifest.permission.RECORD_AUDIO))) {
+    if (!granted(Manifest.permission.CAMERA) || (profile.bindPlan().audioAtBind && !granted(Manifest.permission.RECORD_AUDIO))) {
       return sink(CaptureEvent.Refuse(CameraRefusal.PERMISSION_DENIED))
     }
     val future = ProcessCameraProvider.getInstance(context)
@@ -186,7 +199,9 @@ internal class CameraXBackend(private val context: Context) : CaptureBackend {
     release(provider)
     val selector = if (lens == CameraLens.FRONT) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
     if (!provider.hasCamera(selector)) return sink(CaptureEvent.Refuse(CameraRefusal.NO_CAMERA))
-    val ready = if (profile.mode == CaptureMode.VIDEO) plan.getOrElse { return configureFailed(it, generation) } else plan.getOrNull()
+    val outputs = profile.bindPlan()
+    // A video plan is required whenever the video use case is bound: the dual mode never drops it silently.
+    val ready = if (outputs.video) plan.getOrElse { return configureFailed(it, generation) } else plan.getOrNull()
     photoSize = ready?.photoSize
     host.scaleX = 1f
     val mirrorFront = profile.mirrorsFrontPreview()
@@ -195,12 +210,13 @@ internal class CameraXBackend(private val context: Context) : CaptureBackend {
       .setMirrorMode(previewMirrorMode(mirrorFront)).build().apply { surfaceProvider = host.surfaceProvider }
     val cases = mutableListOf<UseCase>(made)
     preview = made
-    if (profile.mode == CaptureMode.PHOTO) {
+    if (outputs.photo) {
       val capture = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).setJpegQuality(profile.photoQuality.toInt())
         .setResolutionSelector(photoSelector(ready)).build()
       photo = capture
       cases += capture
-    } else {
+    }
+    if (outputs.video) {
       val quality = ready?.quality ?: Quality.HD
       val builder = VideoCapture.Builder(Recorder.Builder().setQualitySelector(QualitySelector.from(quality, FallbackStrategy.lowerQualityOrHigherThan(quality))).build())
         .setMirrorMode(profile.videoMirrorMode())
@@ -216,9 +232,18 @@ internal class CameraXBackend(private val context: Context) : CaptureBackend {
       analysis = use
       cases += use
     }
-    val active = provider.bindToLifecycle(lifecycle, selector, *cases.toTypedArray())
+    // An unsupported combination of the use cases is an explicit failure: no use case of the request is left out.
+    val active = try {
+      provider.bindToLifecycle(lifecycle, selector, *cases.toTypedArray())
+    } catch (error: Exception) {
+      preview = null
+      photo = null
+      movie = null
+      analysis = null
+      throw error
+    }
     camera = active
-    if (profile.mode == CaptureMode.PHOTO && profile.reducesRedEye) enableRedEyeReduction(active)
+    if (outputs.photo && profile.reducesRedEye) enableRedEyeReduction(active)
     active.cameraInfo.cameraState.observe(lifecycle, cameraObserver)
     if (!watchingStream) {
       watchingStream = true
@@ -297,7 +322,7 @@ internal class CameraXBackend(private val context: Context) : CaptureBackend {
         try {
           recordedNanos = 0
           var pending = output.prepareRecording(context, FileOutputOptions.Builder(file).setDurationLimitMillis(profile.maxDurationMs.toLong()).build())
-          if (profile.audio) pending = pending.withAudioEnabled()
+          if (profile.bindPlan().audioAtStart) pending = pending.withAudioEnabled()
           recording = pending.start(main) { event ->
             when (event) {
               is VideoRecordEvent.Start -> sink(CaptureEvent.RecordStarted)

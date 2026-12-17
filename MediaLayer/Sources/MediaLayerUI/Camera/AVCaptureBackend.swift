@@ -108,7 +108,48 @@ final class CenterStageControl: @unchecked Sendable {
   }
 }
 
-/// The hardware camera: one `AVCaptureSession` with the photo output or the movie output of the profile. Every call runs on its own serial queue, never on Main.
+/// What one bind puts on the session, and when the microphone joins it. The dual mode binds both outputs and no microphone: the microphone joins the running session for one movie only.
+struct CaptureOutputPlan: Equatable {
+  var photo: Bool
+  var movie: Bool
+  /// The microphone input is part of the bind (single modes, as before).
+  var microphoneAtBind: Bool
+  /// The microphone input joins the running session when a movie starts (dual mode with audio).
+  var microphoneAtStart: Bool
+
+  init(profile: CaptureProfile) {
+    photo = profile.mode == .photo || profile.mode == .photoVideo
+    movie = profile.mode == .video || profile.mode == .photoVideo
+    microphoneAtBind = profile.audio && profile.mode != .photoVideo
+    microphoneAtStart = profile.audio && profile.mode == .photoVideo
+  }
+
+}
+
+/// Owner of the callbacks of the running dual movie, touched only on the session queue. A callback of any other take, of a finished take or of an invalidated session has no effect: no event and no detach.
+final class MovieCallbackGate {
+  private var current: UUID?
+
+  func begin(_ token: UUID) { current = token }
+
+  /// An unbind or a reconfigure ends the take: its late callbacks are stale.
+  func invalidate() { current = nil }
+
+  func start(_ token: UUID, emit: () -> Void) {
+    guard current == token else { return }
+    emit()
+  }
+
+  /// The finish is consumed once: the take's own microphone leaves the session first, then the result is told.
+  func finish(_ token: UUID, detach: (() -> Void)?, emit: () -> Void) {
+    guard current == token else { return }
+    current = nil
+    detach?()
+    emit()
+  }
+}
+
+/// The hardware camera: one `AVCaptureSession` with the photo output and the movie output of the profile mode. Every call runs on its own serial queue, never on Main.
 final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
   let session = AVCaptureSession()
   private let queue = DispatchQueue(label: "com.noma4i.medialayer.camera.session")
@@ -124,6 +165,9 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
   private var movieDefaultAngle: CGFloat = 0
   private var frameOutput: AVCaptureVideoDataOutput?
   private var recording: MovieDelegate?
+  /// The microphone input of the running dual movie, touched only on the session queue.
+  private var takeMicrophone: (token: UUID, input: AVCaptureDeviceInput)?
+  private let movieGate = MovieCallbackGate()
   private var photoDelegates: [UUID: PhotoDelegate] = [:]
   private var tap: (@Sendable (CVPixelBuffer, UInt64) -> Void)?
   private var chosenPhotoSize: PixelSize?
@@ -208,14 +252,15 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
 
   private func configure(lens: CameraLens, profile: CaptureProfile) {
     releaseCenterStage()
-    guard authorized(.video), !profile.audio || authorized(.audio) else { return emit(.refuse(reason: .permissionDenied)) }
+    let plan = CaptureOutputPlan(profile: profile)
+    guard authorized(.video), !plan.microphoneAtBind || authorized(.audio) else { return emit(.refuse(reason: .permissionDenied)) }
     guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: lens == .front ? .front : .back) else {
       return emit(.refuse(reason: .noCamera))
     }
     let inputs: [AVCaptureDeviceInput]
     do {
       var made = [try AVCaptureDeviceInput(device: device)]
-      if profile.audio {
+      if plan.microphoneAtBind {
         guard let microphone = AVCaptureDevice.default(for: .audio) else { return emit(.refuse(reason: .configureFailed)) }
         made.append(try AVCaptureDeviceInput(device: microphone))
       }
@@ -224,8 +269,8 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
       Media.recordNativeFailure(error, source: .camera)
       return emit(.refuse(reason: .busy))
     }
-    let photo = profile.mode == .photo ? AVCapturePhotoOutput() : nil
-    let movie = profile.mode == .video ? AVCaptureMovieFileOutput() : nil
+    let photo = plan.photo ? AVCapturePhotoOutput() : nil
+    let movie = plan.movie ? AVCaptureMovieFileOutput() : nil
     // A fragmented movie (default every 10 s) hides its audio track from AVFoundation: write one plain movie.
     movie?.movieFragmentInterval = .invalid
     session.beginConfiguration()
@@ -234,16 +279,27 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
     previewLinks = [:]
     videoPort = nil
     frameOutput = nil
+    takeMicrophone = nil
+    movieGate.invalidate()
     var outputs: [AVCaptureOutput] = []
     if let photo { outputs.append(photo) }
     if let movie { outputs.append(movie) }
-    let added = inputs.allSatisfy { session.canAddInput($0) } && outputs.allSatisfy { session.canAddOutput($0) }
+    // Each add is checked right before it, against the session as the earlier adds left it: the dual combination is judged with its own inputs in place.
+    var added = true
+    for input in inputs where added {
+      added = session.canAddInput(input)
+      if added { session.addInput(input) }
+    }
+    for output in outputs where added {
+      added = session.canAddOutput(output)
+      if added { session.addOutput(output) }
+    }
     guard added else {
+      session.inputs.forEach(session.removeInput)
+      session.outputs.forEach(session.removeOutput)
       session.commitConfiguration()
       return emit(.refuse(reason: .configureFailed))
     }
-    inputs.forEach(session.addInput)
-    outputs.forEach(session.addOutput)
     videoPort = inputs.first?.ports(for: .video, sourceDeviceType: device.deviceType, sourceDevicePosition: device.position).first
     let mirror = Self.previewMirror(lens: lens, profile: profile)
     let mirrorFront = mirror.flag
@@ -422,6 +478,8 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
       self.portraitAngle = nil
       self.frameOutput = nil
       self.recording = nil
+      self.takeMicrophone = nil
+      self.movieGate.invalidate()
       self.releaseCenterStage()
       completion()
     }
@@ -460,19 +518,77 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
         let angle = self.takeAngle()
         if connection.isVideoRotationAngleSupported(angle) { connection.videoRotationAngle = angle }
       }
+      let plan = CaptureOutputPlan(profile: profile)
+      let token = UUID()
+      if plan.microphoneAtStart, let refusal = self.attachMicrophone(token: token, output: output) {
+        self.emit(.revoked(reason: refusal))
+        return self.emit(.recordFinished(end: .failed))
+      }
       // The movie output writes the sound itself: the core only needs to hear that the microphone of this take is live.
       if profile.audio { self.emit(.audioFlow(flowing: true)) }
       output.maxRecordedDuration = CMTime(value: CMTimeValue(profile.maxDurationMs), timescale: 1000)
+      let attached = plan.microphoneAtStart
+      // The dual movie shares the session with photos: its callbacks reach the sink only through the gate, on the session queue.
+      let dual = plan.photo && plan.movie
+      if dual { self.movieGate.begin(token) }
       let delegate = MovieDelegate(onStart: { [weak self] in
         guard let self else { return }
-        if let connection = self.movieOutput?.connection(with: .video) {
-          NSLog("movie stabilization preferred=%ld active=%ld", connection.preferredVideoStabilizationMode.rawValue, connection.activeVideoStabilizationMode.rawValue)
+        let started = {
+          if let connection = self.movieOutput?.connection(with: .video) {
+            NSLog("movie stabilization preferred=%ld active=%ld", connection.preferredVideoStabilizationMode.rawValue, connection.activeVideoStabilizationMode.rawValue)
+          }
+          self.emit(.recordStarted)
         }
-        self.emit(.recordStarted)
-      }, onFinish: { [weak self] end in self?.emit(.recordFinished(end: end)) })
+        guard dual else { return started() }
+        self.queue.async { self.movieGate.start(token, emit: started) }
+      }, onFinish: { [weak self] end in
+        guard let self else { return }
+        let finished = { self.emit(.recordFinished(end: end)) }
+        guard dual else { return finished() }
+        self.queue.async {
+          self.movieGate.finish(token, detach: attached ? { self.detachMicrophone(token: token) } : nil, emit: finished)
+        }
+      })
       self.recording = delegate
       output.startRecording(to: url, recordingDelegate: delegate)
     }
+  }
+
+  /// Joins the microphone of one dual movie to the running session, in one balanced configuration, and checks the movie audio connection before the start. A refusal leaves the session as it was. Session queue only.
+  private func attachMicrophone(token: UUID, output: AVCaptureMovieFileOutput) -> CameraRefusal? {
+    guard authorized(.audio) else { return .permissionDenied }
+    guard let device = AVCaptureDevice.default(for: .audio) else { return .configureFailed }
+    let input: AVCaptureDeviceInput
+    do { input = try AVCaptureDeviceInput(device: device) }
+    catch {
+      Media.recordNativeFailure(error, source: .camera)
+      return microphoneRefusal(error) == .permissionDenied ? .permissionDenied : .configureFailed
+    }
+    session.beginConfiguration()
+    guard session.canAddInput(input) else {
+      session.commitConfiguration()
+      return .configureFailed
+    }
+    session.addInput(input)
+    session.commitConfiguration()
+    guard let connection = output.connection(with: .audio), connection.isEnabled else {
+      session.beginConfiguration()
+      session.removeInput(input)
+      session.commitConfiguration()
+      return .configureFailed
+    }
+    takeMicrophone = (token, input)
+    return nil
+  }
+
+  /// Removes only the microphone of this take: after an unbind or a rebind the token no longer matches and nothing is touched.
+  private func detachMicrophone(token: UUID) {
+    guard let attached = takeMicrophone, attached.token == token else { return }
+    let input = attached.input
+    takeMicrophone = nil
+    session.beginConfiguration()
+    session.removeInput(input)
+    session.commitConfiguration()
   }
 
   func endRecording() {

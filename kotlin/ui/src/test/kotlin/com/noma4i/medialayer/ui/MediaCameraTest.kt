@@ -443,6 +443,21 @@ class MediaCameraTest {
   }
 
   @Test
+  fun inv_capture_94_native_outputs_and_audio() {
+    val photo = captureProfile(CaptureKind.PHOTO)
+    val video = moment.copy(audio = true)
+    val dual = photoMovie.copy(audio = true)
+    val plans = listOf(photo, video, dual).map { it.bindPlan() }
+    assertEquals(listOf(true, false, true), plans.map { it.photo })
+    assertEquals(listOf(false, true, true), plans.map { it.video })
+    assertEquals("single modes keep the permission at the bind, the dual preview never asks for the microphone", listOf(false, true, false), plans.map { it.audioAtBind })
+    assertEquals("the pending recording of a movie carries the sound", listOf(false, true, true), plans.map { it.audioAtStart })
+    val quiet = dual.copy(audio = false).bindPlan()
+    assertTrue(quiet.photo && quiet.video)
+    assertFalse("audio false never asks for a microphone", quiet.audioAtBind || quiet.audioAtStart)
+  }
+
+  @Test
   fun inv_api_63_a_camera_preview_on_screen_keeps_the_screen_on() = runBlocking {
     val screen = ScreenSwitch()
     val rig = rig(moment, screen = screen)
