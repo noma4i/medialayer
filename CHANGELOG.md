@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.68.1 - 2026-12-18
+
+### Fixed
+
+- Images keep their loaded picture while their frame shrinks in a resize animation.
+
 ## 3.68.0 - 2026-12-17
 
 ### Added
