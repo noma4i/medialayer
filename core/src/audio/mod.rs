@@ -95,6 +95,17 @@ impl AudioOwner {
     fn system(&self) -> System {
         current(&self.system)
     }
+    /// The name of the system state, for the trace.
+    pub(crate) fn system_label(&self) -> &'static str {
+        match self.system() {
+            System::Free => "Free",
+            System::Interrupted => "Interrupted",
+            System::FocusLost => "FocusLost",
+            System::Transient => "Transient",
+            System::Ducked => "Ducked",
+            System::WaitForeground => "WaitForeground",
+        }
+    }
     fn system_event(&mut self, event: SystemEvent, actions: &mut Vec<AudioAction>) {
         let before = self.system();
         let mut exit = Exit::default();

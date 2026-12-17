@@ -316,3 +316,47 @@ fn inv_audio_44_audio_inputs_outlive_the_layer_handle_and_answer_closed_after_it
     drop(layer);
     assert!(matches!(inputs.send(AudioInput::Foreground { on: false }), Err(MediaError::Closed)), "after the last layer handle is gone");
 }
+
+#[test]
+fn inv_trace_06_an_audio_system_change_and_a_refusal_reach_the_trace_once() {
+    struct Lines(Mutex<Vec<(std::thread::ThreadId, String)>>);
+    impl crate::trace::TraceSink for Lines {
+        fn line(&self, text: String) { self.0.lock().unwrap().push((std::thread::current().id(), text)); }
+    }
+    let exits: [(&str, AudioInput); 3] = [
+        ("Foreground(true)", AudioInput::Foreground { on: true }),
+        ("InterruptionEnded(false)", AudioInput::InterruptionEnded { should_resume: false }),
+        ("audible_on", AudioInput::Audible { slot: 0, on: true }),
+    ];
+    for (label, exit) in exits {
+        let rig = Rig::new();
+        let _owner = crate::trace::sink_test_guard();
+        let lines = Arc::new(Lines(Mutex::default()));
+        crate::trace::set_trace_sink(Some(lines.clone()));
+        let me = std::thread::current().id();
+        let began = rig.audio(AudioInput::InterruptionBegan);
+        let first = rig.audio(AudioInput::Capture { id: 1, kind: RecordingKind::Video });
+        let second = rig.audio(AudioInput::Capture { id: 2, kind: RecordingKind::Video });
+        rig.audio(exit);
+        let again = rig.audio(AudioInput::Capture { id: 3, kind: RecordingKind::Video });
+        let seen: Vec<String> = lines.0.lock().unwrap().iter().filter(|(thread, _)| *thread == me).filter_map(|(_, line)| line.split_once(" audio ").map(|(_, tail)| tail.to_owned())).collect();
+        crate::trace::set_trace_sink(None);
+        let refusals = |actions: &[AudioAction]| actions.iter().filter(|action| matches!(action, AudioAction::Refuse { .. })).cloned().collect::<Vec<_>>();
+        assert!(!began.iter().any(|action| matches!(action, AudioAction::Refuse { .. })), "{label}: {began:?}");
+        for (actions, id) in [(&first, 1), (&second, 2)] {
+            assert_eq!(refusals(actions), vec![AudioAction::Refuse { id, reason: crate::audio::RecordingRefusal::Interrupted }], "{label}: {actions:?}");
+            assert!(!actions.iter().any(|action| matches!(action, AudioAction::Admit { .. })), "{label}: {actions:?}");
+        }
+        assert!(again.iter().any(|action| matches!(action, AudioAction::Apply { want: SessionWant::Recording { .. }, .. })), "{label}: the capture after the exit asks for its session: {again:?}");
+        assert_eq!(
+            seen,
+            vec![
+                "system from=Free to=Interrupted source=InterruptionBegan".to_owned(),
+                "refuse reason=Interrupted system=Interrupted".to_owned(),
+                "refuse reason=Interrupted system=Interrupted".to_owned(),
+                format!("system from=Interrupted to=Free source={label}"),
+            ],
+            "{label}"
+        );
+    }
+}

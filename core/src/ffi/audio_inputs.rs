@@ -17,6 +17,48 @@ impl AudioInputs {
     }
 }
 
+/// A fixed name of the input kind: no id, url or payload reaches the trace.
+fn source_label(input: &AudioInput) -> &'static str {
+    use AudioInput as I;
+    match input {
+        I::Failure { .. } => "failure",
+        I::VolumeReadStarted { .. } => "volume_read_started",
+        I::VolumeReadEnded { .. } => "volume_read_ended",
+        I::Audible { on: true, .. } => "audible_on",
+        I::Audible { on: false, .. } => "audible_off",
+        I::Capture { .. } => "capture",
+        I::CaptureEnded { .. } => "capture_ended",
+        I::CaptureTake { .. } => "capture_take",
+        I::CallStarted { .. } => "call_started",
+        I::CallSpeaker { .. } => "call_speaker",
+        I::CallEnded { .. } => "call_ended",
+        I::CallSystemActivated { .. } => "call_system_activated",
+        I::CallSystemDeactivated { .. } => "call_system_deactivated",
+        I::Applied { .. } => "applied",
+        I::InterruptionBegan => "InterruptionBegan",
+        I::InterruptionEnded { should_resume: true } => "InterruptionEnded(true)",
+        I::InterruptionEnded { should_resume: false } => "InterruptionEnded(false)",
+        I::ResumptionRecommendation { .. } => "resumption_recommendation",
+        I::Focus { .. } => "focus",
+        I::FocusRequest { .. } => "focus_request",
+        I::MediaReset => "reset",
+        I::Route { .. } => "route",
+        I::Noisy => "noisy",
+        I::ObservedCalls { .. } => "observed_calls",
+        I::PhoneCall { .. } => "phone_call",
+        I::CommunicationMode { .. } => "communication_mode",
+        I::Permission { .. } => "permission",
+        I::OtherRecording { .. } => "other_recording",
+        I::Silenced { .. } => "silenced",
+        I::InputOpened { .. } => "input_opened",
+        I::InputClosed { .. } => "input_closed",
+        I::NoSound { .. } => "no_sound",
+        I::RestoreFailed { .. } => "restore_failed",
+        I::Foreground { on: true } => "Foreground(true)",
+        I::Foreground { on: false } => "Foreground(false)",
+    }
+}
+
 #[uniffi::export]
 impl AudioInputs {
     pub fn send(&self, input: AudioInput) -> Result<Vec<AudioAction>, MediaError> {
@@ -26,6 +68,7 @@ impl AudioInputs {
             return Err(MediaError::Closed);
         }
         let mut owner = self.audio.lock().unwrap_or_else(PoisonError::into_inner);
+        let traced = crate::trace::enabled().then(|| (source_label(&input), owner.system_label()));
         let mut next = owner.clone();
         let mut platform = Vec::new();
         let mut commands = Vec::new();
@@ -53,6 +96,20 @@ impl AudioInputs {
             closing.queue.submit_audio(commands.into_iter().map(|op| Declared::Audio(CoreAudio::Op(op))).collect())?;
         }
         *owner = next;
+        let traced = traced.map(|(source, from)| {
+            let refusals: Vec<_> = platform.iter().filter_map(|action| match action { AudioAction::Refuse { reason, .. } => Some(*reason), _ => None }).collect();
+            (source, from, owner.system_label(), refusals)
+        });
+        drop(owner);
+        drop(life);
+        if let Some((source, from, to, refusals)) = traced {
+            if from != to {
+                crate::trace!("audio", "system from={from} to={to} source={source}");
+            }
+            for reason in refusals {
+                crate::trace!("audio", "refuse reason={reason:?} system={to}");
+            }
+        }
         Ok(platform)
     }
 
