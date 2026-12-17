@@ -32,6 +32,11 @@ private final class FakeBackend: CaptureBackend, @unchecked Sendable {
   var hasFlash = true
   /// The lowest zoom ratio the fake device reports when it opens.
   var zoomMinimum: Float = 1
+  /// The facts the fake device reports when it opens.
+  var facts = CameraFacts(
+    hasTorch: false, hasPhotoFlash: false, canFlipWhileRecording: false, canLockFocus: false, centerStageSupported: false, hasUltraWide: false,
+    centerStageActive: nil, stabilization: nil, videoSize: nil, photoSize: nil, visibleShortSpan: nil, stopHalf: false, stopOne: false, stopTwo: false, stopFive: false
+  )
   var photoFails = false
   /// The preview microphone sensor hears sound once bound, as AVCaptureBackend reports from audio buffers; a test sends silence itself.
   var soundOnBind = true
@@ -56,7 +61,7 @@ private final class FakeBackend: CaptureBackend, @unchecked Sendable {
     note("bind \(lens)")
     switch answer {
     case .opens:
-      emit(.opened(hasFlash: hasFlash, zoomMin: zoomMinimum, zoomMax: 20))
+      emit(.opened(hasFlash: hasFlash, zoomMin: zoomMinimum, zoomMax: 20, facts: facts))
       emit(.streaming(on: true))
       if profile.audio && lock.withLock({ soundOnBind }) { emit(.microphoneFlow(true)) }
     case let .refuses(reason): emit(.refuse(reason: reason))
@@ -929,6 +934,30 @@ struct MediaCameraTests {
 
     await eventually("front ready") { rig.camera.state.lens == .front && rig.camera.state.phase == .ready }
     #expect(rig.camera.state.flash == true && rig.backend.count("torch true") == 2)
+  }
+
+  @Test
+  func inv_capture_95_native_facts_reach_state_and_clear_on_lens_switch() async throws {
+    let rig = try makeRig(.moment)
+    rig.backend.zoomMinimum = 0.5
+    rig.backend.facts.hasUltraWide = true
+    rig.backend.facts.hasTorch = true
+    rig.backend.facts.stabilization = .cinematic
+    await ready(rig)
+
+    let facts = try #require(rig.camera.state.facts)
+    #expect(facts.zoomStops == [0.5, 1, 2, 5])
+    #expect(facts.hasTorch && facts.hasUltraWide && facts.stabilization == .cinematic)
+
+    rig.backend.answer = .silent
+    rig.camera.setLens(.front)
+    await eventually("front bound") { rig.backend.count("bind front") == 1 }
+    #expect(rig.camera.state.facts == nil)
+
+    rig.backend.emit(.opened(hasFlash: true, zoomMin: 0.5, zoomMax: 20, facts: rig.backend.facts))
+    rig.backend.emit(.streaming(on: true))
+    await eventually("front ready") { rig.camera.state.lens == .front && rig.camera.state.phase == .ready }
+    #expect(rig.camera.state.facts?.zoomStops == [1, 2])
   }
 
   @Test

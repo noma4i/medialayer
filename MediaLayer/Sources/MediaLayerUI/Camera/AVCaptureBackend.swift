@@ -246,6 +246,34 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
     return captureShortField(frame: frame, horizontalDegrees: Double(correction ? correctedField() : field()))
   }
 
+  /// What the bound device measures after `startRunning`; what the hardware does not tell stays nil. The stop flags are the core's.
+  static func facts(device: AVCaptureDevice, lens: CameraLens, photo: AVCapturePhotoOutput?, movie: AVCaptureMovieFileOutput?) -> CameraFacts {
+    let format = device.activeFormat
+    let video = format.formatDescription.dimensions
+    let videoSize = PixelSize(width: UInt32(max(video.width, 0)), height: UInt32(max(video.height, 0)))
+    let photoMax = photo?.maxPhotoDimensions
+    let photoSize = photoMax.flatMap { $0.width > 0 && $0.height > 0 ? PixelSize(width: UInt32($0.width), height: UInt32($0.height)) : nil }
+    let degrees = device.isGeometricDistortionCorrectionEnabled ? format.geometricDistortionCorrectedVideoFieldOfView : format.videoFieldOfView
+    let stabilization = movie?.connection(with: .video).flatMap { VideoStabilization(avMode: $0.activeVideoStabilizationMode) }
+    return CameraFacts(
+      hasTorch: device.hasTorch,
+      hasPhotoFlash: photo?.supportedFlashModes.contains(.on) ?? false,
+      canFlipWhileRecording: false,
+      canLockFocus: device.isFocusModeSupported(.locked) && device.isFocusPointOfInterestSupported,
+      centerStageSupported: format.isCenterStageSupported,
+      hasUltraWide: lens == .back && AVCaptureDevice.default(.builtInUltraWideCamera, for: .video, position: .back) != nil,
+      centerStageActive: device.isCenterStageActive,
+      stabilization: stabilization,
+      videoSize: movie != nil ? videoSize : nil,
+      photoSize: photoSize,
+      visibleShortSpan: captureShortField(frame: videoSize, horizontalDegrees: Double(degrees)),
+      stopHalf: false,
+      stopOne: false,
+      stopTwo: false,
+      stopFive: false
+    )
+  }
+
   func bind(lens: CameraLens, profile: CaptureProfile) {
     queue.async { self.configure(lens: lens, profile: profile) }
   }
@@ -361,7 +389,8 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
     if !session.isRunning { session.startRunning() }
     _ = takeAngle()
     let hasFlash = profile.mode == .photo ? device.isFlashAvailable : device.hasTorch
-    emit(.opened(hasFlash: hasFlash, zoomMin: Float(device.minAvailableVideoZoomFactor), zoomMax: Float(device.maxAvailableVideoZoomFactor)))
+    let facts = Self.facts(device: device, lens: lens, photo: photo, movie: movie)
+    emit(.opened(hasFlash: hasFlash, zoomMin: Float(device.minAvailableVideoZoomFactor), zoomMax: Float(device.maxAvailableVideoZoomFactor), facts: facts))
     emit(.streaming(on: session.isRunning))
   }
 
@@ -756,6 +785,16 @@ private extension VideoStabilization {
     case .off: .off
     case .standard: .standard
     case .cinematic: .cinematic
+    }
+  }
+
+  /// The reverse of `avMode`: any other raw mode is not a measured library mode.
+  init?(avMode: AVCaptureVideoStabilizationMode) {
+    switch avMode {
+    case .off: self = .off
+    case .standard: self = .standard
+    case .cinematic: self = .cinematic
+    default: return nil
     }
   }
 }

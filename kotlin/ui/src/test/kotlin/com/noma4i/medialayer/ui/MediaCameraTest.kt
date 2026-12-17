@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.lifecycle.LifecycleOwner
 import androidx.test.core.app.ApplicationProvider
+import com.noma4i.medialayer.CameraFacts
 import com.noma4i.medialayer.CameraLens
 import com.noma4i.medialayer.CameraPhase
 import com.noma4i.medialayer.CameraRefusal
@@ -127,6 +128,10 @@ private class FakeBackend : CaptureBackend {
   @Volatile var hasFlash = true
   /** The lowest zoom ratio the fake device reports when it opens. */
   @Volatile var zoomMinimum = 1f
+  /** The facts the fake device reports when it opens. */
+  @Volatile var facts = CameraFacts(false, false, false, false, false, false, null, null, null, null, null, false, false, false, false)
+  /** While false, a bind emits no Opened: a test sends it itself. */
+  @Volatile var opensOnBind = true
   @Volatile var recordedProfile: CaptureProfile? = null
   @Volatile var torchFailure: Exception? = null
   @Volatile var zoomFailure: Exception? = null
@@ -161,7 +166,8 @@ private class FakeBackend : CaptureBackend {
 
   override fun bind(lens: CameraLens, profile: CaptureProfile) {
     note("bind $lens")
-    emit(CaptureEvent.Opened(hasFlash, zoomMinimum, 20f))
+    if (!opensOnBind) return
+    emit(CaptureEvent.Opened(hasFlash, zoomMinimum, 20f, facts))
     emit(CaptureEvent.Streaming(true))
   }
 
@@ -1224,6 +1230,28 @@ class MediaCameraTest {
 
     eventually("front ready") { rig.camera.state.value.lens == CameraLens.FRONT && rig.camera.state.value.phase == CameraPhase.READY }
     assertEquals(true to 2, rig.camera.state.value.flash to rig.backend.count("torch true"))
+  }
+
+  @Test
+  fun inv_capture_95_native_facts_reach_state_and_clear_on_lens_switch() = runBlocking {
+    val rig = rig(moment)
+    rig.backend.zoomMinimum = 0.5f
+    rig.backend.facts = rig.backend.facts.copy(hasUltraWide = true, hasTorch = true, stabilization = VideoStabilization.CINEMATIC)
+    ready(rig)
+
+    val facts = checkNotNull(rig.camera.state.value.facts)
+    assertEquals(listOf(0.5f, 1f, 2f, 5f), facts.zoomStops)
+    assertEquals(Triple(true, true, VideoStabilization.CINEMATIC), Triple(facts.hasTorch, facts.hasUltraWide, facts.stabilization))
+
+    rig.backend.opensOnBind = false
+    rig.camera.setLens(CameraLens.FRONT)
+    eventually("front bound") { rig.backend.count("bind FRONT") == 1 }
+    assertNull(rig.camera.state.value.facts)
+
+    rig.backend.emit(CaptureEvent.Opened(true, 0.5f, 20f, rig.backend.facts))
+    rig.backend.emit(CaptureEvent.Streaming(true))
+    eventually("front ready") { rig.camera.state.value.lens == CameraLens.FRONT && rig.camera.state.value.phase == CameraPhase.READY }
+    assertEquals(listOf(1f, 2f), rig.camera.state.value.facts?.zoomStops)
   }
 
   @Test

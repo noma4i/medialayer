@@ -39,6 +39,7 @@ import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.Observer
+import com.noma4i.medialayer.CameraFacts
 import com.noma4i.medialayer.CameraLens
 import com.noma4i.medialayer.CameraRefusal
 import com.noma4i.medialayer.CaptureEvent
@@ -145,6 +146,8 @@ internal class CameraXBackend(private val context: Context) : CaptureBackend {
   private var owner: LifecycleOwner? = null
   private var cameras: ProcessCameraProvider? = null
   private var camera: Camera? = null
+  /** The lens of the last successful bind; touched on Main only. */
+  private var boundLens: CameraLens = CameraLens.BACK
   /** The running zoom ramp; touched on Main only. */
   private var ramp: ValueAnimator? = null
   private var preview: Preview? = null
@@ -279,6 +282,7 @@ internal class CameraXBackend(private val context: Context) : CaptureBackend {
       throw error
     }
     camera = active
+    boundLens = lens
     if (outputs.photo && profile.reducesRedEye) enableRedEyeReduction(active)
     active.cameraInfo.cameraState.observe(lifecycle, cameraObserver)
     if (!watchingStream) {
@@ -299,7 +303,26 @@ internal class CameraXBackend(private val context: Context) : CaptureBackend {
   private fun announceOpened() {
     val bound = camera ?: return
     val zoom = bound.cameraInfo.zoomState.value
-    sink(CaptureEvent.Opened(bound.cameraInfo.hasFlashUnit(), zoom?.minZoomRatio ?: 1f, zoom?.maxZoomRatio ?: 1f))
+    val torch = bound.cameraInfo.hasFlashUnit()
+    val regions = Camera2CameraInfo.from(bound.cameraInfo).getCameraCharacteristic(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0
+    val facts = CameraFacts(
+      hasTorch = torch,
+      hasPhotoFlash = photo != null && torch,
+      canFlipWhileRecording = false,
+      canLockFocus = regions > 0,
+      centerStageSupported = false,
+      hasUltraWide = boundLens == CameraLens.BACK && (zoom?.minZoomRatio ?: 1f) < 1f,
+      centerStageActive = null,
+      stabilization = null,
+      videoSize = movie?.resolutionInfo?.resolution?.let { PixelSize(it.width.toUInt(), it.height.toUInt()) },
+      photoSize = photo?.resolutionInfo?.resolution?.let { PixelSize(it.width.toUInt(), it.height.toUInt()) },
+      visibleShortSpan = null,
+      stopHalf = false,
+      stopOne = false,
+      stopTwo = false,
+      stopFive = false
+    )
+    sink(CaptureEvent.Opened(torch, zoom?.minZoomRatio ?: 1f, zoom?.maxZoomRatio ?: 1f, facts))
   }
 
   private fun release(provider: ProcessCameraProvider) {

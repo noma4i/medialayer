@@ -83,6 +83,13 @@ extension CameraState {
   public var isRecording: Bool { phase == .recording }
 }
 
+extension CameraFacts {
+  /// The zoom stops reachable on the open camera, ascending among 0.5, 1, 2 and 5, computed by core.
+  public var zoomStops: [Float] {
+    [(0.5, stopHalf), (1, stopOne), (2, stopTwo), (5, stopFive)].filter(\.1).map(\.0)
+  }
+}
+
 /// The place of a camera: it takes photos and records video with the profile it was made with. The session runs only while a `MediaCameraPreview` of this camera is on screen
 /// and the app is in front, so the app never prepares, resumes or closes the camera. A command that does not fit the state is ignored and the state shows the result.
 /// A refused permission, a busy camera, a recording that is too short and a refusal of the memory budget are a `MediaError.Camera` with the reason and the text of the core.

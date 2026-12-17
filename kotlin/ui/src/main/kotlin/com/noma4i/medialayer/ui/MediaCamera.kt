@@ -8,6 +8,7 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.view.PreviewView
 import androidx.lifecycle.LifecycleOwner
+import com.noma4i.medialayer.CameraFacts
 import com.noma4i.medialayer.CameraLens
 import com.noma4i.medialayer.CameraPhase
 import com.noma4i.medialayer.CameraRefusal
@@ -58,6 +59,10 @@ val CameraState.isReady: Boolean get() = phase == CameraPhase.READY
 
 val CameraState.isRecording: Boolean get() = phase == CameraPhase.RECORDING
 
+/** The zoom stops reachable on the open camera, ascending among 0.5, 1, 2 and 5, computed by core. */
+val CameraFacts.zoomStops: List<Float>
+  get() = listOfNotNull(0.5f.takeIf { stopHalf }, 1f.takeIf { stopOne }, 2f.takeIf { stopTwo }, 5f.takeIf { stopFive })
+
 /**
  * The place of a camera: it takes photos and records video with the profile it was made with. The session runs only while a [MediaCameraPreview] of this camera is on screen
  * and its lifecycle is started, so the app never prepares, resumes or closes the session. [close] ends the camera for good (`rememberMediaCamera` calls it).
@@ -78,7 +83,7 @@ class MediaCamera internal constructor(
   init { checkCaptureProfile(profile) }
   private val queue = Executors.newSingleThreadExecutor { Thread(it, "medialayer-camera").apply { isDaemon = true } }
   private var run = CaptureRun(
-    CameraState(CameraPhase.IDLE, lens, false, false, 1f, 1f, 1f, 0uL, false, null, null, null, null),
+    CameraState(CameraPhase.IDLE, lens, false, false, 1f, 1f, 1f, 0uL, false, null, null, null, null, null),
     false, false, null, false, false, false, false, null, false, null, lens
   )
   private val published = MutableStateFlow(run.state)
