@@ -4,6 +4,110 @@ import CoreMedia
 import Foundation
 import MediaLayer
 
+/// The two process-wide Center Stage controls of AVFoundation.
+protocol CenterStageNative: AnyObject {
+  var mode: AVCaptureDevice.CenterStageControlMode { get set }
+  var enabled: Bool { get set }
+}
+
+final class SystemCenterStage: CenterStageNative {
+  var mode: AVCaptureDevice.CenterStageControlMode {
+    get { AVCaptureDevice.centerStageControlMode }
+    set { AVCaptureDevice.centerStageControlMode = newValue }
+  }
+
+  var enabled: Bool {
+    get { AVCaptureDevice.isCenterStageEnabled }
+    set { AVCaptureDevice.isCenterStageEnabled = newValue }
+  }
+}
+
+/// Shared owner of the process-wide Center Stage settings. The latest active request wins, the last release restores the user setting, and a setting changed by someone else is never overwritten.
+final class CenterStageControl: @unchecked Sendable {
+  static let shared = CenterStageControl(native: SystemCenterStage())
+
+  private struct Setting: Equatable {
+    var mode: AVCaptureDevice.CenterStageControlMode
+    var enabled: Bool
+  }
+
+  private let native: CenterStageNative
+  private let lock = NSLock()
+  private var owners: [(token: UUID, enabled: Bool)] = []
+  private var original: Setting?
+  private var written: Setting?
+  private var yielded = false
+
+  init(native: CenterStageNative) {
+    self.native = native
+  }
+
+  /// Only an explicit request on a format that supports the control; `System`, nil and unsupported formats make no request and no write.
+  static func request(_ stage: CenterStage?, supported: Bool) -> Bool? {
+    guard supported else { return nil }
+    switch stage {
+    case .off: return false
+    case .on: return true
+    case .system, nil: return nil
+    }
+  }
+
+  func acquire(_ token: UUID, enabled: Bool) {
+    lock.withLock {
+      owners.removeAll { $0.token == token }
+      if owners.isEmpty {
+        let now = Setting(mode: native.mode, enabled: native.enabled)
+        original = now
+        written = now
+        yielded = false
+      }
+      owners.append((token, enabled))
+      apply()
+    }
+  }
+
+  func release(_ token: UUID) {
+    lock.withLock {
+      guard let index = owners.firstIndex(where: { $0.token == token }) else { return }
+      let wasLatest = index == owners.count - 1
+      owners.remove(at: index)
+      if !owners.isEmpty {
+        if wasLatest { apply() }
+        return
+      }
+      defer {
+        original = nil
+        written = nil
+        yielded = false
+      }
+      guard !changedElsewhere(), let original, let written else { return }
+      if written.enabled != original.enabled { native.enabled = original.enabled }
+      if written.mode != original.mode { native.mode = original.mode }
+    }
+  }
+
+  private func changedElsewhere() -> Bool {
+    if yielded { return true }
+    guard let written else { return false }
+    yielded = native.mode != written.mode || native.enabled != written.enabled
+    return yielded
+  }
+
+  /// Takes app control before the first enabled write; a write that differs from the stored value is skipped.
+  private func apply() {
+    guard !changedElsewhere(), var current = written, let want = owners.last?.enabled else { return }
+    if current.mode != .app {
+      native.mode = .app
+      current.mode = .app
+    }
+    if current.enabled != want {
+      native.enabled = want
+      current.enabled = want
+    }
+    written = current
+  }
+}
+
 /// The hardware camera: one `AVCaptureSession` with the photo output or the movie output of the profile. Every call runs on its own serial queue, never on Main.
 final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
   let session = AVCaptureSession()
@@ -34,7 +138,12 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
   private var previewLens: CameraLens = .back
   private var previewMirrorFrontVideo = false
 
-  override init() {
+  private let centerStage: CenterStageControl
+  /// The request of the current bind, touched only on the session queue.
+  private var centerStageToken: UUID?
+
+  init(centerStage: CenterStageControl = .shared) {
+    self.centerStage = centerStage
     super.init()
     session.automaticallyConfiguresApplicationAudioSession = false
     let center = NotificationCenter.default
@@ -91,7 +200,14 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
     AVCaptureDevice.authorizationStatus(for: type) == .authorized
   }
 
+  private func releaseCenterStage() {
+    guard let token = centerStageToken else { return }
+    centerStageToken = nil
+    centerStage.release(token)
+  }
+
   private func configure(lens: CameraLens, profile: CaptureProfile) {
+    releaseCenterStage()
     guard authorized(.video), !profile.audio || authorized(.audio) else { return emit(.refuse(reason: .permissionDenied)) }
     guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: lens == .front ? .front : .back) else {
       return emit(.refuse(reason: .noCamera))
@@ -155,6 +271,11 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
     catch {
       Media.recordNativeFailure(error, source: .camera)
       choice = nil
+    }
+    if let enabled = CenterStageControl.request(profile.centerStage, supported: device.activeFormat.isCenterStageSupported) {
+      let token = UUID()
+      centerStageToken = token
+      centerStage.acquire(token, enabled: enabled)
     }
     // Stabilization depends on the active format, so it is set after applyFormat, still inside the bind.
     if let connection = movie?.connection(with: .video) {
@@ -301,6 +422,7 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
       self.portraitAngle = nil
       self.frameOutput = nil
       self.recording = nil
+      self.releaseCenterStage()
       completion()
     }
   }

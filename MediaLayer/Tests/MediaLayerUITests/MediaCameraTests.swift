@@ -371,6 +371,113 @@ struct MediaCameraTests {
   }
 
   @Test
+  func inv_capture_02_center_stage_restores_control() {
+    typealias Mode = AVCaptureDevice.CenterStageControlMode
+    enum Write: Equatable {
+      case mode(Mode)
+      case enabled(Bool)
+    }
+    final class Fake: CenterStageNative {
+      var writes: [Write] = []
+      var enabledInUserMode = 0
+      var rawMode: Mode
+      var rawEnabled: Bool
+      init(mode: Mode, enabled: Bool) {
+        rawMode = mode
+        rawEnabled = enabled
+      }
+      var mode: Mode {
+        get { rawMode }
+        set { rawMode = newValue; writes.append(.mode(newValue)) }
+      }
+      var enabled: Bool {
+        get { rawEnabled }
+        set {
+          if rawMode == .user { enabledInUserMode += 1 }
+          rawEnabled = newValue
+          writes.append(.enabled(newValue))
+        }
+      }
+    }
+    // Unsupported formats and the nil or system request make no request and no write.
+    for stage in [nil, .system, .off, .on] as [CenterStage?] {
+      #expect(CenterStageControl.request(stage, supported: false) == nil)
+    }
+    #expect(CenterStageControl.request(nil, supported: true) == nil)
+    #expect(CenterStageControl.request(.system, supported: true) == nil)
+    #expect(CenterStageControl.request(.off, supported: true) == false)
+    #expect(CenterStageControl.request(.on, supported: true) == true)
+    let idle = Fake(mode: .user, enabled: true)
+    _ = CenterStageControl(native: idle)
+    #expect(idle.writes.isEmpty)
+
+    // User mode: app control first, then the enabled write. Release restores enabled, then the mode.
+    let user = Fake(mode: .user, enabled: true)
+    let control = CenterStageControl(native: user)
+    let one = UUID()
+    control.acquire(one, enabled: false)
+    #expect(user.writes == [.mode(.app), .enabled(false)])
+    control.release(one)
+    #expect(user.writes == [.mode(.app), .enabled(false), .enabled(true), .mode(.user)])
+    control.release(one)
+    #expect(user.writes.count == 4, "a repeated release writes nothing")
+    #expect(user.enabledInUserMode == 0, "enabled is never written in user mode")
+
+    // Supported on: a device that is already enabled gets no enabled write, only the control change.
+    let already = Fake(mode: .user, enabled: true)
+    let alreadyControl = CenterStageControl(native: already)
+    alreadyControl.acquire(one, enabled: true)
+    #expect(already.writes == [.mode(.app)])
+    alreadyControl.release(one)
+    #expect(already.writes == [.mode(.app), .mode(.user)])
+
+    // Cooperative original: the same order, the original mode returns.
+    let cooperative = Fake(mode: .cooperative, enabled: false)
+    let cooperativeControl = CenterStageControl(native: cooperative)
+    cooperativeControl.acquire(one, enabled: true)
+    #expect(cooperative.writes == [.mode(.app), .enabled(true)])
+    cooperativeControl.release(one)
+    #expect(cooperative.writes == [.mode(.app), .enabled(true), .enabled(false), .mode(.cooperative)])
+    #expect(cooperative.enabledInUserMode == 0)
+
+    // Overlapping owners: the latest active request wins, also when a release comes out of order.
+    let shared = Fake(mode: .user, enabled: true)
+    let sharedControl = CenterStageControl(native: shared)
+    let first = UUID(), second = UUID()
+    sharedControl.acquire(first, enabled: false)
+    sharedControl.acquire(second, enabled: true)
+    #expect(shared.writes == [.mode(.app), .enabled(false), .enabled(true)])
+    sharedControl.release(second)
+    #expect(shared.writes == [.mode(.app), .enabled(false), .enabled(true), .enabled(false)], "the latest remaining request is applied again")
+    sharedControl.release(first)
+    #expect(shared.writes.suffix(2) == [.enabled(true), .mode(.user)])
+    #expect(shared.rawMode == .user && shared.rawEnabled)
+    #expect(shared.enabledInUserMode == 0)
+    let outOfOrder = Fake(mode: .user, enabled: true)
+    let outOfOrderControl = CenterStageControl(native: outOfOrder)
+    outOfOrderControl.acquire(first, enabled: false)
+    outOfOrderControl.acquire(second, enabled: true)
+    outOfOrderControl.release(first)
+    #expect(outOfOrder.writes == [.mode(.app), .enabled(false), .enabled(true)], "a release below the latest owner writes nothing")
+    outOfOrderControl.release(second)
+    #expect(outOfOrder.writes == [.mode(.app), .enabled(false), .enabled(true), .mode(.user)])
+    #expect(outOfOrder.enabledInUserMode == 0)
+
+    // A mode or enabled value changed by someone else is never overwritten.
+    for change in [{ (f: Fake) in f.rawMode = .user }, { (f: Fake) in f.rawEnabled = true }] as [(Fake) -> Void] {
+      let outside = Fake(mode: .user, enabled: true)
+      let outsideControl = CenterStageControl(native: outside)
+      outsideControl.acquire(one, enabled: false)
+      let before = outside.writes
+      change(outside)
+      outsideControl.acquire(second, enabled: false)
+      outsideControl.release(second)
+      outsideControl.release(one)
+      #expect(outside.writes == before, "no write after an outside change")
+    }
+  }
+
+  @Test
   func inv_audio_87_a_recording_of_another_app_never_blocks_a_voice_start() async throws {
     let rig = try makeRig(.moment)
     let seen = Collected(rig.audio.link.availability)
