@@ -105,7 +105,14 @@ final class ProbeTests: XCTestCase {
   @MainActor private func take(_ name: String, profile: CaptureProfile, lens: CameraLens, seconds: Double, square: Bool = false) async throws {
     let (camera, _) = try await open(profile, lens)
     try await camera.startRecording()
-    try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+    // A long take waits in segments of at most 20 s on a monotonic deadline; the measured recordedMs is printed only when it grew, so the run shows real progress.
+    let deadline = ContinuousClock.now + .seconds(seconds)
+    var lastRecordedMs: UInt64 = 0
+    while ContinuousClock.now < deadline {
+      try await Task.sleep(for: min(.seconds(20), deadline - ContinuousClock.now))
+      let recordedMs = camera.state.recordedMs
+      if seconds > 20, recordedMs > lastRecordedMs { lastRecordedMs = recordedMs; probe(name, [("recordedMs", recordedMs)]) }
+    }
     let stopped = Date()
     let clip = try await camera.stopRecording()
     let stopToClipMs = Int(Date().timeIntervalSince(stopped) * 1000)
