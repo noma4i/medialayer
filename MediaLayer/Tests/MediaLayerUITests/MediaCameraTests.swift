@@ -981,7 +981,7 @@ struct MediaCameraTests {
   func inv_capture_98_screen_flash_waits_for_ready_then_shoots() async throws {
     var profile = photoMovie()
     profile.screenFlashEnabled = true
-    let rig = try makeRig(profile, lens: .front)
+    let rig = try makeRig(profile, lens: .front) { backend, _ in backend.hasFlash = false }
     defer { removeRig(rig) }
     await ready(rig)
     rig.camera.setPhotoFlash(.on)
@@ -1005,7 +1005,7 @@ struct MediaCameraTests {
     var profile = photoMovie()
     profile.screenFlashEnabled = true
     profile.screenFlashTimeoutMs = 100
-    let rig = try makeRig(profile, lens: .front)
+    let rig = try makeRig(profile, lens: .front) { backend, _ in backend.hasFlash = false }
     defer { removeRig(rig) }
     await ready(rig)
     rig.camera.setPhotoFlash(.on)
