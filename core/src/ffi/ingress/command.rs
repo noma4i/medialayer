@@ -97,6 +97,7 @@ pub(crate) enum Query {
     Pixels(MediaItem),
     Image { url: String, headers: HashMap<String, String> },
     ImageSize { url: String, headers: HashMap<String, String> },
+    File { url: String, headers: HashMap<String, String> },
     Placeholder(MediaItem, bool),
     Decode(u64),
     Capture(u64),
@@ -108,6 +109,7 @@ pub(crate) enum Finished {
     Pixels(bool),
     Image(Result<ImageFetchResult, MediaError>),
     ImageSize(Result<Option<ImageSize>, MediaError>),
+    File(Result<Vec<u8>, MediaError>),
     Decode(Result<crate::memory::Reservation, MediaError>),
     Capture(Result<crate::memory::Reservation, MediaError>),
 }
@@ -181,7 +183,7 @@ impl Query {
             Query::Retry(item) | Query::ReadRoute(item) | Query::Cached(item) | Query::Pixels(item) | Query::Tone(item, _) | Query::Placeholder(item, _) => weight::item(item),
             Query::Refresh(item, route) => weight::sum([weight::item(item), weight::string(&route.url), weight::headers(&route.headers)]),
             Query::Pool | Query::Decode(_) | Query::Capture(_) => Some(0),
-            Query::Image { url, headers } | Query::ImageSize { url, headers } => weight::sum([weight::string(url), weight::headers(headers)]),
+            Query::Image { url, headers } | Query::ImageSize { url, headers } | Query::File { url, headers } => weight::sum([weight::string(url), weight::headers(headers)]),
         }
     }
 }

@@ -766,6 +766,18 @@ Closing MediaLayer ends every resource it owns, and each object shows it through
 
 A place or a `playUrl` player that is released ends its own playback states the same way.
 
+## Remote files
+
+A file that is not media, such as a Lottie animation JSON, is read through the core: its download and disk cache are the same as for media. A second read of the same url comes from the disk. A file over 16 MiB or a failed request throws `MediaError.Fetch`. The read does not change the state of any place.
+
+```swift
+let data = try await media.remoteFile(MediaSourceValue.remote(url, kind: .image))
+```
+
+```kotlin
+val bytes = media.remoteFile(MediaSourceValue.remote(url, Kind.IMAGE))
+```
+
 ## Retry a failed source
 
 Retry keeps the existing places and their playback wishes.

@@ -493,6 +493,13 @@ impl MediaLayer {
         }
     }
 
+    pub async fn fetch_file(&self, url: String, headers: HashMap<String, String>) -> Result<Vec<u8>, MediaError> {
+        match self.outcome(Query::File { url, headers }).await? {
+            Finished::File(result) => result,
+            _ => Err(MediaError::Unexpected { detail: "the executor answered with another result".to_string() }),
+        }
+    }
+
     pub async fn reserve_decode(&self, bytes: u64) -> Result<Arc<super::image::DecodeHold>, MediaError> {
         match self.outcome(Query::Decode(bytes)).await? {
             Finished::Decode(reserved) => Ok(Arc::new(super::image::DecodeHold::new(reserved?))),

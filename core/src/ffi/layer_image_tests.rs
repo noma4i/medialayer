@@ -48,6 +48,62 @@ fn inv_ffi_03_an_image_that_cannot_be_fetched_is_a_fetch_error() {
     assert!(matches!(result, Err(MediaError::Fetch { .. })));
 }
 
+struct Huge;
+
+#[async_trait::async_trait]
+impl Fetcher for Huge {
+    async fn fetch(&self, _request: FetchRequest) -> Result<FetchResponse, MediaError> {
+        let body = Arc::new(Served(Mutex::new(Some(vec![7u8; 17 * 1024 * 1024]))));
+        Ok(FetchResponse { status: 200, headers: HashMap::new(), body })
+    }
+}
+
+#[test]
+fn inv_file_01_a_second_read_comes_from_the_disk_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let (layer, origin) = origin_layer(dir.path());
+    let url = "https://o.test/anim.json".to_string();
+
+    let (first, second) = caller().block_on(async {
+        let first = layer.fetch_file(url.clone(), HashMap::new()).await;
+        let second = layer.fetch_file(url.clone(), HashMap::new()).await;
+        (first, second)
+    });
+
+    assert_eq!((first.unwrap(), second.unwrap()), (b"origin bytes".to_vec(), b"origin bytes".to_vec()));
+    assert_eq!(origin.seen.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn inv_file_02_a_file_over_the_limit_fails_and_leaves_no_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let layer = MediaLayer::open(config(dir.path(), Arc::new(Huge), shared::<FakeSettings>(), None)).unwrap();
+    let url = "https://o.test/huge.json";
+
+    let (result, cached) = caller().block_on(async {
+        let result = layer.fetch_file(url.to_string(), HashMap::new()).await;
+        (result, layer.is_cached(MediaItem::bare_video(url)).await)
+    });
+
+    assert!(matches!(result, Err(MediaError::Fetch { .. })));
+    assert!(!cached);
+}
+
+#[test]
+fn inv_file_02_a_file_read_announces_no_image_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let (layer, _origin) = origin_layer(dir.path());
+    let caller = caller();
+    let assembled = caller.block_on(layer.controlled(|assembled| async move { assembled })).unwrap();
+    let (mut by_url, mut by_key) = (assembled.stage.settled(), assembled.stage.settled_by_key());
+
+    let bytes = caller.block_on(layer.fetch_file("https://o.test/anim.json".to_string(), HashMap::new())).unwrap();
+
+    assert_eq!(bytes, b"origin bytes".to_vec());
+    assert!(matches!(by_url.try_recv(), Err(tokio::sync::broadcast::error::TryRecvError::Empty)));
+    assert!(matches!(by_key.try_recv(), Err(tokio::sync::broadcast::error::TryRecvError::Empty)));
+}
+
 #[test]
 fn inv_placeholder_09_a_cached_video_keeps_its_cover_until_the_first_frame_is_shown() {
     let dir = tempfile::tempdir().unwrap();
