@@ -952,8 +952,8 @@ struct MediaCameraTests {
     #expect(rig.backend.count("torch true") == 0)
 
     rig.camera.setTorch(true)
-    await eventually("torch on") { rig.backend.count("torch true") == 1 }
-    #expect(rig.camera.state.torch == true)
+    await eventually("torch on") { rig.camera.state.torch }
+    #expect(rig.backend.count("torch true") == 1)
 
     rig.camera.setPhotoFlash(.on)
     await eventually("photo flash on") { rig.camera.state.photoFlash == .on }

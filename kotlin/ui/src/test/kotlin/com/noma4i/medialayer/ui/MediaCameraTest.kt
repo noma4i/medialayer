@@ -1247,8 +1247,8 @@ class MediaCameraTest {
       assertEquals(0, rig.backend.count("torch true"))
 
       rig.camera.setTorch(true)
-      eventually("torch on") { rig.backend.count("torch true") == 1 }
-      assertTrue(rig.camera.state.value.torch)
+      eventually("torch on") { rig.camera.state.value.torch }
+      assertEquals(1, rig.backend.count("torch true"))
 
       rig.camera.setPhotoFlash(PhotoFlash.ON)
       eventually("photo flash on") { rig.camera.state.value.photoFlash == PhotoFlash.ON }
