@@ -15,12 +15,9 @@ fn heal_clock(rig: &mut Rig) {
     crate::api::test_support::replace_stage_clock_with_watchdog(rig, Default::default(), Arc::new(crate::api::test_support::TokioClock::new()), watchdog);
 }
 
-async fn settle_tick(stage: &super::Stage) {
-    let due = stage.now() + 1;
-    stage.inner.due.send_replace(Some(due));
-    eventually(|| *stage.inner.tick_wait.lock().unwrap() == Some(Some(due))).await;
+async fn settle_tick(rig: &Rig) {
     tokio::time::advance(std::time::Duration::from_millis(1)).await;
-    stage.inner.tick_finished.notified().await;
+    super::dispatch::run_due(&rig.parts.stage, &rig.parts.ledger);
 }
 
 #[tokio::test(start_paused = true)]
@@ -46,7 +43,7 @@ async fn inv_heal_15_a_visible_wanted_key_without_ready_heals_once() {
     assert_eq!(rig.parts.routes.barrier_entries(), 1);
     eventually(|| !log.0.lock().unwrap().is_empty()).await;
     tokio::time::advance(std::time::Duration::from_secs(6)).await;
-    settle_tick(stage).await;
+    settle_tick(&rig).await;
     eventually(|| stage.commands_idle()).await;
     assert_eq!(rig.factory.created.lock().unwrap().len(), 2);
     assert_eq!(rig.parts.routes.barrier_entries(), 1);
@@ -80,7 +77,7 @@ async fn inv_heal_17_a_key_whose_proxy_delivers_bytes_is_not_healed() {
     assert!(delivered_at < 6000);
     tokio::time::advance(std::time::Duration::from_millis(6000 - delivered_at)).await;
     eventually(|| stage.inner.tick_wait.lock().unwrap().is_some_and(|due| due == Some(12_000))).await;
-    settle_tick(stage).await;
+    settle_tick(&rig).await;
     eventually(|| stage.commands_idle()).await;
     assert_eq!(rig.factory.created.lock().unwrap().len(), 1);
     assert_eq!(rig.parts.routes.barrier_entries(), 0);
@@ -168,7 +165,7 @@ async fn inv_heal_15_a_final_failure_does_not_start_a_heal_loop() {
     for _ in 0..6 { stage.failed(slot as usize, stage.generation_at(slot as usize), 0, "decoder died".into()); }
     eventually(|| !log.0.lock().unwrap().is_empty() && stage.commands_idle()).await;
     tokio::time::advance(std::time::Duration::from_secs(12)).await;
-    settle_tick(stage).await;
+    settle_tick(&rig).await;
     eventually(|| stage.commands_idle()).await;
     assert_eq!(rig.parts.routes.barrier_entries(), 0);
     assert_eq!(failures_until_closed(&stage.inner.failures, &log).await, vec![crate::failures::MediaFailure { kind: Kind::Video, url: key, stage: crate::failures::FailureStage::Play, reason: "decoder died".into(), download: None }]);

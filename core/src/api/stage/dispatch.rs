@@ -268,48 +268,52 @@ pub(super) async fn tick_loop(inner: Weak<Inner>, mut due: watch::Receiver<Optio
             }
             Wake::Due => {}
         }
-        let (state, commands, heals) = {
-            let now = stage.now();
-            let mut state = stage.state_quiet();
-            let room = ledger.ceiling().saturating_sub(ledger.used());
-            let is_requested = std::mem::take(&mut state.is_restore_requested);
-            let queued = state.ring.restore_len();
-            let mut commands = state.ring.tick(now);
-            let drained = queued.saturating_sub(state.ring.restore_len());
-            let mut is_refused = state.ring.is_restoring() && drained == 0 && queued > 0;
-            if is_requested {
-                let (restored, refused) = state.restore_wanted(now);
-                commands.extend(restored);
-                is_refused |= refused;
-                let playing = state.playing_key();
-                commands.extend(state.ring.retry_refused(now, playing.as_deref()));
-                is_refused |= state.ring.has_refused();
-            }
-            state.is_restore_requested = state.ring.is_restoring() && drained > 0;
-            if is_requested || queued > 0 {
-                state.is_room_wanted = is_refused;
-                state.refusal_room = room;
-            }
-            let heals: Vec<LoadId> = state.loaded.iter_mut().filter_map(|(key, loaded)| {
-                if loaded.heal_due.is_some_and(|due| due <= now) {
-                    let delivered = stage.inner.routes.delivered(key);
-                    if delivered > loaded.heal_bytes {
-                        loaded.heal_due = Some(now.saturating_add(stage.inner.watchdog.heal_after_ms));
-                        loaded.heal_bytes = delivered;
-                        return None;
-                    }
-                    loaded.heal_due = None;
-                    loaded.healed = true;
-                    Some(LoadId { key: key.clone(), slot: loaded.slot, generation: loaded.generation })
-                } else { None }
-            }).collect();
-            (state, commands, heals)
-        };
-        stage.dispatch(state, commands);
-        for id in heals { stage.heal(id); }
+        run_due(&stage, &ledger);
         #[cfg(test)]
         stage.inner.tick_finished.notify_one();
     }
+}
+
+pub(super) fn run_due(stage: &Stage, ledger: &Ledger) {
+    let (state, commands, heals) = {
+        let now = stage.now();
+        let mut state = stage.state_quiet();
+        let room = ledger.ceiling().saturating_sub(ledger.used());
+        let is_requested = std::mem::take(&mut state.is_restore_requested);
+        let queued = state.ring.restore_len();
+        let mut commands = state.ring.tick(now);
+        let drained = queued.saturating_sub(state.ring.restore_len());
+        let mut is_refused = state.ring.is_restoring() && drained == 0 && queued > 0;
+        if is_requested {
+            let (restored, refused) = state.restore_wanted(now);
+            commands.extend(restored);
+            is_refused |= refused;
+            let playing = state.playing_key();
+            commands.extend(state.ring.retry_refused(now, playing.as_deref()));
+            is_refused |= state.ring.has_refused();
+        }
+        state.is_restore_requested = state.ring.is_restoring() && drained > 0;
+        if is_requested || queued > 0 {
+            state.is_room_wanted = is_refused;
+            state.refusal_room = room;
+        }
+        let heals: Vec<LoadId> = state.loaded.iter_mut().filter_map(|(key, loaded)| {
+            if loaded.heal_due.is_some_and(|due| due <= now) {
+                let delivered = stage.inner.routes.delivered(key);
+                if delivered > loaded.heal_bytes {
+                    loaded.heal_due = Some(now.saturating_add(stage.inner.watchdog.heal_after_ms));
+                    loaded.heal_bytes = delivered;
+                    return None;
+                }
+                loaded.heal_due = None;
+                loaded.healed = true;
+                Some(LoadId { key: key.clone(), slot: loaded.slot, generation: loaded.generation })
+            } else { None }
+        }).collect();
+        (state, commands, heals)
+    };
+    stage.dispatch(state, commands);
+    for id in heals { stage.heal(id); }
 }
 
 pub(super) enum Wake {
