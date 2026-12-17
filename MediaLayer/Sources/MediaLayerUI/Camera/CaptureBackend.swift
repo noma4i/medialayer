@@ -73,6 +73,7 @@ struct CameraServices {
   var upright: @Sendable (URL, Double) async throws -> URL
   var mirrorPhoto: @Sendable (URL, Double) async throws -> Void = { _, _ in }
   var uprightTake: @Sendable (URL, Bool) async throws -> Void = { _, _ in }
+  var takeHeard: @Sendable (URL) async throws -> Bool = { _ in true }
   var directory: URL
   var center: NotificationCenter
   var signals: SystemSignalNames
@@ -110,6 +111,7 @@ struct CameraServices {
       },
       mirrorPhoto: { url, quality in try MirrorPhoto.run(url, quality: quality) },
       uprightTake: { url, mirror in try await CaptureUpright.run(url, mirror: mirror) },
+      takeHeard: { url in try await TakeAudio.hasSound(at: url) },
       directory: CaptureFiles.directory,
       center: .default,
       signals: .system,

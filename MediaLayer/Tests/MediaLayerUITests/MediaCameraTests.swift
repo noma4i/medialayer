@@ -172,6 +172,9 @@ private final class Counters: @unchecked Sendable {
 
   func took() { lock.withLock { taken += 1 }; TestSignal.shared.fire() }
   func gave() { lock.withLock { given += 1 }; TestSignal.shared.fire() }
+  private var uprightTakes = 0
+  var takeUprights: Int { lock.withLock { uprightTakes } }
+  func uprightTake() { lock.withLock { uprightTakes += 1 }; TestSignal.shared.fire() }
   func upright(_ quality: Double) { lock.withLock { uprightQualities.append(quality) }; TestSignal.shared.fire() }
   func checkThread() { if Thread.isMainThread { lock.withLock { mainCalls += 1 } } }
 }
@@ -244,7 +247,7 @@ private func jpeg() -> Data {
   }
 }
 
-private func makeRig(_ profile: CaptureProfile = .photo, lens: CameraLens = .back, screen: ScreenSwitch = ScreenSwitch(), permission: MicrophonePermissionPort = GrantedMicrophone(), configure: (FakeBackend, Counters) -> Void = { _, _ in }) throws -> Rig {
+private func makeRig(_ profile: CaptureProfile = .photo, lens: CameraLens = .back, screen: ScreenSwitch = ScreenSwitch(), permission: MicrophonePermissionPort = GrantedMicrophone(), heard: @escaping @Sendable (URL) async throws -> Bool = { _ in true }, configure: (FakeBackend, Counters) -> Void = { _, _ in }) throws -> Rig {
   let backend = FakeBackend()
   let counters = Counters()
   configure(backend, counters)
@@ -277,6 +280,8 @@ private func makeRig(_ profile: CaptureProfile = .photo, lens: CameraLens = .bac
       try image.write(to: made)
       return made
     },
+    uprightTake: { _, _ in counters.uprightTake() },
+    takeHeard: heard,
     directory: directory,
     center: center,
     signals: names,
@@ -285,6 +290,16 @@ private func makeRig(_ profile: CaptureProfile = .photo, lens: CameraLens = .bac
   let camera = try MediaCamera(profile: profile, lens: lens, backend: backend, services: services, screen: screen.awake())
   let observation = StateObservation(camera.states)
   return Rig(camera: camera, backend: backend, counters: counters, center: center, directory: directory, audio: audio, signals: names, observation: observation)
+}
+
+private final class SoundGate: @unchecked Sendable {
+  private let lock = NSLock()
+  private var value: Bool
+  init(_ value: Bool) { self.value = value }
+  var heard: Bool {
+    get { lock.withLock { value } }
+    set { lock.withLock { value = newValue } }
+  }
 }
 
 private func ready(_ rig: Rig) async {
@@ -506,6 +521,44 @@ struct MediaCameraTests {
     #expect(files(rig).isEmpty)
     rig.backend.soundOnTake = true
     await eventually("ready after the silent take") { rig.camera.state.phase == .ready }
+  }
+
+  @Test
+  func inv_audio_43_a_take_whose_file_holds_only_zero_samples_is_revoked_once_and_the_next_take_is_delivered() async throws {
+    let silent = SoundGate(false)
+    let rig = try makeRig(.moment, heard: { _ in silent.heard })
+    await ready(rig)
+    try await rig.camera.startRecording()
+    let recorded = try #require(rig.backend.recordingURL)
+    do {
+      _ = try await rig.camera.stopRecording()
+      Issue.record("a take of zero samples was delivered")
+    } catch let MediaError.Camera(reason, _, _) {
+      #expect(reason == .microphoneSilent)
+    }
+    #expect(rig.backend.count("endRecording") == 1)
+    #expect(rig.counters.takeUprights == 0)
+    #expect(!FileManager.default.fileExists(atPath: recorded.path))
+    #expect(files(rig).isEmpty)
+    await eventually("ready after the silent take") { rig.camera.state.phase == .ready }
+
+    silent.heard = true
+    try await rig.camera.startRecording()
+    let clip = try await rig.camera.stopRecording()
+    #expect(files(rig) == [clip.url.lastPathComponent])
+    #expect(rig.counters.takeUprights == 1)
+  }
+
+  @Test
+  func inv_audio_43_a_profile_without_audio_skips_the_sound_check() async throws {
+    var profile = CaptureProfile.moment
+    profile.audio = false
+    let rig = try makeRig(profile, heard: { _ in throw CocoaError(.fileReadUnknown) })
+    await ready(rig)
+    try await rig.camera.startRecording()
+    let clip = try await rig.camera.stopRecording()
+    #expect(files(rig) == [clip.url.lastPathComponent])
+    #expect(rig.counters.takeUprights == 1)
   }
 
   @Test

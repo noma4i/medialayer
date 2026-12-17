@@ -669,18 +669,31 @@ public final class MediaCamera: @unchecked Sendable {
     guard let url = recordingURL else { return }
     reading?.cancel()
     let mirror = run.takeLens == .front && profile.mirrorFrontVideo
+    let checkSound = profile.audio
     reading = Task { [services] in
-      let info: MediaInfo?
+      let outcome: (silent: Bool, info: MediaInfo?)
       do {
-        try await services.uprightTake(url, mirror)
-        info = try await services.clipInfo(url)
+        if checkSound, !(try await services.takeHeard(url)) {
+          outcome = (true, nil)
+        } else {
+          try await services.uprightTake(url, mirror)
+          outcome = (false, try await services.clipInfo(url))
+        }
       } catch {
         if !(error is CancellationError) { Media.recordNativeFailure(error, source: .camera) }
-        info = nil
+        outcome = (false, nil)
       }
+      let (silent, info) = outcome
       guard !Task.isCancelled else { return }
       self.queue.async {
         guard self.recordingURL == url else { return }
+        if silent {
+          guard !self.run.discard else { return }
+          self.reading = nil
+          self.apply(.revoked(reason: .microphoneSilent))
+          self.apply(.recordSettled(durationMs: nil))
+          return
+        }
         self.reading = nil
         self.clipInfo = info
         self.apply(.recordSettled(durationMs: info?.durationMs))

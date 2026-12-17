@@ -1026,3 +1026,46 @@ struct MediaPreparePhotoReadTests {
     #expect(events.update { $0 }.isEmpty)
   }
 }
+
+#if os(iOS)
+/// A 16-bit mono 44.1 kHz WAV file; the file closes when the function returns.
+private func writeWave(_ samples: [Int16], to url: URL) throws {
+  let file = try AVAudioFile(
+    forWriting: url,
+    settings: [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false],
+    commonFormat: .pcmFormatInt16,
+    interleaved: true
+  )
+  guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(samples.count)), let data = buffer.int16ChannelData else { throw CocoaError(.fileWriteUnknown) }
+  samples.withUnsafeBufferPointer { data[0].update(from: $0.baseAddress!, count: samples.count) }
+  buffer.frameLength = AVAudioFrameCount(samples.count)
+  try file.write(from: buffer)
+}
+
+@Suite(.serialized)
+struct TakeAudioTests {
+  @Test
+  func inv_audio_43_the_sound_check_finds_the_first_nonzero_sample_and_refuses_silence_or_a_missing_track() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("takeaudio-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let zeros = [Int16](repeating: 0, count: 88_200)
+    let loud = directory.appendingPathComponent("loud.wav")
+    try writeWave((0..<44_100).map { Int16(truncatingIfNeeded: ($0 % 100) * 300 - 15_000) }, to: loud)
+    let quiet = directory.appendingPathComponent("quiet.wav")
+    try writeWave(zeros + [1] + zeros, to: quiet)
+    let silent = directory.appendingPathComponent("silent.mp4")
+    try await writeClip(FixtureClip(width: 64, height: 64, audio: true), to: silent)
+    let bare = directory.appendingPathComponent("bare.mp4")
+    try await writeClip(FixtureClip(width: 64, height: 64, audio: false), to: bare)
+    let broken = directory.appendingPathComponent("broken.mp4")
+    try Data([1, 2, 3]).write(to: broken)
+
+    #expect(try await TakeAudio.hasSound(at: loud))
+    #expect(try await TakeAudio.hasSound(at: quiet))
+    #expect(try await TakeAudio.hasSound(at: silent) == false)
+    #expect(try await TakeAudio.hasSound(at: bare) == false)
+    await #expect(throws: (any Error).self) { _ = try await TakeAudio.hasSound(at: broken) }
+  }
+}
+#endif
