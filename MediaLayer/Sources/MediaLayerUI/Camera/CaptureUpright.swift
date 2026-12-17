@@ -3,27 +3,28 @@
 import Foundation
 import MediaLayer
 
-/// The upright pass of a take: the system writer stores the turn of the sensor as a matrix, this pass turns the pixels so the file the camera delivers has an identity matrix.
-/// The front mirror of the profile is applied in the same pass, in pixels.
+/// The upright pass of a take: the system writer stores the turn of the sensor as a matrix. Only when this pass encodes (mirror, crop or scale) does it turn the pixels so the file has an identity matrix. Otherwise the file keeps its matrix.
+/// The front mirror of the profile and the framing (a centered square crop and a smaller output) are applied in the same pass, in pixels.
 enum CaptureUpright {
-  /// Runs after the system writer finished `url`. Nothing is written when the take already is upright and not mirrored. A failure fails the take.
-  static func run(_ url: URL, mirror: Bool) async throws {
+  /// Runs after the system writer finished `url`. Nothing is written when the take needs no mirror, no crop and no scale: the file stays as the writer made it. A failure fails the take.
+  static func run(_ url: URL, mirror: Bool, square: Bool = false, outputSize: PixelSize? = nil) async throws {
     let started = DispatchTime.now().uptimeNanoseconds
     let asset = PrepareContainer.asset(url)
     guard let track = try await asset.loadTracks(withMediaType: .video).first else { return }
     let (size, transform, rate, frameRate, formats) = try await track.load(.naturalSize, .preferredTransform, .estimatedDataRate, .nominalFrameRate, .formatDescriptions)
     let rotation = Int((atan2(Double(transform.b), Double(transform.a)) * 180 / .pi).rounded())
-    guard let plan = captureUprightPlan(
-      width: UInt32(size.width.rounded()), height: UInt32(size.height.rounded()), rotationDegrees: Int32(rotation),
-      mirror: mirror, bitrate: UInt32(max(rate, 1)), frameRate: frameRate
-    ) else { return }
+    let framed = try captureVideoPlan(
+      source: PixelSize(width: UInt32(size.width.rounded()), height: UInt32(size.height.rounded())), rotationDegrees: Int32(rotation),
+      mirror: mirror, bitrate: UInt32(max(rate, 1)), frameRate: frameRate, square: square, outputSize: outputSize
+    )
+    guard let plan = framed.encode else { return }
     let hevc = formats.first.map { CMFormatDescriptionGetMediaSubType($0) == kCMVideoCodecType_HEVC } ?? false
     let audio = try await audioFacts(asset)
     let temp = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).upright")
     let entry = PrepareRunning()
     do {
       try await withTaskCancellationHandler {
-        try await PrepareVideoWrite.run(source: url, output: temp, plan: plan, audio: audio, mirror: mirror, hevc: hevc, entry: entry, report: { _ in })
+        try await PrepareVideoWrite.run(source: url, output: temp, plan: plan, audio: audio, mirror: mirror, hevc: hevc, crop: framed.framing.crop, entry: entry, report: { _ in })
       } onCancel: { entry.cancel() }
       try Task.checkCancellation()
       _ = try FileManager.default.replaceItemAt(url, withItemAt: temp)

@@ -13,6 +13,10 @@ struct FixtureClip {
   var codec = AVVideoCodecType.h264
   var audio = false
   var turned = false
+  /// A quarter turn back (-90), the matrix of a rear camera take.
+  var negativeTurn = false
+  /// Black outer quarters of the width and a white top half in the middle half: a crop of the middle differs from a stretch, a mirror swaps the sides.
+  var banded = false
   var mirrored = false
   var metadata = false
   var hdr = false
@@ -51,6 +55,7 @@ private func writeClip(_ clip: FixtureClip, to url: URL) async throws {
   }
   let video = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
   if clip.turned { video.transform = CGAffineTransform(rotationAngle: .pi / 2) }
+  if clip.negativeTurn { video.transform = CGAffineTransform(rotationAngle: -.pi / 2) }
   if clip.mirrored { video.transform = CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: CGFloat(clip.width), ty: 0) }
   writer.add(video)
   let format = clip.hdr ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange : kCVPixelFormatType_32BGRA
@@ -82,7 +87,9 @@ private func writeClip(_ clip: FixtureClip, to url: URL) async throws {
       for row in 0..<clip.height {
         let line = base.advanced(by: row * stride).assumingMemoryBound(to: UInt8.self)
         for column in 0..<clip.width {
-          let level: UInt8 = column < clip.width / 2 ? 255 : 0
+          let level: UInt8 = clip.banded
+            ? (column >= clip.width / 4 && column < clip.width * 3 / 4 && row < clip.height / 2 ? 255 : 0)
+            : (column < clip.width / 2 ? 255 : 0)
           line[column * 4] = level
           line[column * 4 + 1] = level
           line[column * 4 + 2] = level
@@ -346,6 +353,12 @@ private func luminance(_ url: URL, left: Bool) async throws -> Double {
   return try level(image, x: left ? 2 : image.width - 3, y: image.height / 2)
 }
 
+/// The level of the first frame at a fraction of its width and height.
+private func luminance(_ url: URL, x: Double, y: Double) async throws -> Double {
+  let image = try AVAssetImageGenerator(asset: AVURLAsset(url: url)).copyCGImage(at: .zero, actualTime: nil)
+  return try level(image, x: Int(Double(image.width - 1) * x), y: Int(Double(image.height - 1) * y))
+}
+
 private func level(_ image: CGImage, x: Int, y: Int) throws -> Double {
   let pixel = try rgb(image, x: x, y: y)
   return (pixel.red + pixel.green + pixel.blue) / 3
@@ -525,6 +538,53 @@ struct MediaPreparerMatrixTests {
     var samples = 0
     while let buffer = output.copyNextSampleBuffer() { samples += CMSampleBufferGetNumSamples(buffer) }
     #expect(reader.status == .completed && samples > 0, "the AAC track decodes to nonempty PCM")
+  }
+
+  // A turned take without mirror, crop or scale is left exactly as the system writer made it.
+  @Test(.timeLimit(.minutes(2)))
+  func inv_capture_91_aPlainTurnedTakeIsLeftByteIdentical() async throws {
+    let directory = try scratch()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appending(path: "take.mp4")
+    try await writeClip(FixtureClip(width: 128, height: 64, audio: true, negativeTurn: true, banded: true), to: url)
+    let track = try #require(try await AVURLAsset(url: url).loadTracks(withMediaType: .video).first)
+    let incoming = try await track.load(.preferredTransform)
+    #expect(abs(incoming.b + 1) < 0.001, "the take arrives turned by -90: \(incoming)")
+    let before = try Data(contentsOf: url)
+    try await CaptureUpright.run(url, mirror: false)
+    #expect(try Data(contentsOf: url) == before)
+  }
+
+  // A turned take framed as a smaller square: centered crop (not a stretch), identity matrix, AAC kept, and the mirror swaps the sides.
+  @Test(.timeLimit(.minutes(2)))
+  func inv_capture_91_aSquareFramedTakeIsCroppedScaledAndMirroredInPixels() async throws {
+    let directory = try scratch()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let plain = directory.appending(path: "plain.mp4")
+    let mirrored = directory.appending(path: "mirrored.mp4")
+    for url in [plain, mirrored] {
+      try await writeClip(FixtureClip(width: 128, height: 64, audio: true, negativeTurn: true, banded: true), to: url)
+    }
+    let output = PixelSize(width: 32, height: 32)
+    try await CaptureUpright.run(plain, mirror: false, square: true, outputSize: output)
+    try await CaptureUpright.run(mirrored, mirror: true, square: true, outputSize: output)
+    for url in [plain, mirrored] {
+      let asset = AVURLAsset(url: url)
+      let video = try #require(try await asset.loadTracks(withMediaType: .video).first)
+      let (size, transform) = try await video.load(.naturalSize, .preferredTransform)
+      #expect(transform == .identity && Int(size.width) == 32 && Int(size.height) == 32)
+      let audio = try #require(try await asset.loadTracks(withMediaType: .audio).first)
+      let description = try #require(try await audio.load(.formatDescriptions).first.flatMap { CMAudioFormatDescriptionGetStreamBasicDescription($0)?.pointee })
+      #expect(description.mFormatID == kAudioFormatMPEG4AAC, "the AAC track stays")
+    }
+    // The middle band of the take fills the square: the top row holds the same sides as the middle row. A stretch of the whole take would be black at the top.
+    let plainSides = (left: try await luminance(plain, x: 0.1, y: 0.5), right: try await luminance(plain, x: 0.9, y: 0.5))
+    let mirroredSides = (left: try await luminance(mirrored, x: 0.1, y: 0.5), right: try await luminance(mirrored, x: 0.9, y: 0.5))
+    // A -90 take shows the white top half of the stored frame on the LEFT, the mirror moves it to the RIGHT.
+    #expect(plainSides.left > 0.7 && plainSides.right < 0.3, "plain: white left, black right: \(plainSides)")
+    #expect(mirroredSides.right > 0.7 && mirroredSides.left < 0.3, "mirrored: white right, black left: \(mirroredSides)")
+    let (top, bottom) = (try await luminance(plain, x: 0.1, y: 0.1), try await luminance(plain, x: 0.1, y: 0.9))
+    #expect(top > 0.7 && bottom > 0.7, "a centered crop, not a stretch")
   }
   #endif
 

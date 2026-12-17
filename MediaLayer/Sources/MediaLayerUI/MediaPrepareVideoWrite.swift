@@ -22,6 +22,8 @@ struct PrepareEncoding {
   let audio: PrepareAudio
   let mirror: Bool
   var hevc = false
+  /// The crop in the upright frame, before the mirror. `nil` keeps the whole frame.
+  var crop: PixelRect?
 }
 
 final class PrepareRunning: @unchecked Sendable {
@@ -61,7 +63,7 @@ final class PrepareRunning: @unchecked Sendable {
 
 enum PrepareVideoWrite {
   static func run(
-    source: URL, output: URL, plan: VideoPlan, audio: PrepareAudio, mirror: Bool, hevc: Bool = false, entry: PrepareRunning, report: @escaping @Sendable (Double) -> Void
+    source: URL, output: URL, plan: VideoPlan, audio: PrepareAudio, mirror: Bool, hevc: Bool = false, crop: PixelRect? = nil, entry: PrepareRunning, report: @escaping @Sendable (Double) -> Void
   ) async throws {
     let asset = PrepareContainer.asset(source)
     guard let track = try await asset.loadTracks(withMediaType: .video).first else {
@@ -74,7 +76,7 @@ enum PrepareVideoWrite {
     try Task.checkCancellation()
     let encode = try PrepareEncodeJob(
       asset: asset, track: track, audioTrack: audioTrack, naturalSize: size, transform: transform, duration: duration,
-      encoding: plan.reencode ? PrepareEncoding(plan: plan, audio: audio, mirror: mirror, hevc: hevc) : nil,
+      encoding: plan.reencode ? PrepareEncoding(plan: plan, audio: audio, mirror: mirror, hevc: hevc, crop: crop) : nil,
       formats: (formats.first, audioFormats.first), output: output, report: report
     )
     entry.attach(encode)
@@ -251,8 +253,13 @@ final class PrepareEncodeJob: @unchecked Sendable {
   ) -> AVMutableVideoComposition {
     let plan = encoding.plan
     let bounds = CGRect(origin: .zero, size: naturalSize).applying(transform)
-    let scale = CGAffineTransform(scaleX: CGFloat(plan.width) / bounds.width, y: CGFloat(plan.height) / bounds.height)
-    var upright = transform.concatenating(CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY)).concatenating(scale)
+    let crop = encoding.crop.map { CGRect(x: CGFloat($0.x), y: CGFloat($0.y), width: CGFloat($0.width), height: CGFloat($0.height)) }
+      ?? CGRect(origin: .zero, size: bounds.size)
+    let scale = CGAffineTransform(scaleX: CGFloat(plan.width) / crop.width, y: CGFloat(plan.height) / crop.height)
+    var upright = transform
+      .concatenating(CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY))
+      .concatenating(CGAffineTransform(translationX: -crop.minX, y: -crop.minY))
+      .concatenating(scale)
     if encoding.mirror { upright = upright.concatenating(CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: CGFloat(plan.width), ty: 0)) }
     let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
     layer.setTransform(upright, at: .zero)
