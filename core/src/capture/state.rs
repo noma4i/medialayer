@@ -1,4 +1,5 @@
-use super::profile::{CameraLens, CaptureProfile};
+use super::profile::{CameraLens, CaptureProfile, VideoStabilization};
+use crate::ffi::PixelSize;
 use super::refusal::CameraRefusal;
 use super::rules::{FaultKind, RecordEnd};
 
@@ -16,6 +17,27 @@ pub enum CameraPhase {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum TakeOutcome { Captured { take: u64 }, Refused { reason: CameraRefusal }, Lost { reason: CameraRefusal } }
 
+/// What the native camera measured on open. `stop_*` are computed by core only (`CaptureEvent::Opened` overwrites the supplied values): the zoom stops reachable on the lens inside the zoom bounds.
+/// A measurement the platform did not take (`center_stage_active`, `stabilization`, sizes, `visible_short_span`) stays `None`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, uniffi::Record)]
+pub struct CameraFacts {
+    pub has_torch: bool,
+    pub has_photo_flash: bool,
+    pub can_flip_while_recording: bool,
+    pub can_lock_focus: bool,
+    pub center_stage_supported: bool,
+    pub has_ultra_wide: bool,
+    pub center_stage_active: Option<bool>,
+    pub stabilization: Option<VideoStabilization>,
+    pub video_size: Option<PixelSize>,
+    pub photo_size: Option<PixelSize>,
+    pub visible_short_span: Option<u32>,
+    pub stop_half: bool,
+    pub stop_one: bool,
+    pub stop_two: bool,
+    pub stop_five: bool,
+}
+
 /// What the app sees of a camera. `shooting` is true while a photo is taken, `recorded_ms` grows only in `Recording`, `refused_ms` is the length of the recording a `TooShort` fault refused.
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
 pub struct CameraState {
@@ -32,6 +54,9 @@ pub struct CameraState {
     pub refused_ms: Option<u64>,
     pub take: Option<u64>,
     pub outcome: Option<TakeOutcome>,
+    /// Present from `Opened` until the camera closes, rebinds, fails, goes off or the layer closes.
+    #[uniffi(default = None)]
+    pub facts: Option<CameraFacts>,
 }
 
 /// The state of a camera and what the machine remembers between steps. The platform keeps one run per camera and replaces it with the step result.
@@ -58,7 +83,7 @@ pub enum CaptureEvent {
     DemandOn,
     DemandOff,
     LayerClosed,
-    Opened { has_flash: bool, zoom_min: f32, zoom_max: f32 },
+    Opened { has_flash: bool, zoom_min: f32, zoom_max: f32, facts: CameraFacts },
     CameraClosed,
     Streaming { on: bool },
     Fault { kind: FaultKind },
@@ -109,7 +134,7 @@ pub struct CaptureStep {
 #[uniffi::export]
 pub fn capture_run(lens: CameraLens) -> CaptureRun {
     CaptureRun {
-        state: CameraState { phase: CameraPhase::Idle, lens, flash: false, has_flash: false, zoom: 1.0, zoom_min: 1.0, zoom_max: 1.0, recorded_ms: 0, shooting: false, fault: None, refused_ms: None, take: None, outcome: None },
+        state: CameraState { phase: CameraPhase::Idle, lens, flash: false, has_flash: false, zoom: 1.0, zoom_min: 1.0, zoom_max: 1.0, recorded_ms: 0, shooting: false, fault: None, refused_ms: None, take: None, outcome: None, facts: None },
         open: false,
         streaming: false,
         audio_flowing: None,

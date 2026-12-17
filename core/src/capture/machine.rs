@@ -3,7 +3,20 @@ use statig::blocking::*;
 use super::profile::{CameraLens, CaptureMode, CaptureProfile, StartZoom};
 use super::refusal::CameraRefusal;
 use super::rules::{flash_plan, recovery_step, record_verdict, zoom_target, FaultKind, RecordEnd, RecordVerdict, RecoveryAction};
-use super::state::{CameraPhase, CaptureAction, CaptureEvent, CaptureRun, CaptureStep, TakeOutcome};
+use super::state::{CameraFacts, CameraPhase, CaptureAction, CaptureEvent, CaptureRun, CaptureStep, TakeOutcome};
+
+/// The facts with the stop flags core derives: back 0.5 needs the ultra-wide, back 1, 2 and 5 and front 1 and 2 need the stop inside the bounds. Supplied stop flags are overwritten.
+fn zoom_stops(facts: CameraFacts, lens: CameraLens, zoom_min: f32, zoom_max: f32) -> CameraFacts {
+    let reach = |stop: f32| stop >= zoom_min && stop <= zoom_max;
+    let back = lens == CameraLens::Back;
+    CameraFacts {
+        stop_half: back && facts.has_ultra_wide && reach(0.5),
+        stop_one: reach(1.0),
+        stop_two: reach(2.0),
+        stop_five: back && reach(5.0),
+        ..facts
+    }
+}
 
 pub(super) struct Capture;
 
@@ -28,6 +41,7 @@ pub(super) fn step(run: CaptureRun, event: CaptureEvent, profile: CaptureProfile
     if context.cancel {
         machine.handle_with_context(&CaptureRunEvent::Input(CaptureEvent::Cancel), &mut context);
     }
+    if !context.run.open { context.run.state.facts = None; }
     context.run.state.phase = match machine.state() {
         State::Idle {} => CameraPhase::Idle,
         State::Opening {} => CameraPhase::Opening,
@@ -59,8 +73,8 @@ impl Capture {
     #[state(superstate = "active")]
     fn opening(event: &CaptureRunEvent, context: &mut CaptureRunInput) -> Outcome<State> {
         match event {
-            CaptureRunEvent::Input(CaptureEvent::Opened { has_flash, zoom_min, zoom_max }) => {
-                context.opened(*has_flash, *zoom_min, *zoom_max);
+            CaptureRunEvent::Input(CaptureEvent::Opened { has_flash, zoom_min, zoom_max, facts }) => {
+                context.opened(*has_flash, *zoom_min, *zoom_max, *facts);
                 if context.is_ready() { Transition(State::ready()) } else { Handled }
             }
             CaptureRunEvent::Input(CaptureEvent::Streaming { on }) => {
@@ -232,7 +246,7 @@ impl CaptureRunInput {
         self.reset_session();
     }
 
-    fn opened(&mut self, has_flash: bool, zoom_min: f32, zoom_max: f32) {
+    fn opened(&mut self, has_flash: bool, zoom_min: f32, zoom_max: f32, facts: CameraFacts) {
         let state = &mut self.run.state;
         state.has_flash = has_flash;
         state.zoom_min = zoom_min;
@@ -246,6 +260,7 @@ impl CaptureRunInput {
         let first = !self.run.open;
         state.zoom = if first { target } else { state.zoom.clamp(state.zoom_min, state.zoom_max) };
         state.flash = flash_plan(state.flash, has_flash);
+        state.facts = Some(zoom_stops(facts, state.lens, state.zoom_min, state.zoom_max));
         self.run.open = true;
         if self.run.state.flash && self.profile.is_video() { self.actions.push(CaptureAction::SetTorch { on: true }); }
         if first && target != unity { self.actions.push(CaptureAction::SetZoom { ratio: target }); }

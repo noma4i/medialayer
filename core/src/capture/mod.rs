@@ -15,7 +15,7 @@ pub use refusal::{camera_refusal_text, capture_cost, capture_file_name, is_captu
 pub use rules::{capture_tick_ms, flash_plan, frame_gate, microphone_lost, record_verdict, recovery_step, zoom_target, FaultKind, RecordEnd, RecordVerdict, RecoveryAction};
 pub use upright::{capture_upright_plan, capture_video_plan, CaptureVideoPlan};
 pub use framing::{capture_framing, capture_short_field, CaptureFraming};
-pub use state::{capture_run, capture_step, CameraPhase, CameraState, CaptureAction, CaptureEvent, CaptureRun, CaptureStep, TakeOutcome};
+pub use state::{capture_run, capture_step, CameraFacts, CameraPhase, CameraState, CaptureAction, CaptureEvent, CaptureRun, CaptureStep, TakeOutcome};
 
 #[cfg(test)]
 mod framing_tests;
