@@ -1,5 +1,27 @@
 # Changelog
 
+## 3.68.0 - 2026-12-17
+
+### Added
+
+- Capture profiles add aspect, square crop, output size, start zoom, Center Stage, mirror options.
+- PhotoVideo capture mode takes photos and videos on one camera preview.
+- MediaCamera setZoom sets an absolute zoom in main lens units with an optional ramp.
+- Camera state reports measured camera facts and reachable zoom stops before the first take.
+- MediaCamera focus and releaseFocus set and release tap focus at a preview point.
+- Front photos can use an app-drawn screen flash with an acknowledgement and a timeout.
+- The ultraWide profile option opens the iPhone ultra-wide back camera set.
+- The flipWhileRecording profile option keeps a take across a lens change on capable cameras.
+
+### Changed
+
+- setTorch and setPhotoFlash with off, on and auto modes replace the single flash control.
+- Camera photos and takes are written at the profile preset size on every phone.
+
+### Removed
+
+- MediaCamera setFlash, CameraState flash and CameraState hasFlash are removed.
+
 ## 3.67.1 - 2026-12-17
 
 ### Fixed
