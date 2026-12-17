@@ -779,6 +779,47 @@ fn model_event(dice: &mut crate::seeded::Dice) -> CaptureEvent {
 }
 
 #[test]
+fn inv_capture_05_zoom_to_is_absolute_clamped_and_ramped_by_the_platform() {
+    let profile = moment();
+    let to = |factor: f32, ramp_ms: u32| CaptureEvent::ZoomTo { factor, ramp_ms };
+    let (two, _) = drive(profile, ready(profile), &[CaptureEvent::ZoomBy { factor: 2.0 }]);
+    let (three, actions) = drive(profile, two, &[to(3.0, 200)]);
+    assert_eq!((three.state.zoom, actions), (3.0, vec![CaptureAction::RampZoom { ratio: 3.0, ramp_ms: 200 }]), "absolute 3, not 6");
+    let (_, actions) = drive(profile, three, &[to(3.0, 200), to(3.0, 0)]);
+    assert!(actions.is_empty(), "a duplicate target sends nothing");
+    let (zero, actions) = drive(profile, three, &[to(2.0, 0)]);
+    assert_eq!((zero.state.zoom, actions), (2.0, vec![CaptureAction::SetZoom { ratio: 2.0 }]), "zero duration is immediate");
+    let (pinched, actions) = drive(profile, three, &[to(2.0, 150), CaptureEvent::ZoomBy { factor: 2.0 }]);
+    assert_eq!((pinched.state.zoom, actions), (4.0, vec![CaptureAction::RampZoom { ratio: 2.0, ramp_ms: 150 }, CaptureAction::SetZoom { ratio: 4.0 }]), "the next pinch is immediate");
+    for bad in [0.0, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let (kept, actions) = drive(profile, three, &[to(bad, 100), to(bad, 0)]);
+        assert_eq!((kept.state.zoom, actions.len()), (3.0, 0), "invalid {bad} keeps the zoom");
+    }
+    let (low, actions) = drive(profile, three, &[to(0.01, 300)]);
+    assert_eq!((low.state.zoom, actions), (1.0, vec![CaptureAction::RampZoom { ratio: 1.0, ramp_ms: 300 }]), "the minimum of the range");
+    let (high, actions) = drive(profile, three, &[to(100.0, 300)]);
+    assert_eq!((high.state.zoom, actions), (15.0, vec![CaptureAction::RampZoom { ratio: 15.0, ramp_ms: 300 }]), "the ceiling of 15");
+    let wide = drive(profile, capture_run(CameraLens::Back), &[CaptureEvent::DemandOn, CaptureEvent::Opened { has_flash: false, zoom_min: 0.5, zoom_max: 6.0 }, CaptureEvent::Streaming { on: true }, CaptureEvent::AudioFlow { flowing: true }]).0;
+    let (wide, actions) = drive(profile, wide, &[to(2.0, 0), to(0.1, 0)]);
+    assert_eq!((wide.state.zoom, actions), (0.5, vec![CaptureAction::SetZoom { ratio: 2.0 }, CaptureAction::SetZoom { ratio: 0.5 }]), "0.5 minimum of a wide lens");
+
+    let idle = capture_run(CameraLens::Back);
+    let opening = drive(profile, idle, &[CaptureEvent::DemandOn]).0;
+    let closed = drive(profile, ready(profile), &[CaptureEvent::LayerClosed]).0;
+    for (name, run) in [("idle", idle), ("opening", opening), ("closed", closed)] {
+        let step = capture_step(run, to(2.0, 100), profile);
+        assert_eq!((step.run, step.actions), (run, vec![]), "{name} ignores ZoomTo");
+    }
+    let recording = recording(profile);
+    let (recording, actions) = drive(profile, recording, &[to(2.0, 100)]);
+    assert_eq!((recording.state.zoom, actions), (2.0, vec![CaptureAction::RampZoom { ratio: 2.0, ramp_ms: 100 }]), "recording supports ZoomTo");
+    let (stopping, _) = drive(profile, recording, &[CaptureEvent::Stop]);
+    assert_eq!(phase(&stopping), CameraPhase::Stopping);
+    let (stopping, actions) = drive(profile, stopping, &[to(5.0, 0)]);
+    assert_eq!((stopping.state.zoom, actions), (5.0, vec![CaptureAction::SetZoom { ratio: 5.0 }]), "stopping supports ZoomTo");
+}
+
+#[test]
 fn inv_capture_57_random_sequences_give_every_started_take_one_outcome_and_its_own_lens() {
     let name = "inv_capture_57_random_sequences_give_every_started_take_one_outcome_and_its_own_lens";
     let mut dice = crate::seeded::Dice::new(name);
@@ -811,7 +852,7 @@ fn inv_capture_57_random_sequences_give_every_started_take_one_outcome_and_its_o
             }
             for action in &step.actions {
                 match action {
-                    CaptureAction::SetTorch { .. } | CaptureAction::SetZoom { .. } => assert!(after.open, "torch and zoom need an open camera\n{context}"),
+                    CaptureAction::SetTorch { .. } | CaptureAction::SetZoom { .. } | CaptureAction::RampZoom { .. } => assert!(after.open, "torch and zoom need an open camera\n{context}"),
                     CaptureAction::Deliver => assert!(after.state.outcome == Some(TakeOutcome::Captured { take: after.state.take.unwrap() }), "{context}"),
                     _ => {}
                 }

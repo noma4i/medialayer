@@ -77,6 +77,7 @@ pub enum CaptureEvent {
     SetLens { lens: CameraLens },
     SetFlash { on: bool },
     ZoomBy { factor: f32 },
+    ZoomTo { factor: f32, ramp_ms: u32 },
 }
 
 /// A delivered clip belongs to its take: the platform keeps the clip of every `Captured { take }` until the app fetches it with `clip(take)` or the layer closes (`LayerClosed`).
@@ -95,6 +96,7 @@ pub enum CaptureAction {
     Discard,
     SetTorch { on: bool },
     SetZoom { ratio: f32 },
+    RampZoom { ratio: f32, ramp_ms: u32 },
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]

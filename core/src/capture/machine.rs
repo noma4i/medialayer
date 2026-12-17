@@ -96,6 +96,7 @@ impl Capture {
                 } else { context.change_lens(*lens) }
             }
             CaptureRunEvent::Input(CaptureEvent::ZoomBy { factor }) => { context.zoom_by(*factor); Handled }
+            CaptureRunEvent::Input(CaptureEvent::ZoomTo { factor, ramp_ms }) => { context.zoom_to(*factor, *ramp_ms); Handled }
             _ => Super,
         }
     }
@@ -109,6 +110,7 @@ impl Capture {
             CaptureRunEvent::Input(CaptureEvent::SetLens { lens }) if context.run.state.shooting => { context.defer_lens(*lens); Handled }
             CaptureRunEvent::Input(CaptureEvent::SetLens { lens }) if *lens != context.run.state.lens => { context.run.pending_lens = Some(*lens); context.end_recording(true) }
             CaptureRunEvent::Input(CaptureEvent::ZoomBy { factor }) => { context.zoom_by(*factor); Handled }
+            CaptureRunEvent::Input(CaptureEvent::ZoomTo { factor, ramp_ms }) => { context.zoom_to(*factor, *ramp_ms); Handled }
             _ => Super,
         }
     }
@@ -121,6 +123,7 @@ impl Capture {
             CaptureRunEvent::Input(CaptureEvent::RecordSettled { duration_ms }) if context.run.end.is_some() => Transition(context.settle(*duration_ms)),
             CaptureRunEvent::Input(CaptureEvent::SetLens { lens }) => { context.defer_lens(*lens); Handled }
             CaptureRunEvent::Input(CaptureEvent::ZoomBy { factor }) => { context.zoom_by(*factor); Handled }
+            CaptureRunEvent::Input(CaptureEvent::ZoomTo { factor, ramp_ms }) => { context.zoom_to(*factor, *ramp_ms); Handled }
             _ => Super,
         }
     }
@@ -380,5 +383,14 @@ impl CaptureRunInput {
         let state = &self.run.state;
         let ratio = zoom_target(state.zoom, factor, state.zoom_min, state.zoom_max);
         if ratio != state.zoom { self.run.state.zoom = ratio; self.actions.push(CaptureAction::SetZoom { ratio }); }
+    }
+
+    fn zoom_to(&mut self, factor: f32, ramp_ms: u32) {
+        if !self.run.open || !factor.is_finite() || factor <= 0.0 { return; }
+        let state = &self.run.state;
+        let ratio = zoom_target(1.0, factor, state.zoom_min, state.zoom_max);
+        if ratio == state.zoom { return; }
+        self.run.state.zoom = ratio;
+        self.actions.push(if ramp_ms == 0 { CaptureAction::SetZoom { ratio } } else { CaptureAction::RampZoom { ratio, ramp_ms } });
     }
 }
