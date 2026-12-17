@@ -17,6 +17,10 @@ pub enum CameraPhase {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum TakeOutcome { Captured { take: u64 }, Refused { reason: CameraRefusal }, Lost { reason: CameraRefusal } }
 
+/// The flash of a photo. The platform reads it when it takes the photo: no action is sent for it. Without a flash unit it is `Off`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, uniffi::Enum)]
+pub enum PhotoFlash { #[default] Off, On, Auto }
+
 /// What the native camera measured on open. `stop_*` are computed by core only (`CaptureEvent::Opened` overwrites the supplied values): the zoom stops reachable on the lens inside the zoom bounds.
 /// A measurement the platform did not take (`center_stage_active`, `stabilization`, sizes, `visible_short_span`) stays `None`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, uniffi::Record)]
@@ -43,8 +47,8 @@ pub struct CameraFacts {
 pub struct CameraState {
     pub phase: CameraPhase,
     pub lens: CameraLens,
-    pub flash: bool,
-    pub has_flash: bool,
+    pub torch: bool,
+    pub photo_flash: PhotoFlash,
     pub zoom: f32,
     pub zoom_min: f32,
     pub zoom_max: f32,
@@ -83,7 +87,7 @@ pub enum CaptureEvent {
     DemandOn,
     DemandOff,
     LayerClosed,
-    Opened { has_flash: bool, zoom_min: f32, zoom_max: f32, facts: CameraFacts },
+    Opened { zoom_min: f32, zoom_max: f32, facts: CameraFacts },
     CameraClosed,
     Streaming { on: bool },
     Fault { kind: FaultKind },
@@ -100,7 +104,8 @@ pub enum CaptureEvent {
     RecordFinished { end: RecordEnd },
     RecordSettled { duration_ms: Option<u64> },
     SetLens { lens: CameraLens },
-    SetFlash { on: bool },
+    SetTorch { on: bool },
+    SetPhotoFlash { mode: PhotoFlash },
     ZoomBy { factor: f32 },
     ZoomTo { factor: f32, ramp_ms: u32 },
 }
@@ -134,7 +139,7 @@ pub struct CaptureStep {
 #[uniffi::export]
 pub fn capture_run(lens: CameraLens) -> CaptureRun {
     CaptureRun {
-        state: CameraState { phase: CameraPhase::Idle, lens, flash: false, has_flash: false, zoom: 1.0, zoom_min: 1.0, zoom_max: 1.0, recorded_ms: 0, shooting: false, fault: None, refused_ms: None, take: None, outcome: None, facts: None },
+        state: CameraState { phase: CameraPhase::Idle, lens, torch: false, photo_flash: PhotoFlash::Off, zoom: 1.0, zoom_min: 1.0, zoom_max: 1.0, recorded_ms: 0, shooting: false, fault: None, refused_ms: None, take: None, outcome: None, facts: None },
         open: false,
         streaming: false,
         audio_flowing: None,

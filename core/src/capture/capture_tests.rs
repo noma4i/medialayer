@@ -6,6 +6,10 @@ fn size(width: u32, height: u32) -> PixelSize {
     PixelSize { width, height }
 }
 
+fn flash_unit(has: bool) -> CameraFacts {
+    CameraFacts { has_torch: has, has_photo_flash: has, ..CameraFacts::default() }
+}
+
 fn range(low: u32, high: u32) -> FpsRange {
     FpsRange { low, high }
 }
@@ -176,7 +180,7 @@ fn drive(profile: CaptureProfile, run: CaptureRun, events: &[CaptureEvent]) -> (
 }
 
 fn opened(profile: CaptureProfile) -> CaptureRun {
-    let open = [CaptureEvent::DemandOn, CaptureEvent::Opened { has_flash: true, zoom_min: 1.0, zoom_max: 30.0, facts: CameraFacts::default() }, CaptureEvent::Streaming { on: true }];
+    let open = [CaptureEvent::DemandOn, CaptureEvent::Opened { zoom_min: 1.0, zoom_max: 30.0, facts: flash_unit(true) }, CaptureEvent::Streaming { on: true }];
     drive(profile, capture_run(CameraLens::Back), &open).0
 }
 
@@ -236,20 +240,20 @@ fn inv_capture_10_a_lens_change_during_a_recording_throws_it_away_and_switches_a
 
     let photo = photo_profile();
     let mut flashed = ready(photo);
-    flashed = drive(photo, flashed, &[CaptureEvent::SetFlash { on: true }]).0;
-    assert!(flashed.state.flash);
+    flashed = drive(photo, flashed, &[CaptureEvent::SetTorch { on: true }]).0;
+    assert!(flashed.state.torch);
     let (flipped, actions) = drive(photo, flashed, &[CaptureEvent::SetLens { lens: CameraLens::Front }]);
-    assert_eq!((phase(&flipped), flipped.state.flash, actions), (CameraPhase::Opening, false, vec![CaptureAction::Bind { lens: CameraLens::Front }]));
+    assert_eq!((phase(&flipped), flipped.state.torch, actions), (CameraPhase::Opening, false, vec![CaptureAction::Bind { lens: CameraLens::Front }]));
 
     let mut torch = ready(profile);
-    torch = drive(profile, torch, &[CaptureEvent::SetFlash { on: true }]).0;
+    torch = drive(profile, torch, &[CaptureEvent::SetTorch { on: true }]).0;
     let flipped = drive(profile, torch, &[CaptureEvent::SetLens { lens: CameraLens::Front }]).0;
-    assert!(flipped.state.flash, "the torch of a video stays on a lens change");
-    let (reopened, actions) = drive(profile, flipped, &[CaptureEvent::Opened { has_flash: true, zoom_min: 1.0, zoom_max: 8.0, facts: CameraFacts::default() }]);
+    assert!(flipped.state.torch, "the torch of a video stays on a lens change");
+    let (reopened, actions) = drive(profile, flipped, &[CaptureEvent::Opened { zoom_min: 1.0, zoom_max: 8.0, facts: flash_unit(true) }]);
     assert_eq!(actions, vec![CaptureAction::SetTorch { on: true }]);
     assert_eq!(reopened.state.zoom_max, 8.0);
-    let (no_unit, actions) = drive(profile, flipped, &[CaptureEvent::Opened { has_flash: false, zoom_min: 1.0, zoom_max: 8.0, facts: CameraFacts::default() }]);
-    assert_eq!((no_unit.state.flash, actions.len()), (false, 0), "a camera without a flash unit drops the torch");
+    let (no_unit, actions) = drive(profile, flipped, &[CaptureEvent::Opened { zoom_min: 1.0, zoom_max: 8.0, facts: flash_unit(false) }]);
+    assert_eq!((no_unit.state.torch, actions.len()), (false, 0), "a camera without a flash unit drops the torch");
 }
 
 #[test]
@@ -283,7 +287,7 @@ fn runs_lens_front() -> CaptureRun {
 #[test]
 fn inv_capture_12_ready_needs_an_open_camera_and_a_running_preview() {
     let profile = photo_profile();
-    let open = CaptureEvent::Opened { has_flash: false, zoom_min: 1.0, zoom_max: 5.0, facts: CameraFacts::default() };
+    let open = CaptureEvent::Opened { zoom_min: 1.0, zoom_max: 5.0, facts: flash_unit(false) };
     let phases = |events: &[CaptureEvent]| phase(&drive(profile, capture_run(CameraLens::Back), events).0);
     assert_eq!(phases(&[CaptureEvent::DemandOn, open]), CameraPhase::Opening);
     assert_eq!(phases(&[CaptureEvent::DemandOn, CaptureEvent::Streaming { on: true }]), CameraPhase::Opening);
@@ -352,20 +356,20 @@ fn inv_capture_20_a_recording_runs_start_to_verdict_and_the_limit_ends_it_by_its
 #[test]
 fn inv_capture_05_the_flash_and_the_zoom_of_a_camera_follow_its_unit_and_its_range() {
     let profile = moment();
-    let (on, actions) = drive(profile, ready(profile), &[CaptureEvent::SetFlash { on: true }, CaptureEvent::SetFlash { on: true }]);
-    assert_eq!((on.state.flash, actions), (true, vec![CaptureAction::SetTorch { on: true }]));
-    let open = [CaptureEvent::DemandOn, CaptureEvent::Opened { has_flash: false, zoom_min: 1.0, zoom_max: 4.0, facts: CameraFacts::default() }, CaptureEvent::Streaming { on: true }, CaptureEvent::SetFlash { on: true }];
+    let (on, actions) = drive(profile, ready(profile), &[CaptureEvent::SetTorch { on: true }, CaptureEvent::SetTorch { on: true }]);
+    assert_eq!((on.state.torch, actions), (true, vec![CaptureAction::SetTorch { on: true }]));
+    let open = [CaptureEvent::DemandOn, CaptureEvent::Opened { zoom_min: 1.0, zoom_max: 4.0, facts: flash_unit(false) }, CaptureEvent::Streaming { on: true }, CaptureEvent::SetTorch { on: true }];
     let (without, actions) = drive(profile, capture_run(CameraLens::Back), &open);
-    assert_eq!((without.state.flash, actions.len()), (false, 1), "the Bind is the only action: no unit, no torch");
+    assert_eq!((without.state.torch, actions.len()), (false, 1), "the Bind is the only action: no unit, no torch");
     let (zoomed, actions) = drive(profile, ready(profile), &[CaptureEvent::ZoomBy { factor: 2.0 }, CaptureEvent::ZoomBy { factor: 100.0 }, CaptureEvent::ZoomBy { factor: 100.0 }]);
     assert_eq!((zoomed.state.zoom, actions), (15.0, vec![CaptureAction::SetZoom { ratio: 2.0 }, CaptureAction::SetZoom { ratio: 15.0 }]));
-    let wide = drive(profile, capture_run(CameraLens::Back), &[CaptureEvent::DemandOn, CaptureEvent::Opened { has_flash: false, zoom_min: 2.0, zoom_max: 6.0, facts: CameraFacts::default() }]).0;
+    let wide = drive(profile, capture_run(CameraLens::Back), &[CaptureEvent::DemandOn, CaptureEvent::Opened { zoom_min: 2.0, zoom_max: 6.0, facts: flash_unit(false) }]).0;
     assert_eq!((wide.state.zoom, wide.state.zoom_min, wide.state.zoom_max), (2.0, 2.0, 6.0), "the start zoom is inside the range");
 }
 
 #[test]
 fn inv_capture_05_start_zoom_resolves_on_each_open_and_sends_one_action() {
-    let open = |low: f32, high: f32| CaptureEvent::Opened { has_flash: true, zoom_min: low, zoom_max: high, facts: CameraFacts::default() };
+    let open = |low: f32, high: f32| CaptureEvent::Opened { zoom_min: low, zoom_max: high, facts: flash_unit(true) };
     let bind = CaptureAction::Bind { lens: CameraLens::Back };
     for base in [photo_profile(), moment()] {
         let with = |start_zoom: Option<StartZoom>| CaptureProfile { start_zoom, ..base };
@@ -399,7 +403,7 @@ fn inv_capture_05_start_zoom_resolves_on_each_open_and_sends_one_action() {
         assert_eq!((second.state.zoom, actions.last().copied()), (2.0, Some(CaptureAction::SetZoom { ratio: 2.0 })), "the ratio is clamped to the rebound range");
     }
     let torch = CaptureProfile { start_zoom: Some(StartZoom::Minimum), ..moment() };
-    let flashed = drive(torch, ready(torch), &[CaptureEvent::SetFlash { on: true }, CaptureEvent::SetLens { lens: CameraLens::Front }]).0;
+    let flashed = drive(torch, ready(torch), &[CaptureEvent::SetTorch { on: true }, CaptureEvent::SetLens { lens: CameraLens::Front }]).0;
     let (_, actions) = drive(torch, flashed, &[open(0.5, 8.0)]);
     assert_eq!(actions, vec![CaptureAction::SetTorch { on: true }, CaptureAction::SetZoom { ratio: 0.5 }], "the torch keeps its place before the zoom");
 }
@@ -589,7 +593,7 @@ fn inv_capture_35_every_take_ends_with_one_outcome_that_names_it() {
     let lost_take = third.state.take.expect("the third take has an id");
     let (lost, actions) = drive(profile, third, &[CaptureEvent::Fault { kind: FaultKind::Reset }]);
     assert_eq!((actions, phase(&lost), lost.state.take, lost.state.outcome), (vec![CaptureAction::Restart { lens: CameraLens::Back }], CameraPhase::Opening, Some(lost_take), Some(TakeOutcome::Lost { reason: CameraRefusal::Interrupted })), "a recoverable reset loses the take before the camera opens again");
-    let reopened = drive(profile, lost, &[CaptureEvent::Opened { has_flash: true, zoom_min: 1.0, zoom_max: 30.0, facts: CameraFacts::default() }, CaptureEvent::Streaming { on: true }]).0;
+    let reopened = drive(profile, lost, &[CaptureEvent::Opened { zoom_min: 1.0, zoom_max: 30.0, facts: flash_unit(true) }, CaptureEvent::Streaming { on: true }]).0;
     assert_eq!((phase(&reopened), reopened.state.take, reopened.state.outcome), (CameraPhase::Ready, Some(lost_take), Some(TakeOutcome::Lost { reason: CameraRefusal::Interrupted })), "the outcome survives the recovery");
     let (failed, _) = drive(profile, started(reopened), &[CaptureEvent::Fault { kind: FaultKind::Reset }]);
     assert_eq!((phase(&failed), failed.state.outcome), (CameraPhase::Failed, Some(TakeOutcome::Refused { reason: CameraRefusal::Busy })), "a reset past the recovery refuses the take with the fault");
@@ -649,7 +653,7 @@ fn inv_capture_43_random_lens_and_fault_sequences_bind_once_per_lens_change_out_
                 2 => CaptureEvent::SetLens { lens: CameraLens::Back },
                 3 => CaptureEvent::Fault { kind: FaultKind::Other },
                 4 => CaptureEvent::Fault { kind: FaultKind::Reset },
-                5 => CaptureEvent::Opened { has_flash: true, zoom_min: 1.0, zoom_max: 30.0, facts: CameraFacts::default() },
+                5 => CaptureEvent::Opened { zoom_min: 1.0, zoom_max: 30.0, facts: flash_unit(true) },
                 _ => CaptureEvent::Streaming { on: true },
             };
             let before = run;
@@ -706,7 +710,7 @@ fn inv_capture_53_a_delivered_clip_carries_the_lens_of_its_take() {
     ]);
     assert_eq!(actions, vec![CaptureAction::EndRecording { discard: false }, CaptureAction::ReadClip, CaptureAction::Deliver, CaptureAction::Bind { lens: CameraLens::Front }]);
     assert_eq!((after.state.lens, after.take_lens), (CameraLens::Front, CameraLens::Back), "the next session lens does not rewrite the lens of the delivered take");
-    let next = drive(profile, after, &[CaptureEvent::Opened { has_flash: true, zoom_min: 1.0, zoom_max: 30.0, facts: CameraFacts::default() }, CaptureEvent::Streaming { on: true }, CaptureEvent::AudioFlow { flowing: true }, CaptureEvent::Start]).0;
+    let next = drive(profile, after, &[CaptureEvent::Opened { zoom_min: 1.0, zoom_max: 30.0, facts: flash_unit(true) }, CaptureEvent::Streaming { on: true }, CaptureEvent::AudioFlow { flowing: true }, CaptureEvent::Start]).0;
     assert_eq!(next.take_lens, CameraLens::Front, "a new take takes the lens it starts on");
 }
 
@@ -733,12 +737,12 @@ fn inv_capture_55_torch_and_zoom_reach_the_platform_only_with_an_open_camera() {
     let opening = drive(profile, idle, &[CaptureEvent::DemandOn]).0;
     let failed = drive(profile, opening, &[CaptureEvent::Refuse { reason: CameraRefusal::NoCamera }]).0;
     for (name, run) in [("idle", idle), ("opening", opening), ("failed", failed)] {
-        let (after, actions) = drive(profile, run, &[CaptureEvent::SetFlash { on: true }, CaptureEvent::ZoomBy { factor: 2.0 }]);
+        let (after, actions) = drive(profile, run, &[CaptureEvent::SetTorch { on: true }, CaptureEvent::ZoomBy { factor: 2.0 }]);
         assert_eq!((actions.len(), after.state.zoom), (0, 1.0), "{name}: nothing is sent to a camera that is not bound");
     }
-    let (reopened, actions) = drive(profile, opening, &[CaptureEvent::SetFlash { on: true }, CaptureEvent::Opened { has_flash: true, zoom_min: 1.0, zoom_max: 8.0, facts: CameraFacts::default() }]);
-    assert_eq!((actions, reopened.state.flash), (vec![CaptureAction::SetTorch { on: true }], true), "the flash asked before the camera opened is applied when it opens");
-    let (_, actions) = drive(profile, ready(profile), &[CaptureEvent::SetFlash { on: true }, CaptureEvent::ZoomBy { factor: 2.0 }]);
+    let (reopened, actions) = drive(profile, opening, &[CaptureEvent::SetTorch { on: true }, CaptureEvent::Opened { zoom_min: 1.0, zoom_max: 8.0, facts: flash_unit(true) }]);
+    assert_eq!((actions, reopened.state.torch), (vec![CaptureAction::SetTorch { on: true }], true), "the flash asked before the camera opened is applied when it opens");
+    let (_, actions) = drive(profile, ready(profile), &[CaptureEvent::SetTorch { on: true }, CaptureEvent::ZoomBy { factor: 2.0 }]);
     assert_eq!(actions, vec![CaptureAction::SetTorch { on: true }, CaptureAction::SetZoom { ratio: 2.0 }]);
 }
 
@@ -758,7 +762,7 @@ fn model_event(dice: &mut crate::seeded::Dice) -> CaptureEvent {
     match dice.below(20) {
         0 => CaptureEvent::DemandOn,
         1 => CaptureEvent::DemandOff,
-        2 => CaptureEvent::Opened { has_flash: true, zoom_min: 1.0, zoom_max: 30.0, facts: CameraFacts::default() },
+        2 => CaptureEvent::Opened { zoom_min: 1.0, zoom_max: 30.0, facts: flash_unit(true) },
         3 => CaptureEvent::Streaming { on: dice.below(4) != 0 },
         4 => CaptureEvent::Fault { kind: if dice.below(2) == 0 { FaultKind::Reset } else { FaultKind::Other } },
         5 => CaptureEvent::Refuse { reason: CameraRefusal::NoCamera },
@@ -771,7 +775,7 @@ fn model_event(dice: &mut crate::seeded::Dice) -> CaptureEvent {
         13 => CaptureEvent::RecordFinished { end: [RecordEnd::Completed, RecordEnd::LimitReached, RecordEnd::Failed][dice.below(3) as usize] },
         14 => CaptureEvent::RecordSettled { duration_ms: if dice.below(4) == 0 { None } else { Some(dice.below(12_000) as u64) } },
         15 => CaptureEvent::SetLens { lens: if dice.below(2) == 0 { CameraLens::Front } else { CameraLens::Back } },
-        16 => CaptureEvent::SetFlash { on: dice.below(2) == 0 },
+        16 => CaptureEvent::SetTorch { on: dice.below(2) == 0 },
         17 => CaptureEvent::ZoomBy { factor: 1.5 },
         18 => CaptureEvent::CameraClosed,
         _ => CaptureEvent::LayerClosed,
@@ -799,7 +803,7 @@ fn inv_capture_05_zoom_to_is_absolute_clamped_and_ramped_by_the_platform() {
     assert_eq!((low.state.zoom, actions), (1.0, vec![CaptureAction::RampZoom { ratio: 1.0, ramp_ms: 300 }]), "the minimum of the range");
     let (high, actions) = drive(profile, three, &[to(100.0, 300)]);
     assert_eq!((high.state.zoom, actions), (15.0, vec![CaptureAction::RampZoom { ratio: 15.0, ramp_ms: 300 }]), "the ceiling of 15");
-    let wide = drive(profile, capture_run(CameraLens::Back), &[CaptureEvent::DemandOn, CaptureEvent::Opened { has_flash: false, zoom_min: 0.5, zoom_max: 6.0, facts: CameraFacts::default() }, CaptureEvent::Streaming { on: true }, CaptureEvent::AudioFlow { flowing: true }]).0;
+    let wide = drive(profile, capture_run(CameraLens::Back), &[CaptureEvent::DemandOn, CaptureEvent::Opened { zoom_min: 0.5, zoom_max: 6.0, facts: flash_unit(false) }, CaptureEvent::Streaming { on: true }, CaptureEvent::AudioFlow { flowing: true }]).0;
     let (wide, actions) = drive(profile, wide, &[to(2.0, 0), to(0.1, 0)]);
     assert_eq!((wide.state.zoom, actions), (0.5, vec![CaptureAction::SetZoom { ratio: 2.0 }, CaptureAction::SetZoom { ratio: 0.5 }]), "0.5 minimum of a wide lens");
 
@@ -975,7 +979,32 @@ fn inv_capture_94_single_modes_keep_their_commands_and_a_photo_video_torch_follo
     none_for(video, ready(video), CaptureEvent::Photo);
     none_for(still, ready(still), CaptureEvent::Start);
     let profile = photo_video();
-    assert_eq!(drive(profile, opened(profile), &[CaptureEvent::SetFlash { on: true }]).1, vec![CaptureAction::SetTorch { on: true }]);
+    assert_eq!(drive(profile, opened(profile), &[CaptureEvent::SetTorch { on: true }]).1, vec![CaptureAction::SetTorch { on: true }]);
+}
+
+#[test]
+fn inv_capture_96_torch_and_photo_flash_are_independent() {
+    let profile = photo_video();
+    let open = opened(profile);
+    let (auto, actions) = drive(profile, open, &[CaptureEvent::SetPhotoFlash { mode: PhotoFlash::Auto }]);
+    assert_eq!((auto.state.photo_flash, actions), (PhotoFlash::Auto, vec![]), "a photo flash sends no action");
+    let (lit, actions) = drive(profile, auto, &[CaptureEvent::SetTorch { on: true }]);
+    assert_eq!((lit.state.torch, lit.state.photo_flash, actions), (true, PhotoFlash::Auto, vec![CaptureAction::SetTorch { on: true }]));
+    let (dark, actions) = drive(profile, lit, &[CaptureEvent::SetTorch { on: false }]);
+    assert_eq!((dark.state.torch, dark.state.photo_flash, actions), (false, PhotoFlash::Auto, vec![CaptureAction::SetTorch { on: false }]));
+    let video = moment();
+    let (ignored, _) = drive(video, ready(video), &[CaptureEvent::SetPhotoFlash { mode: PhotoFlash::On }]);
+    assert_eq!(ignored.state.photo_flash, PhotoFlash::Off, "a video profile ignores the photo flash");
+    let front = drive(profile, lit, &[CaptureEvent::SetPhotoFlash { mode: PhotoFlash::On }, CaptureEvent::SetLens { lens: CameraLens::Front }]).0;
+    let (reopened, _) = drive(profile, front, &[CaptureEvent::Opened { zoom_min: 1.0, zoom_max: 8.0, facts: flash_unit(false) }]);
+    assert_eq!((reopened.state.photo_flash, reopened.state.torch), (PhotoFlash::Off, false), "a lens without units drops both");
+}
+
+#[test]
+fn inv_capture_96_photo_profile_torch_reaches_the_platform() {
+    let photo = photo_profile();
+    let (lit, actions) = drive(photo, ready(photo), &[CaptureEvent::SetTorch { on: true }]);
+    assert_eq!((lit.state.torch, actions), (true, vec![CaptureAction::SetTorch { on: true }]));
 }
 
 fn none_for(profile: CaptureProfile, run: CaptureRun, event: CaptureEvent) {
@@ -988,7 +1017,7 @@ fn measured() -> CameraFacts {
 }
 
 fn open_with(low: f32, high: f32, facts: CameraFacts) -> CaptureEvent {
-    CaptureEvent::Opened { has_flash: true, zoom_min: low, zoom_max: high, facts }
+    CaptureEvent::Opened { zoom_min: low, zoom_max: high, facts }
 }
 
 fn stops(facts: Option<CameraFacts>) -> [bool; 4] {
@@ -1001,7 +1030,7 @@ fn inv_capture_95_opened_and_streaming_in_either_order_make_ready_with_the_measu
     let profile = photo_video();
     assert_eq!(capture_run(CameraLens::Back).state.facts, None);
     let wide = measured();
-    for order in [[CaptureEvent::Opened { has_flash: true, zoom_min: 0.5, zoom_max: 8.0, facts: wide }, CaptureEvent::Streaming { on: true }], [CaptureEvent::Streaming { on: true }, CaptureEvent::Opened { has_flash: true, zoom_min: 0.5, zoom_max: 8.0, facts: wide }]] {
+    for order in [[CaptureEvent::Opened { zoom_min: 0.5, zoom_max: 8.0, facts: wide }, CaptureEvent::Streaming { on: true }], [CaptureEvent::Streaming { on: true }, CaptureEvent::Opened { zoom_min: 0.5, zoom_max: 8.0, facts: wide }]] {
         let (waiting, _) = drive(profile, capture_run(CameraLens::Back), &[CaptureEvent::DemandOn]);
         assert_eq!(waiting.state.facts, None, "unknown stays None before the open");
         let (run, _) = drive(profile, waiting, &order);
@@ -1081,7 +1110,7 @@ fn inv_capture_95_recording_takes_and_ticks_keep_the_facts() {
         CaptureEvent::Start,
         CaptureEvent::RecordStarted,
         CaptureEvent::Tick { recorded_ms: 400 },
-        CaptureEvent::SetFlash { on: true },
+        CaptureEvent::SetTorch { on: true },
         CaptureEvent::ZoomTo { factor: 2.0, ramp_ms: 100 },
         CaptureEvent::Stop,
         CaptureEvent::RecordFinished { end: RecordEnd::Completed },

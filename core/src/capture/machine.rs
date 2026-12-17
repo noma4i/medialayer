@@ -2,8 +2,8 @@ use statig::blocking::*;
 
 use super::profile::{CameraLens, CaptureMode, CaptureProfile, StartZoom};
 use super::refusal::CameraRefusal;
-use super::rules::{flash_plan, recovery_step, record_verdict, zoom_target, FaultKind, RecordEnd, RecordVerdict, RecoveryAction};
-use super::state::{CameraFacts, CameraPhase, CaptureAction, CaptureEvent, CaptureRun, CaptureStep, TakeOutcome};
+use super::rules::{flash_plan, photo_flash_plan, recovery_step, record_verdict, zoom_target, FaultKind, RecordEnd, RecordVerdict, RecoveryAction};
+use super::state::{CameraFacts, CameraPhase, CaptureAction, CaptureEvent, CaptureRun, CaptureStep, PhotoFlash, TakeOutcome};
 
 /// The facts with the stop flags core derives: back 0.5 needs the ultra-wide, back 1, 2 and 5 and front 1 and 2 need the stop inside the bounds. Supplied stop flags are overwritten.
 fn zoom_stops(facts: CameraFacts, lens: CameraLens, zoom_min: f32, zoom_max: f32) -> CameraFacts {
@@ -73,8 +73,8 @@ impl Capture {
     #[state(superstate = "active")]
     fn opening(event: &CaptureRunEvent, context: &mut CaptureRunInput) -> Outcome<State> {
         match event {
-            CaptureRunEvent::Input(CaptureEvent::Opened { has_flash, zoom_min, zoom_max, facts }) => {
-                context.opened(*has_flash, *zoom_min, *zoom_max, *facts);
+            CaptureRunEvent::Input(CaptureEvent::Opened { zoom_min, zoom_max, facts }) => {
+                context.opened(*zoom_min, *zoom_max, *facts);
                 if context.is_ready() { Transition(State::ready()) } else { Handled }
             }
             CaptureRunEvent::Input(CaptureEvent::Streaming { on }) => {
@@ -206,7 +206,8 @@ impl Capture {
             }
             CaptureRunEvent::Input(CaptureEvent::RecordFinished { end }) if context.recording_in_progress() => Transition(context.record_finished(*end)),
             CaptureRunEvent::Input(CaptureEvent::SetLens { lens }) if context.run.state.shooting => { context.defer_lens(*lens); Handled }
-            CaptureRunEvent::Input(CaptureEvent::SetFlash { on }) => { context.set_flash(*on); Handled }
+            CaptureRunEvent::Input(CaptureEvent::SetTorch { on }) => { context.set_torch(*on); Handled }
+            CaptureRunEvent::Input(CaptureEvent::SetPhotoFlash { mode }) => { context.set_photo_flash(*mode); Handled }
             _ => Handled,
         }
     }
@@ -217,7 +218,8 @@ impl CaptureRunInput {
 
     fn reset_session(&mut self) {
         let state = &mut self.run.state;
-        state.flash = false;
+        state.torch = false;
+        state.photo_flash = PhotoFlash::Off;
         state.zoom = 1.0;
         state.recorded_ms = 0;
         state.shooting = false;
@@ -246,9 +248,8 @@ impl CaptureRunInput {
         self.reset_session();
     }
 
-    fn opened(&mut self, has_flash: bool, zoom_min: f32, zoom_max: f32, facts: CameraFacts) {
+    fn opened(&mut self, zoom_min: f32, zoom_max: f32, facts: CameraFacts) {
         let state = &mut self.run.state;
-        state.has_flash = has_flash;
         state.zoom_min = zoom_min;
         state.zoom_max = zoom_max.min(15.0).max(zoom_min);
         let unity = 1.0_f32.clamp(state.zoom_min, state.zoom_max);
@@ -259,10 +260,11 @@ impl CaptureRunInput {
         };
         let first = !self.run.open;
         state.zoom = if first { target } else { state.zoom.clamp(state.zoom_min, state.zoom_max) };
-        state.flash = flash_plan(state.flash, has_flash);
+        state.torch = flash_plan(state.torch, facts.has_torch);
+        state.photo_flash = photo_flash_plan(state.photo_flash, facts.has_photo_flash);
         state.facts = Some(zoom_stops(facts, state.lens, state.zoom_min, state.zoom_max));
         self.run.open = true;
-        if self.run.state.flash && self.profile.is_video() { self.actions.push(CaptureAction::SetTorch { on: true }); }
+        if self.run.state.torch { self.actions.push(CaptureAction::SetTorch { on: true }); }
         if first && target != unity { self.actions.push(CaptureAction::SetZoom { ratio: target }); }
     }
 
@@ -374,7 +376,7 @@ impl CaptureRunInput {
         self.run.state.lens = lens;
         self.run.open = false;
         self.run.streaming = false;
-        if self.profile.mode == CaptureMode::Photo { self.run.state.flash = false; }
+        if self.profile.mode == CaptureMode::Photo { self.run.state.torch = false; }
         self.actions.push(CaptureAction::Bind { lens });
     }
 
@@ -386,11 +388,18 @@ impl CaptureRunInput {
         else { Handled }
     }
 
-    fn set_flash(&mut self, on: bool) {
-        let enabled = if self.run.open { flash_plan(on, self.run.state.has_flash) } else { on };
-        if enabled == self.run.state.flash { return; }
-        self.run.state.flash = enabled;
-        if self.run.open && self.profile.is_video() { self.actions.push(CaptureAction::SetTorch { on: enabled }); }
+    fn set_torch(&mut self, on: bool) {
+        let has_unit = self.run.state.facts.is_some_and(|facts| facts.has_torch);
+        let enabled = if self.run.open { flash_plan(on, has_unit) } else { on };
+        if enabled == self.run.state.torch { return; }
+        self.run.state.torch = enabled;
+        if self.run.open { self.actions.push(CaptureAction::SetTorch { on: enabled }); }
+    }
+
+    fn set_photo_flash(&mut self, mode: PhotoFlash) {
+        if !matches!(self.profile.mode, CaptureMode::Photo | CaptureMode::PhotoVideo) { return; }
+        let has_unit = self.run.state.facts.is_some_and(|facts| facts.has_photo_flash);
+        self.run.state.photo_flash = if self.run.open { photo_flash_plan(mode, has_unit) } else { mode };
     }
 
     fn zoom_by(&mut self, factor: f32) {

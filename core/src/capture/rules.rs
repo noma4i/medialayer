@@ -1,3 +1,5 @@
+use super::state::PhotoFlash;
+
 const ZOOM_CEILING: f32 = 15.0;
 const TICK_MS: u64 = 100;
 /// How far the video may run ahead of the written sound before the microphone counts as lost. Owner number: 1000 ms.
@@ -46,6 +48,12 @@ pub fn zoom_target(current: f32, factor: f32, min: f32, max: f32) -> f32 {
 #[uniffi::export]
 pub fn flash_plan(requested: bool, has_unit: bool) -> bool {
     requested && has_unit
+}
+
+/// The photo flash is what was asked for only when the camera has a flash unit, else `Off`.
+#[uniffi::export]
+pub fn photo_flash_plan(requested: PhotoFlash, has_unit: bool) -> PhotoFlash {
+    if has_unit { requested } else { PhotoFlash::Off }
 }
 
 /// The verdict of a finished recording. Closed or thrown away is `Skip`, a recording that never started is `CameraNotReady`, a failed end or a missing length is `Failed`,
