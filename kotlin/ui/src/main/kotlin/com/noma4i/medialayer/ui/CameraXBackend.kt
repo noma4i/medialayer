@@ -17,6 +17,7 @@ import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraState
 import androidx.camera.core.DynamicRange
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
@@ -459,6 +460,38 @@ internal class CameraXBackend(private val context: Context) : CaptureBackend {
       if (!live(generation, bound)) return@addListener
       try { future.get(); done(null) } catch (error: Exception) { done(error.cause ?: error) }
     }, main)
+  }
+
+  /** The number of the latest focus request; Main only. A newer focus or a release retires an older one. */
+  private var focusRequest = 0L
+
+  /** The point is mapped by the preview view, which accounts for the crop, the rotation and the mirror. A locked focus does not cancel itself. */
+  override fun focus(id: ULong, point: PreviewPoint, lock: Boolean, done: (Boolean) -> Unit) {
+    val generation = session.get()
+    main.execute {
+      if (generation != session.get()) return@execute
+      val request = ++focusRequest
+      val bound = camera
+      val host = view
+      if (bound == null || host == null || host.width == 0 || host.height == 0) return@execute done(false)
+      val metering = host.meteringPointFactory.createPoint(point.x * host.width, point.y * host.height)
+      val action = FocusMeteringAction.Builder(metering, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
+      if (lock) action.disableAutoCancel()
+      val future = bound.cameraControl.startFocusAndMetering(action.build())
+      future.addListener({
+        if (!live(generation, bound) || request != focusRequest) return@addListener
+        try { done(future.get().isFocusSuccessful) } catch (error: Exception) { done(false) }
+      }, main)
+    }
+  }
+
+  override fun releaseFocus() {
+    val generation = session.get()
+    main.execute {
+      if (generation != session.get()) return@execute
+      focusRequest++
+      camera?.cameraControl?.cancelFocusAndMetering()
+    }
   }
 
   /** Steps the zoom in log space on the display frames; only the exact end reports to [done]. */

@@ -242,6 +242,12 @@ class MediaCamera internal constructor(
   /** Zooms to [factor] in the units of the main lens, over about [rampMs] milliseconds. A newer zoom request, a pinch or the release replaces a ramp. A nonpositive or non-finite factor does nothing. */
   fun setZoom(factor: Double, rampMs: UInt = 0u) = post(CaptureEvent.ZoomTo(factor.toFloat(), rampMs))
 
+  /** Focuses and meters at [point], normalized to the visible preview (0..1, origin top left). [lock] holds the focus only when `state.facts.canLockFocus` is true. */
+  fun focus(point: PreviewPoint, lock: Boolean = false) = post(CaptureEvent.Focus(point, lock))
+
+  /** Returns focus and exposure to the continuous mode and clears `state.focus`. */
+  fun releaseFocus() = post(CaptureEvent.ReleaseFocus)
+
   /**
    * Gives the frames of the preview to [analyzer], at most [maxPerSecond] a second, for the search of a face. The analyzer closes the image.
    * The camera holds no analysis use case while nobody listens.
@@ -533,6 +539,8 @@ class MediaCamera internal constructor(
         val generation = ++zoomGeneration
         backend.rampZoom(action.ratio, action.rampMs) { failure -> refused("zoom", failure, { generation == zoomGeneration }) { run = run.copy(state = run.state.copy(zoom = before.zoom)) } }
       }
+      is CaptureAction.Focus -> backend.focus(action.id, action.point, action.lock) { ok -> post(CaptureEvent.FocusDone(action.id, ok)) }
+      CaptureAction.ReleaseFocus -> backend.releaseFocus()
     }
   }
 

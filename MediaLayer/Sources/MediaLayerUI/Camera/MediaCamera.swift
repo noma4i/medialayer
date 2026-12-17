@@ -290,6 +290,16 @@ public final class MediaCamera: @unchecked Sendable {
     post(.zoomTo(factor: Float(factor), rampMs: rampMs))
   }
 
+  /// Focuses and meters at `point`, normalized to the visible preview (0...1, origin top left). `lock` holds the focus only when `state.facts.canLockFocus` is true.
+  public func focus(at point: PreviewPoint, lock: Bool = false) {
+    post(.focus(point: point, lock: lock))
+  }
+
+  /// Returns focus and exposure to the continuous mode at the center and clears `state.focus`.
+  public func releaseFocus() {
+    post(.releaseFocus)
+  }
+
   /// Gives the frames of the preview to `handler`, at most `maxPerSecond` a second, for the search of a face. The camera holds no frame output while nobody listens.
   public func observeFrames(maxPerSecond: Double, _ handler: @escaping @Sendable (CameraFrame) -> Void) -> CameraFrameObservation {
     let id = UUID()
@@ -501,6 +511,10 @@ public final class MediaCamera: @unchecked Sendable {
         Media.recordNativeFailure(error, source: .camera)
         run.state.zoom = before.zoom
       }
+    case let .focus(id, point, lock):
+      backend.focus(id: id, point: point, lock: lock) { [weak self] ok in self?.post(.focusDone(id: id, ok: ok)) }
+    case .releaseFocus:
+      backend.releaseFocus()
     }
   }
 

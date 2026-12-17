@@ -12,6 +12,7 @@ import com.noma4i.medialayer.ImageFormat
 import com.noma4i.medialayer.MediaInfo
 import com.noma4i.medialayer.PhotoFlash
 import com.noma4i.medialayer.PixelSize
+import com.noma4i.medialayer.PreviewPoint
 import com.noma4i.medialayer.captureFileName
 import com.noma4i.medialayer.isCaptureOrphan
 import java.io.File
@@ -73,6 +74,15 @@ internal interface CaptureBackend {
 
   /** Moves the zoom to [ratio] in about [rampMs]. A later zoom request, a rebind or an unbind retires the ramp and its [done] never comes. */
   fun rampZoom(ratio: Float, rampMs: UInt, done: (Throwable?) -> Unit)
+
+  /**
+   * Focuses and meters at [point], normalized to the visible preview. [done] gets true once the focus settled and false when it failed or the point cannot be set.
+   * A newer focus, [releaseFocus], a rebind or an unbind retires the request and its [done] never comes.
+   */
+  fun focus(id: ULong, point: PreviewPoint, lock: Boolean, done: (Boolean) -> Unit)
+
+  /** Returns focus and exposure to the continuous mode. */
+  fun releaseFocus()
 
   fun setFrameTap(analyzer: ImageAnalysis.Analyzer?)
 

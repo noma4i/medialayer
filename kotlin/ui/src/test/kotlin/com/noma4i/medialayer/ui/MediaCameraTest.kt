@@ -34,6 +34,7 @@ import com.noma4i.medialayer.ImageSize
 import com.noma4i.medialayer.MediaException
 import com.noma4i.medialayer.PhotoFlash
 import com.noma4i.medialayer.PixelSize
+import com.noma4i.medialayer.PreviewPoint
 import com.noma4i.medialayer.RecordEnd
 import com.noma4i.medialayer.VideoStabilization
 import com.noma4i.medialayer.TakeOutcome
@@ -244,6 +245,16 @@ private class FakeBackend : CaptureBackend {
     heldControls.add(ratio to done)
     note("zoom $ratio")
   }
+
+  /** The hardware settles the focus of a request when the test completes its held [done]. */
+  val heldFocus = CopyOnWriteArrayList<(Boolean) -> Unit>()
+
+  override fun focus(id: ULong, point: PreviewPoint, lock: Boolean, done: (Boolean) -> Unit) {
+    heldFocus.add(done)
+    note("focus $id lock=$lock")
+  }
+
+  override fun releaseFocus() = note("release focus")
 
   override fun setFrameTap(analyzer: ImageAnalysis.Analyzer?) {
     tap = analyzer
@@ -1054,6 +1065,48 @@ class MediaCameraTest {
     ready(plain)
     assertEquals(1f, plain.camera.state.value.zoom)
     assertEquals(emptyList<String>(), plain.backend.log.filter { it.startsWith("zoom") })
+  }
+
+  @Test
+  fun inv_capture_97_focus_reaches_the_backend_and_its_result_the_state() {
+    val rig = rig(moment) { backend, _ -> backend.facts = backend.facts.copy(canLockFocus = true) }
+    try {
+      ready(rig)
+      rig.camera.focus(PreviewPoint(0.25f, 0.75f), lock = true)
+      eventually("focus 1 reached the backend") { rig.backend.count("focus 1 lock=true") == 1 }
+      val first = checkNotNull(rig.camera.state.value.focus)
+      assertEquals(listOf<Any>(1uL, 0.25f, 0.75f, true, false), listOf(first.id, first.point.x, first.point.y, first.locked, first.done))
+      rig.backend.heldFocus[0](true)
+      eventually("focus 1 is done") { rig.camera.state.value.focus?.done == true }
+
+      rig.camera.focus(PreviewPoint(0.5f, 0.5f))
+      eventually("focus 2 reached the backend") { rig.backend.count("focus 2 lock=false") == 1 }
+      val second = checkNotNull(rig.camera.state.value.focus)
+      assertEquals(listOf<Any>(2uL, false, false), listOf(second.id, second.locked, second.done))
+      rig.backend.heldFocus[0](true)
+      rig.camera.zoomBy(2.0) // runs on the camera queue after the stale result
+      eventually("the stale result was processed") { rig.camera.state.value.zoom == 2f }
+      val still = checkNotNull(rig.camera.state.value.focus)
+      assertEquals(listOf<Any>(2uL, false), listOf(still.id, still.done))
+      rig.camera.releaseFocus()
+      eventually("the focus is released") { rig.camera.state.value.focus == null }
+      assertEquals(1, rig.backend.count("release focus"))
+    } finally {
+      rig.camera.close()
+    }
+  }
+
+  @Test
+  fun inv_capture_97_focus_without_lock_support_is_never_locked() {
+    val rig = rig(moment) { backend, _ -> backend.facts = backend.facts.copy(canLockFocus = false) }
+    try {
+      ready(rig)
+      rig.camera.focus(PreviewPoint(0.25f, 0.75f), lock = true)
+      eventually("focus 1 reached the backend") { rig.backend.count("focus 1 lock=false") == 1 }
+      assertEquals(false, rig.camera.state.value.focus?.locked)
+    } finally {
+      rig.camera.close()
+    }
   }
 
   @Test

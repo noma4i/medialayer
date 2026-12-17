@@ -138,6 +138,17 @@ private final class FakeBackend: CaptureBackend, @unchecked Sendable {
     note("ramp \(ratio) \(rampMs)")
     if let commandFailure { throw commandFailure }
   }
+  private var heldFocus: [@Sendable (Bool) -> Void] = []
+  func focus(id: UInt64, point: PreviewPoint, lock: Bool, done: @escaping @Sendable (Bool) -> Void) {
+    self.lock.withLock { heldFocus.append(done) }
+    note("focus \(id) lock=\(lock)")
+  }
+  func releaseFocus() { note("release focus") }
+  /// The hardware settles the focus of the `index`th request now.
+  func finishFocus(_ index: Int, ok: Bool) {
+    let held = lock.withLock { heldFocus[index] }
+    held(ok)
+  }
   func setFrameTap(_ tap: (@Sendable (CVPixelBuffer, UInt64) -> Void)?) { lock.withLock { self.tap = tap }; TestSignal.shared.fire() }
 }
 
@@ -1537,6 +1548,42 @@ struct MediaCameraTests {
     rig.camera.zoom(by: 0.5)
     await eventually("the barrier pinch") { rig.camera.state.zoom == 3 }
     #expect(rig.backend.log.filter { $0.hasPrefix("zoom") || $0.hasPrefix("ramp") } == ["zoom 2.0", "ramp 3.0 200", "zoom 6.0", "zoom 3.0"])
+  }
+
+  @Test
+  func inv_capture_97_focus_reaches_the_backend_and_its_result_the_state() async throws {
+    let rig = try makeRig(.moment) { backend, _ in backend.facts.canLockFocus = true }
+    defer { rig.camera.detachPreview() }
+    await ready(rig)
+    rig.camera.focus(at: PreviewPoint(x: 0.25, y: 0.75), lock: true)
+    await eventually("focus 1 reached the backend") { rig.backend.count("focus 1 lock=true") == 1 }
+    let first = try #require(rig.camera.state.focus)
+    #expect((first.id, first.point.x, first.point.y, first.locked, first.done) == (1, 0.25, 0.75, true, false))
+    rig.backend.finishFocus(0, ok: true)
+    await eventually("focus 1 is done") { rig.camera.state.focus?.done == true }
+
+    rig.camera.focus(at: PreviewPoint(x: 0.5, y: 0.5))
+    await eventually("focus 2 reached the backend") { rig.backend.count("focus 2 lock=false") == 1 }
+    let second = try #require(rig.camera.state.focus)
+    #expect((second.id, second.locked, second.done) == (2, false, false))
+    rig.backend.finishFocus(0, ok: true)
+    rig.camera.zoom(by: 2) // runs on the camera queue after the stale result
+    await eventually("the stale result was processed") { rig.camera.state.zoom == 2 }
+    let stillSecond = try #require(rig.camera.state.focus)
+    #expect((stillSecond.id, stillSecond.done) == (2, false))
+    rig.camera.releaseFocus()
+    await eventually("the focus is released") { rig.camera.state.focus == nil }
+    #expect(rig.backend.count("release focus") == 1)
+  }
+
+  @Test
+  func inv_capture_97_focus_without_lock_support_is_never_locked() async throws {
+    let rig = try makeRig(.moment) { backend, _ in backend.facts.canLockFocus = false }
+    defer { rig.camera.detachPreview() }
+    await ready(rig)
+    rig.camera.focus(at: PreviewPoint(x: 0.25, y: 0.75), lock: true)
+    await eventually("focus 1 reached the backend") { rig.backend.count("focus 1 lock=false") == 1 }
+    #expect(rig.camera.state.focus?.locked == false)
   }
 
   @Test

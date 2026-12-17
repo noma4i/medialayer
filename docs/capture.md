@@ -41,6 +41,8 @@ struct MomentCamera: View {
 `camera.state` and `camera.states` give the phase (`idle`, `opening`, `ready`, `recording`, `stopping`, `failed`, `closed`), the length of the recording, torch, photo flash, zoom, the side, the last refusal, the number of the take and its outcome.
 `WithMediaCameraState(camera:)` follows it in a view. `takePhoto()` gives `CapturedPhoto`, `stopRecording()` gives `CapturedClip`, `cancelRecording()`, `setLens(_:)`, `setTorch(_:)`, `setPhotoFlash(_:)` and `zoom(by:)` complete the commands. The photo flash (`off`, `on`, `auto`) is read at the take.
 A command that does not fit the phase is ignored and `state` shows it.
+Swift `focus(at:lock:)` takes a `PreviewPoint` normalized to the visible preview, locks the focus only when `facts.canLockFocus` is true, and `releaseFocus()` returns focus and exposure to the continuous mode; `state.focus` shows the request and its result.
+Kotlin `focus(point, lock)` takes a `PreviewPoint` normalized to the visible preview, locks the focus only when `facts.canLockFocus` is true, and `releaseFocus()` returns focus and exposure to the continuous mode; `state.focus` shows the request and its result.
 
 ## Kotlin
 

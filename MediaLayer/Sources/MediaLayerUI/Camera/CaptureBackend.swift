@@ -49,6 +49,10 @@ protocol CaptureBackend: AnyObject, Sendable {
   func setZoom(_ ratio: Float) throws
   /// Moves the zoom to `ratio` in about `rampMs`; a later `setZoom` or ramp replaces it.
   func rampZoom(_ ratio: Float, rampMs: UInt32) throws
+  /// Focuses and meters at `point`, normalized to the visible preview. `done` gets true once the focus settled, false when the point cannot be set. A newer focus, `releaseFocus`, a rebind or an unbind replaces the request without a `done`.
+  func focus(id: UInt64, point: PreviewPoint, lock: Bool, done: @escaping @Sendable (Bool) -> Void)
+  /// Returns focus and exposure to the continuous mode at the center.
+  func releaseFocus()
   func setFrameTap(_ tap: (@Sendable (CVPixelBuffer, UInt64) -> Void)?)
 }
 

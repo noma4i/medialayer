@@ -191,6 +191,9 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
   private var previewMirrored = false
   private var previewLens: CameraLens = .back
   private var previewMirrorFrontVideo = false
+  /// The one observation of the focus in flight and the number of the latest focus request; session queue only.
+  private var focusWatch: NSKeyValueObservation?
+  private var focusRequest: UInt64 = 0
 
   private let centerStage: CenterStageControl
   /// The request of the current bind, touched only on the session queue.
@@ -290,6 +293,7 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
 
   private func configure(lens: CameraLens, profile: CaptureProfile) {
     cancelRamp()
+    supersedeFocus()
     releaseCenterStage()
     let plan = CaptureOutputPlan(profile: profile)
     guard authorized(.video), !plan.microphoneAtBind || authorized(.audio) else { return emit(.refuse(reason: .permissionDenied)) }
@@ -503,6 +507,7 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
     queue.async {
       if self.movieOutput?.isRecording == true { self.movieOutput?.stopRecording() }
       self.cancelRamp()
+      self.supersedeFocus()
       self.session.stopRunning()
       self.session.beginConfiguration()
       self.session.inputs.forEach(self.session.removeInput)
@@ -699,6 +704,68 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
     camera.cancelVideoZoomRamp()
   }
 
+  /// Ends the watch of the focus in flight and numbers the next request, so a hop that started earlier finds itself stale. Session queue only.
+  @discardableResult
+  private func supersedeFocus() -> UInt64 {
+    focusWatch?.invalidate()
+    focusWatch = nil
+    focusRequest &+= 1
+    return focusRequest
+  }
+
+  /// The point is mapped on Main by the first live preview layer, which accounts for the aspect fill crop, the rotation and the mirror. The device is written on the session queue, only if the same device is still bound and no newer request came.
+  func focus(id: UInt64, point: PreviewPoint, lock: Bool, done: @escaping @Sendable (Bool) -> Void) {
+    queue.async {
+      let request = self.supersedeFocus()
+      guard let camera = self.camera, let preview = self.previews.values.first(where: { $0.layer != nil }) else { return done(false) }
+      DispatchQueue.main.async {
+        guard let layer = preview.layer, layer.bounds.width > 0, layer.bounds.height > 0 else { return done(false) }
+        let size = layer.bounds.size
+        let devicePoint = layer.captureDevicePointConverted(fromLayerPoint: CGPoint(x: CGFloat(point.x) * size.width, y: CGFloat(point.y) * size.height))
+        self.queue.async { self.applyFocus(camera, at: devicePoint, lock: lock, request: request, done: done) }
+      }
+    }
+  }
+
+  private func applyFocus(_ camera: AVCaptureDevice, at point: CGPoint, lock: Bool, request: UInt64, done: @escaping @Sendable (Bool) -> Void) {
+    guard self.camera === camera, request == focusRequest else { return }
+    guard camera.isFocusPointOfInterestSupported else { return done(false) }
+    do { try camera.lockForConfiguration() } catch {
+      Media.recordNativeFailure(error, source: .camera)
+      return done(false)
+    }
+    focusWatch = camera.observe(\.isAdjustingFocus, options: [.new]) { [weak self] _, change in
+      guard change.newValue == false else { return }
+      self?.queue.async {
+        guard let self, request == self.focusRequest, self.focusWatch != nil else { return }
+        self.focusWatch?.invalidate()
+        self.focusWatch = nil
+        done(true)
+      }
+    }
+    camera.focusPointOfInterest = point
+    let mode: AVCaptureDevice.FocusMode = lock ? .autoFocus : .continuousAutoFocus
+    if camera.isFocusModeSupported(mode) { camera.focusMode = mode }
+    if camera.isExposurePointOfInterestSupported {
+      camera.exposurePointOfInterest = point
+      if camera.isExposureModeSupported(.continuousAutoExposure) { camera.exposureMode = .continuousAutoExposure }
+    }
+    camera.unlockForConfiguration()
+  }
+
+  func releaseFocus() {
+    queue.async {
+      self.supersedeFocus()
+      guard let camera = self.camera else { return }
+      do { try camera.lockForConfiguration() } catch { return Media.recordNativeFailure(error, source: .camera) }
+      defer { camera.unlockForConfiguration() }
+      let center = CGPoint(x: 0.5, y: 0.5)
+      if camera.isFocusPointOfInterestSupported { camera.focusPointOfInterest = center }
+      if camera.isExposurePointOfInterestSupported { camera.exposurePointOfInterest = center }
+      if camera.isFocusModeSupported(.continuousAutoFocus) { camera.focusMode = .continuousAutoFocus }
+    }
+  }
+
   func setFrameTap(_ tap: (@Sendable (CVPixelBuffer, UInt64) -> Void)?) {
     lock.withLock { self.tap = tap }
     queue.async { self.installFrameOutput() }
@@ -734,7 +801,7 @@ extension AVCaptureBackend: AVCaptureVideoDataOutputSampleBufferDelegate {
   }
 }
 
-private struct WeakPreview {
+private struct WeakPreview: @unchecked Sendable {
   weak var layer: AVCaptureVideoPreviewLayer?
 
   init(_ layer: AVCaptureVideoPreviewLayer) {
