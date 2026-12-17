@@ -120,6 +120,8 @@ private class FakeBackend : CaptureBackend {
   @Volatile var photoFails = false
   @Volatile var photoGate: java.util.concurrent.CountDownLatch? = null
   @Volatile var hasFlash = true
+  /** The lowest zoom ratio the fake device reports when it opens. */
+  @Volatile var zoomMinimum = 1f
   @Volatile var recordedProfile: CaptureProfile? = null
   @Volatile var torchFailure: Exception? = null
   @Volatile var zoomFailure: Exception? = null
@@ -154,7 +156,7 @@ private class FakeBackend : CaptureBackend {
 
   override fun bind(lens: CameraLens, profile: CaptureProfile) {
     note("bind $lens")
-    emit(CaptureEvent.Opened(hasFlash, 1f, 20f))
+    emit(CaptureEvent.Opened(hasFlash, zoomMinimum, 20f))
     emit(CaptureEvent.Streaming(true))
   }
 
@@ -953,6 +955,23 @@ class MediaCameraTest {
       ), withTimeout(5_000) { failures.await() })
       assertEquals(false to 1f, rig.camera.state.value.flash to rig.camera.state.value.zoom)
     }
+  }
+
+  @Test
+  fun inv_capture_05_start_zoom_reaches_the_bound_camera() {
+    val low = rig(moment.copy(startZoom = com.noma4i.medialayer.StartZoom.Minimum)) { backend, _ -> backend.zoomMinimum = 0.5f }
+    ready(low)
+    eventually("the start zoom is applied") { low.camera.state.value.zoom == 0.5f }
+    assertEquals(1, low.backend.count("zoom 0.5"))
+    low.camera.zoomBy(2.0)
+    eventually("the pinch is applied") { low.camera.state.value.zoom == 1f }
+    assertEquals(1, low.backend.count("zoom 1.0"))
+    assertEquals(1, low.backend.count("zoom 0.5"))
+
+    val plain = rig(moment) { backend, _ -> backend.zoomMinimum = 0.5f }
+    ready(plain)
+    assertEquals(1f, plain.camera.state.value.zoom)
+    assertEquals(emptyList<String>(), plain.backend.log.filter { it.startsWith("zoom") })
   }
 
   @Test

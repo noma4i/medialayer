@@ -30,6 +30,8 @@ private final class FakeBackend: CaptureBackend, @unchecked Sendable {
   private(set) var recordedProfile: CaptureProfile?
   var answer = Answer.opens
   var hasFlash = true
+  /// The lowest zoom ratio the fake device reports when it opens.
+  var zoomMinimum: Float = 1
   var photoFails = false
   /// The preview microphone sensor hears sound once bound, as AVCaptureBackend reports from audio buffers; a test sends silence itself.
   var soundOnBind = true
@@ -54,7 +56,7 @@ private final class FakeBackend: CaptureBackend, @unchecked Sendable {
     note("bind \(lens)")
     switch answer {
     case .opens:
-      emit(.opened(hasFlash: hasFlash, zoomMin: 1, zoomMax: 20))
+      emit(.opened(hasFlash: hasFlash, zoomMin: zoomMinimum, zoomMax: 20))
       emit(.streaming(on: true))
       if profile.audio && lock.withLock({ soundOnBind }) { emit(.microphoneFlow(true)) }
     case let .refuses(reason): emit(.refuse(reason: reason))
@@ -1215,6 +1217,25 @@ struct MediaCameraTests {
     let failure = try #require(failures.values.first { $0.source == .camera })
     #expect((failure.domain, failure.code) == (AVFoundationErrorDomain, -11852))
     #expect((rig.camera.state.flash, rig.camera.state.zoom) == (false, 1), "\(command)")
+  }
+
+  @Test
+  func inv_capture_05_start_zoom_reaches_the_bound_camera() async throws {
+    var minimum = captureProfile(kind: .moment)
+    minimum.startZoom = .minimum
+    let low = try makeRig(minimum) { backend, _ in backend.zoomMinimum = 0.5 }
+    await ready(low)
+    await eventually("the start zoom is applied") { low.camera.state.zoom == 0.5 }
+    #expect(low.backend.count("zoom 0.5") == 1)
+    low.camera.zoom(by: 2)
+    await eventually("the pinch is applied") { low.camera.state.zoom == 1 }
+    #expect(low.backend.count("zoom 1.0") == 1)
+    #expect(low.backend.count("zoom 0.5") == 1)
+
+    let plain = try makeRig(.moment) { backend, _ in backend.zoomMinimum = 0.5 }
+    await ready(plain)
+    #expect(plain.camera.state.zoom == 1)
+    #expect(plain.backend.log.filter { $0.hasPrefix("zoom") }.isEmpty)
   }
 }
 
