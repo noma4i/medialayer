@@ -264,7 +264,8 @@ struct MediaPreparerTests {
     preparer.cancel(attemptId: 7)
     let outcome = await work.value
     #expect(outcome == .cancelled)
-    #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted() == ["long.mp4"])
+    let left = try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted()
+    #expect(left == ["long.mp4"], "files left after cancel: \(left)")
   }
 
   @Test(.timeLimit(.minutes(1)))
