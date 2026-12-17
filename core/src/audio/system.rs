@@ -6,7 +6,7 @@ pub(super) enum System { Free, Interrupted, FocusLost, Transient, Ducked, WaitFo
 
 pub(super) enum SystemEvent {
     Audible(bool), Capture, NewDemand, CallSystemActivated, AppliedFailed, InterruptionBegan,
-    InterruptionEnded(bool), ResumptionRecommendation(bool), Focus(FocusChange), FocusRequest(FocusAnswer), MediaReset, Foreground(bool),
+    InterruptionEnded(bool), ResumptionRecommendation(bool), Focus(FocusChange), FocusRequest(FocusAnswer), MediaReset, Foreground(bool), Recheck,
 }
 
 #[derive(Default)]
@@ -23,6 +23,7 @@ impl SystemMachine {
     fn interrupted(context: &mut Exit, event: &SystemEvent) -> Outcome<State> {
         match event {
             SystemEvent::Foreground(true) | SystemEvent::Audible(true) => { context.resume = Some(false); Transition(State::free()) }
+            SystemEvent::Recheck => Transition(State::free()),
             _ => Super,
         }
     }

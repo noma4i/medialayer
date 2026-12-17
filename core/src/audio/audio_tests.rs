@@ -183,10 +183,119 @@ fn inv_audio_14_an_interruption_without_an_end_is_left_by_the_return_to_the_fore
     let mut world = World::playing();
     assert_eq!(world.send(I::InterruptionBegan), vec![A::PauseAll { reason: PauseReason::Interrupted }, available(MicrophoneAvailability::OtherApp)]);
     assert_eq!(world.send(I::Audible { slot: 0, on: false }), vec![]);
-    assert_eq!(world.send(I::Capture { id: 1, kind: RecordingKind::Voice }), vec![A::Refuse { id: 1, reason: RecordingRefusal::Interrupted }]);
     assert_eq!(world.send(I::Foreground { on: false }), vec![]);
+    assert_eq!(world.send(I::Capture { id: 1, kind: RecordingKind::Voice }), vec![A::Refuse { id: 1, reason: RecordingRefusal::Interrupted }], "a capture in the background is refused");
     assert_eq!(world.send(I::Foreground { on: true }), vec![A::ForgetPaused, available(MicrophoneAvailability::Available)]);
     assert_eq!(world.settle(I::Capture { id: 2, kind: RecordingKind::Voice }), vec![A::PauseAll { reason: PauseReason::Capture }, apply(SessionWant::Recording { kind: RecordingKind::Voice }), A::Admit { id: 2 }]);
+}
+
+fn interrupted_world() -> World {
+    let mut world = World::playing();
+    world.send(I::InterruptionBegan);
+    world.send(I::Audible { slot: 0, on: false });
+    world
+}
+
+const VOICE: SessionWant = SessionWant::Recording { kind: RecordingKind::Voice };
+
+#[test]
+fn inv_audio_14_recheck_a_foreground_capture_asks_the_os_and_leaves_the_interruption_on_success() {
+    let mut world = interrupted_world();
+    let asked = world.raw(I::Capture { id: 1, kind: RecordingKind::Voice });
+    let generation = world.owner.inflight().expect("one recording request is in flight");
+    assert_eq!(plain(asked), vec![A::PauseAll { reason: PauseReason::Capture }, apply(VOICE)], "one active Apply and no Admit before the activation");
+    assert_eq!(world.owner.system(), System::Interrupted);
+    assert_eq!(world.raw(I::Applied { generation, result: AppliedResult::Ok }), vec![A::Admit { id: 1 }, available(MicrophoneAvailability::Available)], "the matching success admits once and resumes nothing");
+    assert_eq!(world.owner.system(), System::Free);
+    assert_eq!(world.raw(I::Applied { generation, result: AppliedResult::Ok }), vec![], "the same reply twice admits nothing");
+}
+
+#[test]
+fn inv_audio_14_recheck_a_denial_refuses_interrupted_and_only_a_new_capture_asks_again() {
+    let mut world = interrupted_world();
+    world.raw(I::Capture { id: 1, kind: RecordingKind::Voice });
+    let first = world.owner.inflight().unwrap();
+    assert_eq!(plain(world.raw(I::Applied { generation: first, result: AppliedResult::Failed { code: 1 } })), vec![A::Refuse { id: 1, reason: RecordingRefusal::Interrupted }, A::ForgetPaused, DEACTIVATE], "the denial refuses and releases through the session");
+    assert_eq!(world.owner.system(), System::Interrupted, "a denial keeps the interruption");
+    let release = world.owner.inflight().unwrap();
+    assert_eq!(world.raw(I::Applied { generation: release, result: AppliedResult::Ok }), vec![], "the release reply asks nothing");
+    assert_eq!(world.raw(I::Foreground { on: false }), vec![]);
+    assert_eq!(world.raw(I::Foreground { on: true }).iter().filter(|action| matches!(action, A::Apply { .. })).count(), 0, "no request without a capture");
+    let mut world = interrupted_world();
+    world.raw(I::Capture { id: 1, kind: RecordingKind::Voice });
+    let first = world.owner.inflight().unwrap();
+    world.raw(I::Applied { generation: first, result: AppliedResult::Failed { code: 1 } });
+    let asked = world.raw(I::Capture { id: 2, kind: RecordingKind::Voice });
+    assert_eq!(plain(asked), vec![A::PauseAll { reason: PauseReason::Capture }, apply(VOICE)], "a new capture asks once more");
+    let second = world.owner.inflight().unwrap();
+    assert_eq!(world.raw(I::Applied { generation: first, result: AppliedResult::Ok }), vec![], "the reply of the denied request is stale");
+    assert_eq!(world.raw(I::Applied { generation: second, result: AppliedResult::Ok }), vec![A::Admit { id: 2 }, available(MicrophoneAvailability::Available)]);
+    assert_eq!(world.owner.system(), System::Free);
+}
+
+#[test]
+fn inv_audio_14_recheck_a_demand_that_ends_before_the_reply_admits_nothing() {
+    let cases: Vec<(&str, AudioInput, RecordingRefusal)> = vec![
+        ("background", I::Foreground { on: false }, RecordingRefusal::Interrupted),
+        ("new interruption", I::InterruptionBegan, RecordingRefusal::Interrupted),
+        ("call", I::CallStarted { id: 7, kind: CallKind::Unmanaged, speaker: false }, RecordingRefusal::InCall),
+        ("phone call", I::PhoneCall { active: true }, RecordingRefusal::InCall),
+        ("permission", I::Permission { state: MicrophonePermission::Denied }, RecordingRefusal::PermissionDenied),
+    ];
+    for (label, cause, reason) in cases {
+        let mut world = interrupted_world();
+        world.raw(I::Capture { id: 1, kind: RecordingKind::Voice });
+        let generation = world.owner.inflight().unwrap();
+        let actions = world.raw(cause);
+        assert!(actions.contains(&A::Refuse { id: 1, reason }), "{label}: {actions:?}");
+        assert!(!actions.iter().any(|action| matches!(action, A::Admit { .. })), "{label}: {actions:?}");
+        assert_eq!(world.raw(I::Applied { generation, result: AppliedResult::Ok }), vec![], "{label}: a stale success admits nothing");
+        assert_eq!(world.owner.system(), System::Interrupted, "{label}");
+    }
+    let mut world = interrupted_world();
+    world.raw(I::Capture { id: 1, kind: RecordingKind::Voice });
+    let generation = world.owner.inflight().unwrap();
+    world.raw(I::CaptureEnded { id: 1 });
+    assert_eq!(world.raw(I::Applied { generation, result: AppliedResult::Ok }), vec![], "a cancelled capture admits nothing");
+    assert_eq!(world.owner.system(), System::Interrupted);
+    let mut world = interrupted_world();
+    world.raw(I::Foreground { on: false });
+    assert_eq!(world.raw(I::Capture { id: 1, kind: RecordingKind::Voice }), vec![A::Refuse { id: 1, reason: RecordingRefusal::Interrupted }], "a capture in the background asks nothing");
+}
+
+#[test]
+fn inv_audio_14_recheck_focus_answers() {
+    for answer in [FocusAnswer::Failed, FocusAnswer::Delayed] {
+        let mut world = interrupted_world();
+        world.raw(I::Capture { id: 1, kind: RecordingKind::Voice });
+        let generation = world.owner.inflight().unwrap();
+        let actions = world.raw(I::FocusRequest { generation, answer });
+        assert!(actions.contains(&A::Refuse { id: 1, reason: RecordingRefusal::Interrupted }), "{answer:?}: {actions:?}");
+        assert!(!actions.iter().any(|action| matches!(action, A::Admit { .. } | A::Apply { .. })), "{answer:?}: no admission and no retry: {actions:?}");
+        assert_eq!(world.owner.system(), System::Interrupted, "{answer:?}");
+        assert!(world.owner.pending().is_empty() && world.owner.captures().is_empty(), "{answer:?}");
+    }
+    let mut world = interrupted_world();
+    world.raw(I::Capture { id: 1, kind: RecordingKind::Voice });
+    let generation = world.owner.inflight().unwrap();
+    let granted = world.raw(I::FocusRequest { generation, answer: FocusAnswer::Granted });
+    assert_eq!(granted.iter().filter(|action| matches!(action, A::Admit { id: 1 })).count(), 1, "{granted:?}");
+    assert!(!granted.contains(&A::ResumePaused), "{granted:?}");
+    assert_eq!(world.owner.system(), System::Free);
+}
+
+#[test]
+fn inv_audio_14_recheck_an_android_capture_after_a_focus_loss_still_asks_for_recording_focus() {
+    for loss in [FocusChange::Loss, FocusChange::LossTransient] {
+        let mut world = World::playing();
+        world.raw(I::Focus { change: loss });
+        let asked = world.raw(I::Capture { id: 1, kind: RecordingKind::Voice });
+        assert!(plain(asked.clone()).contains(&apply(VOICE)), "{loss:?}: {asked:?}");
+        assert!(!asked.iter().any(|action| matches!(action, A::Admit { .. })), "{loss:?}: {asked:?}");
+        assert_eq!(world.owner.system(), System::Free, "{loss:?}");
+        let generation = world.owner.inflight().unwrap();
+        assert_eq!(world.raw(I::FocusRequest { generation, answer: FocusAnswer::Failed }).first(), Some(&A::Refuse { id: 1, reason: RecordingRefusal::MicrophoneBusy }), "{loss:?}: the ordinary refusal reason stays");
+    }
 }
 
 #[test]

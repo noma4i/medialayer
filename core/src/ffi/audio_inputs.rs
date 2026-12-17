@@ -2,7 +2,7 @@ use super::ingress::{AudioOp, CoreAudio, Declared};
 use super::layer::Closing;
 use super::layer_life::LayerPhase;
 use crate::api::MediaError;
-use crate::audio::{AudioAction, AudioInput, AudioOwner};
+use crate::audio::{AppliedResult, AudioAction, AudioInput, AudioOwner, FocusAnswer};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 #[derive(uniffi::Object)]
@@ -68,7 +68,10 @@ impl AudioInputs {
             return Err(MediaError::Closed);
         }
         let mut owner = self.audio.lock().unwrap_or_else(PoisonError::into_inner);
-        let traced = crate::trace::enabled().then(|| (source_label(&input), owner.system_label()));
+        let traced = crate::trace::enabled().then(|| {
+            let rechecks = owner.rechecking() && matches!(&input, AudioInput::Applied { result: AppliedResult::Ok, .. } | AudioInput::FocusRequest { answer: FocusAnswer::Granted, .. });
+            (if rechecks { "Recheck" } else { source_label(&input) }, owner.system_label())
+        });
         let mut next = owner.clone();
         let mut platform = Vec::new();
         let mut commands = Vec::new();

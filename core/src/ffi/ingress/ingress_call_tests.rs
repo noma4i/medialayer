@@ -335,15 +335,22 @@ fn inv_trace_06_an_audio_system_change_and_a_refusal_reach_the_trace_once() {
         crate::trace::set_trace_sink(Some(lines.clone()));
         let me = std::thread::current().id();
         let began = rig.audio(AudioInput::InterruptionBegan);
-        let first = rig.audio(AudioInput::Capture { id: 1, kind: RecordingKind::Video });
-        let second = rig.audio(AudioInput::Capture { id: 2, kind: RecordingKind::Video });
+        let deny = |asked: &[AudioAction]| {
+            let generation = asked.iter().find_map(|action| match action { AudioAction::Apply { generation, want: SessionWant::Recording { .. }, activate: true } => Some(*generation), _ => None }).expect("the capture asks the OS once");
+            rig.audio(AudioInput::Applied { generation, result: AppliedResult::Failed { code: 1 } })
+        };
+        let first_asked = rig.audio(AudioInput::Capture { id: 1, kind: RecordingKind::Video });
+        let first = deny(&first_asked);
+        let second_asked = rig.audio(AudioInput::Capture { id: 2, kind: RecordingKind::Video });
+        let second = deny(&second_asked);
         rig.audio(exit);
         let again = rig.audio(AudioInput::Capture { id: 3, kind: RecordingKind::Video });
         let seen: Vec<String> = lines.0.lock().unwrap().iter().filter(|(thread, _)| *thread == me).filter_map(|(_, line)| line.split_once(" audio ").map(|(_, tail)| tail.to_owned())).collect();
         crate::trace::set_trace_sink(None);
         let refusals = |actions: &[AudioAction]| actions.iter().filter(|action| matches!(action, AudioAction::Refuse { .. })).cloned().collect::<Vec<_>>();
         assert!(!began.iter().any(|action| matches!(action, AudioAction::Refuse { .. })), "{label}: {began:?}");
-        for (actions, id) in [(&first, 1), (&second, 2)] {
+        for (asked, actions, id) in [(&first_asked, &first, 1), (&second_asked, &second, 2)] {
+            assert!(refusals(asked).is_empty() && !asked.iter().any(|action| matches!(action, AudioAction::Admit { .. })), "{label}: a foreground capture asks the OS and waits: {asked:?}");
             assert_eq!(refusals(actions), vec![AudioAction::Refuse { id, reason: crate::audio::RecordingRefusal::Interrupted }], "{label}: {actions:?}");
             assert!(!actions.iter().any(|action| matches!(action, AudioAction::Admit { .. })), "{label}: {actions:?}");
         }
@@ -359,4 +366,17 @@ fn inv_trace_06_an_audio_system_change_and_a_refusal_reach_the_trace_once() {
             "{label}"
         );
     }
+    let rig = Rig::new();
+    let _owner = crate::trace::sink_test_guard();
+    let lines = Arc::new(Lines(Mutex::default()));
+    crate::trace::set_trace_sink(Some(lines.clone()));
+    let me = std::thread::current().id();
+    rig.audio(AudioInput::InterruptionBegan);
+    let asked = rig.audio(AudioInput::Capture { id: 1, kind: RecordingKind::Video });
+    let generation = asked.iter().find_map(|action| match action { AudioAction::Apply { generation, .. } => Some(*generation), _ => None }).expect("the capture asks the OS once");
+    let granted = rig.audio(AudioInput::Applied { generation, result: AppliedResult::Ok });
+    let seen: Vec<String> = lines.0.lock().unwrap().iter().filter(|(thread, _)| *thread == me).filter_map(|(_, line)| line.split_once(" audio ").map(|(_, tail)| tail.to_owned())).collect();
+    crate::trace::set_trace_sink(None);
+    assert_eq!(granted.iter().filter(|action| matches!(action, AudioAction::Admit { id: 1 })).count(), 1, "{granted:?}");
+    assert_eq!(seen, vec!["system from=Free to=Interrupted source=InterruptionBegan".to_owned(), "system from=Interrupted to=Free source=Recheck".to_owned()]);
 }

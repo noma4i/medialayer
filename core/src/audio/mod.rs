@@ -170,7 +170,7 @@ impl AudioOwner {
         if self.calls.iter().any(|call| call.kind == CallKind::Telecom) {
             return None;
         }
-        if self.system() != System::Interrupted {
+        if self.system() != System::Interrupted || self.recheck_demand() {
             if !self.captures.is_empty() || !self.inputs.is_empty() {
                 let video = self.captures.iter().any(|(_, kind)| *kind == RecordingKind::Video) || self.inputs.iter().any(|input| input.kind == RecordingKind::Video);
                 return Some(SessionWant::Recording { kind: if video { RecordingKind::Video } else { RecordingKind::Voice } });
@@ -190,6 +190,18 @@ impl AudioOwner {
             return Some(SessionWant::Playback { focus: AudioFocus::Mix });
         }
         None
+    }
+    /// A live capture asked in the foreground while an interruption has no end: the OS is asked once for recording.
+    fn recheck_demand(&self) -> bool {
+        self.foreground && self.permission == MicrophonePermission::Granted && self.calls.is_empty() && !self.external() && !self.pending.is_empty()
+    }
+    /// The recording request of a recheck is in flight: its success leaves the interruption.
+    pub(crate) fn rechecking(&self) -> bool {
+        self.system() == System::Interrupted && session::asking(&self.session)
+    }
+    fn granted(&mut self, actions: &mut Vec<AudioAction>) {
+        let recheck = self.system() == System::Interrupted && matches!(session::held(&self.session), Some(SessionWant::Recording { .. }));
+        self.system_event(if recheck { SystemEvent::Recheck } else { SystemEvent::FocusRequest(FocusAnswer::Granted) }, actions);
     }
     fn revoke(&mut self, reason: RecordingRefusal, actions: &mut Vec<AudioAction>) {
         self.taking.clear();
@@ -296,7 +308,7 @@ impl AudioOwner {
                     Some(RecordingRefusal::PermissionDenied)
                 } else if !self.calls.is_empty() || self.external() {
                     Some(RecordingRefusal::InCall)
-                } else if self.system() == System::Interrupted {
+                } else if self.system() == System::Interrupted && !self.foreground {
                     Some(RecordingRefusal::Interrupted)
                 } else if self.captures.iter().any(|(_, existing)| *existing == kind) || (kind == RecordingKind::Voice && self.video_taking()) {
                     // A recording of another app never blocks a start: the one who opens a recording takes the microphone from the system (owner rule 2026-11-19).
@@ -391,9 +403,11 @@ impl AudioOwner {
                 let asking = session::applied(&self.session).is_some();
                 self.session_event(session::SessionEvent::Applied { generation, result: result.clone() }, &mut actions);
                 if asking && matches!(result, AppliedResult::Ok) {
-                    self.system_event(SystemEvent::FocusRequest(FocusAnswer::Granted), &mut actions);
+                    self.granted(&mut actions);
                 }
-                if asking && matches!(result, AppliedResult::Failed { .. }) && session::held(&self.session).is_none() {
+                if asking && matches!(result, AppliedResult::Failed { .. }) && session::held(&self.session).is_none() && self.system() == System::Interrupted {
+                    self.revoke(RecordingRefusal::Interrupted, &mut actions);
+                } else if asking && matches!(result, AppliedResult::Failed { .. }) && session::held(&self.session).is_none() {
                     self.interrupt_calls(&mut actions);
                     self.system_event(SystemEvent::AppliedFailed, &mut actions);
                     self.revoke(RecordingRefusal::MicrophoneBusy, &mut actions);
@@ -442,8 +456,10 @@ impl AudioOwner {
             },
             I::FocusRequest { generation, answer } => {
                 self.session_event(session::SessionEvent::Focus { generation, answer }, &mut actions);
-                if answer == FocusAnswer::Granted { self.system_event(SystemEvent::FocusRequest(answer), &mut actions); }
-                if matches!(answer, FocusAnswer::Delayed | FocusAnswer::Failed) {
+                if answer == FocusAnswer::Granted { self.granted(&mut actions); }
+                if matches!(answer, FocusAnswer::Delayed | FocusAnswer::Failed) && self.system() == System::Interrupted {
+                    self.revoke(RecordingRefusal::Interrupted, &mut actions);
+                } else if matches!(answer, FocusAnswer::Delayed | FocusAnswer::Failed) {
                     self.revoke(RecordingRefusal::MicrophoneBusy, &mut actions);
                     self.system_event(SystemEvent::FocusRequest(answer), &mut actions);
                     self.pause(PauseReason::Interrupted, &mut actions);
@@ -530,6 +546,7 @@ impl AudioOwner {
             }
             I::Foreground { on } => {
                 self.foreground = on;
+                if !on && self.system() == System::Interrupted { self.revoke(RecordingRefusal::Interrupted, &mut actions); }
                 self.system_event(SystemEvent::Foreground(on), &mut actions);
             }
         }
