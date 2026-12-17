@@ -109,7 +109,20 @@ fun MediaImage(
   val density = LocalDensity.current.density
   BoxWithConstraints(modifier.then(screen.modifier)) {
     val placementPixels = if (constraints.hasBoundedWidth && constraints.hasBoundedHeight) constraints.maxWidth.toLong() * constraints.maxHeight else 0L
-    ImageBody(source, preview, item, mount, attempt, failure, null, placementPixels, screen, contentScale, backdrop, animation, playbackRate, alignment, colorFilter, content, decodeInput(constraints, density, source, contentScale))
+    val decode = remember(source.url, source.headers, contentScale) { GrownDecode() }.of(placementPixels, decodeInput(constraints, density, source, contentScale))
+    ImageBody(source, preview, item, mount, attempt, failure, null, decode.placementPixels, screen, contentScale, backdrop, animation, playbackRate, alignment, colorFilter, content, decode.dimensions)
+  }
+}
+
+/** The largest frame decoded so far: a frame that fits inside it keeps the request, so a resize animation loads once. */
+private class GrownDecode {
+  data class Frame(val placementPixels: Long, val dimensions: PixelSizeMemo.Args)
+  private var held: Frame? = null
+
+  fun of(placementPixels: Long, dimensions: PixelSizeMemo.Args): Frame {
+    val current = held
+    if (current != null && dimensions.width <= current.dimensions.width && dimensions.height <= current.dimensions.height && dimensions.copy(width = 0.0, height = 0.0) == current.dimensions.copy(width = 0.0, height = 0.0)) return current
+    return Frame(placementPixels, dimensions).also { held = it }
   }
 }
 

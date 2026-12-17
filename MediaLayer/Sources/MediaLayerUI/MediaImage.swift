@@ -98,13 +98,21 @@ private struct ImageInputs: Hashable {
 
 private final class PreparedImage: ObservableObject {
   @Published private(set) var value: (key: ImageKey, request: ImageRequest?)?
+  /// The largest frame prepared so far: a frame that fits inside it keeps the request, so a resize animation loads once.
+  private var grown: CGSize
 
   init(source: any MediaSource, context: MediaContext, points: CGSize, scale: CGFloat, contentMode: ContentMode) {
+    grown = points
     value = MediaImagePipeline.cachedPreparation(places: context.places, for: source, points: points, scale: scale, contentMode: contentMode)
+  }
+
+  func decodePoints(_ points: CGSize) -> CGSize {
+    points.width <= grown.width && points.height <= grown.height ? grown : points
   }
 
   @MainActor
   func load(source: any MediaSource, context: MediaContext, points: CGSize, scale: CGFloat, contentMode: ContentMode) async {
+    grown = points
     let next = await MediaImagePipeline.prepareOffMain(places: context.places, for: source, points: points, scale: scale, contentMode: contentMode)
     guard !Task.isCancelled else { return }
     if value?.key != next.key { value = next }
@@ -133,12 +141,13 @@ private struct ImageRequestView<Content: View, Waiting: View>: View {
   }
 
   var body: some View {
-    Group {
+    let decode = prepared.decodePoints(points)
+    return Group {
       if let value = prepared.value { content(value.key, value.request) }
       else { waiting() }
     }
-    .task(id: PreviewInputs(url: source.url, headers: source.headers, pixelWidth: points.width * scale, pixelHeight: points.height * scale, contentMode: contentMode)) {
-      await prepared.load(source: source, context: context, points: points, scale: scale, contentMode: contentMode)
+    .task(id: PreviewInputs(url: source.url, headers: source.headers, pixelWidth: decode.width * scale, pixelHeight: decode.height * scale, contentMode: contentMode)) {
+      await prepared.load(source: source, context: context, points: decode, scale: scale, contentMode: contentMode)
     }
   }
 }
