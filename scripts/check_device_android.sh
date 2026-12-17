@@ -6,7 +6,7 @@
 #   APK             a ready test APK; or
 #   BUILD_SSH + BUILD_DIR + GRADLE   build it there (arm64 jniLibs, :ui:assembleDebugAndroidTest) and copy it back
 #   BUILD_ENV       optional shell snippet sourced on the build host before the build
-#   CLASSES         comma list of instrumented classes (default: the phone probe with the real camera and microphone, and the MediaPreparer device test)
+#   CLASSES         comma list of instrumented classes (default: the phone probe with the real camera and microphone, and the MediaPreparer device test; selectable: com.noma4i.medialayer.ui.CameraMomentProbeTest for the Moment API probe)
 #   TEST_PACKAGE    package of the test APK (default: com.noma4i.medialayer.ui.test)
 set -euo pipefail
 
