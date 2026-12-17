@@ -48,9 +48,10 @@ sign=()
 # PROBE_ONLY: space-separated test names (MediaLayerProbeTests/ProbeTests/<test>) to run only those, for a single question on the shared phone. Hosted scheme only.
 only=()
 for name in ${PROBE_ONLY:-}; do only+=("-only-testing:$name"); done
+# -collect-test-diagnostics never: after a failed test xcodebuild would gather a silent sysdiagnose, longer than the 30 s stall guard.
 xb() { local action="$1" scheme="$2" dd="$3"; shift 3
   xcodebuild "$action" -project "$project/MediaLayerProbe.xcodeproj" -scheme "$scheme" -destination "platform=iOS,id=$udid" \
-    -allowProvisioningUpdates -derivedDataPath "$dd" ${sign[@]+"${sign[@]}"} "$@"; }
+    -allowProvisioningUpdates -collect-test-diagnostics never -derivedDataPath "$dd" ${sign[@]+"${sign[@]}"} "$@"; }
 gdd="$run/DerivedData-grants" hdd="$run/DerivedData"
 probe_run="$(basename "$run")"
 
