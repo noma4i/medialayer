@@ -1,4 +1,4 @@
-use super::{capture_framing, capture_short_field, capture_upright_plan, capture_video_plan, CaptureFraming};
+use super::{capture_framing, capture_photo_edit, capture_short_field, capture_upright_plan, capture_video_plan, CaptureFraming};
 use crate::api::MediaError;
 use crate::ffi::PixelSize;
 use crate::send_prep::PixelRect;
@@ -117,12 +117,12 @@ fn inv_capture_02_field_invalid_inputs_are_none() {
 
 #[test]
 fn inv_capture_87_framed_square_of_a_turned_take() {
-    let plan = capture_video_plan(size(1280, 720), -90, false, 4_000_000, 29.97, true, None).unwrap();
+    let plan = capture_video_plan(size(1280, 720), -90, false, 4_000_000, 29.97, true, None, None).unwrap();
     assert_eq!(plan.framing.crop, rect(0, 280, 720, 720));
     let encode = plan.encode.unwrap();
     assert_eq!((encode.width, encode.height, encode.rotation_degrees), (720, 720, 270));
     assert_eq!((encode.bitrate, encode.frame_rate, encode.reencode), (4_000_000, 30, true));
-    let scaled = capture_video_plan(size(1280, 720), -90, false, 4_000_000, 30.0, true, Some(size(480, 480))).unwrap();
+    let scaled = capture_video_plan(size(1280, 720), -90, false, 4_000_000, 30.0, true, Some(size(480, 480)), None).unwrap();
     assert_eq!(scaled.framing.output, size(480, 480));
     let encode = scaled.encode.unwrap();
     assert_eq!((encode.width, encode.height, encode.rotation_degrees), (480, 480, 270));
@@ -132,26 +132,77 @@ fn inv_capture_87_framed_square_of_a_turned_take() {
 fn inv_capture_87_framed_whole_frame_matches_the_upright_plan() {
     for rotation in [0, 90, 180, 270] {
         for mirror in [false, true] {
-            let plan = capture_video_plan(size(1280, 720), rotation, mirror, 3_000_000, 24.4, false, None).unwrap();
+            let plan = capture_video_plan(size(1280, 720), rotation, mirror, 3_000_000, 24.4, false, None, None).unwrap();
             assert_eq!(plan.encode, capture_upright_plan(1280, 720, rotation, mirror, 3_000_000, 24.4));
         }
     }
-    let square_source = capture_video_plan(size(720, 720), 0, false, 1, 30.0, true, None).unwrap();
+    let square_source = capture_video_plan(size(720, 720), 0, false, 1, 30.0, true, None, None).unwrap();
     assert_eq!(square_source.encode, None);
 }
 
 #[test]
 fn inv_capture_87_framed_scale_alone_needs_an_encode() {
-    let plan = capture_video_plan(size(1280, 720), 0, false, 2_000_000, 30.0, false, Some(size(640, 360))).unwrap();
+    let plan = capture_video_plan(size(1280, 720), 0, false, 2_000_000, 30.0, false, Some(size(640, 360)), None).unwrap();
     let encode = plan.encode.unwrap();
     assert_eq!((encode.width, encode.height, encode.rotation_degrees), (640, 360, 0));
 }
 
 #[test]
 fn inv_capture_87_framed_invalid_input_is_refused() {
-    let refused = |source, rotation, output| matches!(capture_video_plan(source, rotation, false, 1, 30.0, false, output), Err(MediaError::InvalidSpec { .. }));
+    let refused = |source, rotation, output| matches!(capture_video_plan(source, rotation, false, 1, 30.0, false, output, None), Err(MediaError::InvalidSpec { .. }));
     assert!(refused(size(0, 720), 0, None));
     assert!(refused(size(1280, 720), 45, None));
     assert!(refused(size(1280, 720), 0, Some(size(640, 361))));
     assert!(refused(size(1280, 720), 0, Some(size(2560, 1440))));
+}
+
+#[test]
+fn inv_capture_100_photo_is_the_preset_size() {
+    let target = size(1080, 1920);
+    let exact = capture_photo_edit(size(2376, 4224), target, false).unwrap();
+    assert_eq!((exact.crop, exact.output_size, exact.max_size, exact.enlarge, exact.rotation_degrees), (None, Some(target), None, true, 0));
+    let cropped = capture_photo_edit(size(3024, 4032), target, true).unwrap();
+    let crop = cropped.crop.unwrap();
+    assert_eq!((crop.x, crop.y, crop.width, crop.height), (378.0 / 3024.0, 0.0, 2268.0 / 3024.0, 1.0));
+    assert_eq!((cropped.output_size, cropped.mirror), (Some(target), true));
+    let enlarged = capture_photo_edit(size(720, 1280), target, false).unwrap();
+    assert_eq!((enlarged.crop, enlarged.output_size), (None, Some(target)));
+    let landscape = capture_photo_edit(size(4224, 2376), target, false).unwrap();
+    assert_eq!((landscape.crop, landscape.output_size), (None, Some(size(1920, 1080))));
+    assert!(matches!(capture_photo_edit(size(0, 1280), target, false), Err(MediaError::InvalidSpec { .. })));
+    assert!(matches!(capture_photo_edit(size(720, 1280), size(1080, 0), false), Err(MediaError::InvalidSpec { .. })));
+}
+
+#[test]
+fn inv_capture_100_video_is_the_preset_size() {
+    let preset = Some(size(1280, 720));
+    let plan = |source, output, square| capture_video_plan(source, -90, false, 4_000_000, 30.0, square, output, preset).unwrap();
+    let same = plan(size(1280, 720), None, false);
+    assert_eq!((same.encode, same.framing.output), (None, size(720, 1280)));
+    let smaller = plan(size(1920, 1080), None, false);
+    assert_eq!((smaller.framing.crop, smaller.framing.output), (rect(0, 0, 1080, 1920), size(720, 1280)));
+    let encode = smaller.encode.unwrap();
+    assert_eq!((encode.width, encode.height, encode.rotation_degrees), (720, 1280, 270));
+    let cropped = plan(size(1440, 1080), None, false);
+    assert_eq!((cropped.framing.crop, cropped.framing.output), (rect(135, 0, 810, 1440), size(720, 1280)));
+    let encode = cropped.encode.unwrap();
+    assert_eq!((encode.width, encode.height), (720, 1280));
+    let explicit = plan(size(1280, 720), Some(size(360, 640)), false);
+    assert_eq!(explicit.framing.output, size(360, 640));
+    let square = plan(size(1280, 720), None, true);
+    assert_eq!((square.framing.crop, square.framing.output), (rect(0, 280, 720, 720), size(720, 720)));
+}
+
+#[test]
+fn inv_capture_100_photo_source_covers_the_target() {
+    use super::{capture_profile, pick_format, CaptureKind, CaptureMode, FormatCandidate, FpsRange};
+    let candidate = |photos: Vec<PixelSize>| FormatCandidate { video_size: size(1280, 720), photo_sizes: photos, frame_rates: vec![FpsRange { low: 30, high: 30 }], high_photo_quality: true, highest_photo_quality: true, visible_short_span: None };
+    let mut photo_video = capture_profile(CaptureKind::Photo);
+    photo_video.mode = CaptureMode::PhotoVideo;
+    for profile in [capture_profile(CaptureKind::Photo), photo_video] {
+        let choice = pick_format(vec![candidate(vec![size(1280, 720), size(4224, 2376)])], profile.clone()).unwrap();
+        assert_eq!(choice.photo_size, Some(size(4224, 2376)));
+        let choice = pick_format(vec![candidate(vec![size(1080, 1920), size(3024, 4032)])], profile).unwrap();
+        assert_eq!(choice.photo_size, Some(size(1080, 1920)));
+    }
 }

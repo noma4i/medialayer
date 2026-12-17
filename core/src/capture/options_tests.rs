@@ -200,7 +200,7 @@ fn inv_capture_02_a_photo_profile_skips_formats_without_photos_and_keeps_the_lis
     assert_eq!(pick_with(&[boxy_bare.clone(), wide.clone()], CaptureKind::Photo, Some(CaptureAspect::FourThree)), Some(1));
     let boxy = format(size(1440, 1080), &[size(4000, 3000), size(1440, 1080)], &[(30, 30)]);
     let choice = pick_format(vec![boxy_bare, wide, boxy], CaptureProfile { capture_aspect: Some(CaptureAspect::FourThree), ..capture_profile(CaptureKind::Photo) }).unwrap();
-    assert_eq!((choice.index, choice.photo_size), (2, Some(size(1440, 1080))));
+    assert_eq!((choice.index, choice.photo_size), (2, Some(size(4000, 3000))), "the smallest photo that covers the 1080x1920 target");
 }
 
 #[test]

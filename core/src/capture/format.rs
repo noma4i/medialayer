@@ -161,7 +161,16 @@ pub fn pick_format(candidates: Vec<FormatCandidate>, profile: CaptureProfile) ->
             let (first_rank, second_rank) = (rank(first), rank(second));
             first_rank.0.cmp(&second_rank.0).then_with(|| first_rank.1.total_cmp(&second_rank.1)).then_with(|| penalty(first).total_cmp(&penalty(second)))
         })?;
-    let photo_size = profile.photo_size.and_then(|target| chosen.photo_sizes.iter().min_by(|first, second| size_penalty(first, &target).total_cmp(&size_penalty(second, &target))).copied());
+    let photo_size = profile.photo_size.and_then(|target| {
+        let covers = |size: &&PixelSize| (size.width >= target.width && size.height >= target.height) || (size.width >= target.height && size.height >= target.width);
+        chosen
+            .photo_sizes
+            .iter()
+            .filter(covers)
+            .min_by_key(|size| area(size))
+            .or_else(|| chosen.photo_sizes.iter().min_by(|first, second| size_penalty(first, &target).total_cmp(&size_penalty(second, &target))))
+            .copied()
+    });
     Some(FormatChoice { index: index as u32, photo_size, frame_rate: nearest_range(&chosen.frame_rates, profile.fps) })
 }
 

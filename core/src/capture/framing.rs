@@ -1,6 +1,6 @@
 use crate::api::MediaError;
 use crate::ffi::PixelSize;
-use crate::send_prep::PixelRect;
+use crate::send_prep::{CropFractions, PhotoEdit, PixelRect};
 
 /// The crop of a captured frame and the size the written pixels get.
 /// `crop` is in the frame as the viewer sees it: after the turn, before the mirror.
@@ -64,4 +64,43 @@ pub fn capture_framing(frame: PixelSize, square: bool, output_size: Option<Pixel
         }
     };
     Ok(CaptureFraming { crop, output })
+}
+
+fn orient_like(frame: PixelSize, target: PixelSize) -> PixelSize {
+    let swap = (frame.width > frame.height && target.height > target.width) || (frame.height > frame.width && target.width > target.height);
+    if swap { PixelSize { width: target.height, height: target.width } } else { target }
+}
+
+/// The centered crop of `frame` that has the aspect of `preset` (sides swapped to the orientation of the frame) and that size as the output, up or down.
+/// The crop sides are rounded down to whole pixels. Zero sides give `InvalidSpec`.
+pub fn capture_preset_framing(frame: PixelSize, preset: PixelSize) -> Result<CaptureFraming, MediaError> {
+    if frame.width == 0 || frame.height == 0 {
+        return Err(invalid("the frame has a zero side"));
+    }
+    if preset.width == 0 || preset.height == 0 {
+        return Err(invalid("the preset size has a zero side"));
+    }
+    let output = orient_like(frame, preset);
+    let (frame_w, frame_h) = (u64::from(frame.width), u64::from(frame.height));
+    let (out_w, out_h) = (u64::from(output.width), u64::from(output.height));
+    let (width, height) = if frame_w * out_h > out_w * frame_h { ((frame_h * out_w / out_h).max(1), frame_h) } else { (frame_w, (frame_w * out_h / out_w).max(1)) };
+    let (width, height) = (width as u32, height as u32);
+    let crop = PixelRect { x: (frame.width - width) / 2, y: (frame.height - height) / 2, width, height };
+    Ok(CaptureFraming { crop, output })
+}
+
+/// The photo edit that makes a frame the preset size: the centered crop of the upright frame to the preset aspect (oriented like the frame), scaled to the preset exactly.
+/// A crop that is the whole frame gives `crop` `None`. Zero sides give `InvalidSpec`.
+#[uniffi::export]
+pub fn capture_photo_edit(upright: PixelSize, target: PixelSize, mirror: bool) -> Result<PhotoEdit, MediaError> {
+    let framing = capture_preset_framing(upright, target)?;
+    let crop = framing.crop;
+    let whole = crop.width == upright.width && crop.height == upright.height;
+    let fractions = (!whole).then(|| CropFractions {
+        x: f64::from(crop.x) / f64::from(upright.width),
+        y: f64::from(crop.y) / f64::from(upright.height),
+        width: f64::from(crop.width) / f64::from(upright.width),
+        height: f64::from(crop.height) / f64::from(upright.height),
+    });
+    Ok(PhotoEdit { max_size: None, enlarge: true, crop: fractions, output_size: Some(framing.output), mirror, rotation_degrees: 0 })
 }
