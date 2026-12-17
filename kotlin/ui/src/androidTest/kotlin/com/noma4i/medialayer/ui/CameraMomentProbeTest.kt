@@ -161,6 +161,7 @@ class CameraMomentProbeTest {
     probe(name, "ms" to (System.nanoTime() - started) / 1_000_000, "lens" to taken.lens, "width" to taken.width, "height" to taken.height, "bytes" to taken.file.length())
     assertTrue("$name: the photo file exists", taken.file.exists())
     assertTrue("$name: the photo file has bytes", taken.file.length() > 0)
+    taken
   }
 
   @Test
@@ -168,7 +169,8 @@ class CameraMomentProbeTest {
     val (camera, state) = ready("m1", momentProfile(), CameraLens.BACK)
     assertNotNull("m1: the facts are there right after READY, before any take, state $state", state.facts)
     probeFacts("m1", state)
-    photo("m1-photo1", camera)
+    val first = photo("m1-photo1", camera)
+    assertEquals("m1: the first photo is the preset size", 1080 to 1920, first.width to first.height)
     camera.startRecording()
     withTimeout(TIMEOUT_MS) { camera.state.first { it.isRecording } }
     delay(3_000)
@@ -182,10 +184,12 @@ class CameraMomentProbeTest {
       "lens" to clip.lens, "clipMs" to clip.durationMs, "bytes" to clip.file.length(), "end" to clip.end,
       "videoUs" to video?.first, "videoPackets" to video?.second, "audioUs" to audio?.first, "audioPackets" to audio?.second,
     )
+    assertEquals("m1: the movie shows the preset size", 720u to 1280u, clip.frame?.width to clip.frame?.height)
     assertTrue("m1: the file has video packets", (video?.second ?: 0) > 0)
     assertTrue("m1: the file has sound packets", (audio?.second ?: 0) > 0)
     withTimeout(TIMEOUT_MS) { camera.state.first { it.isReady } }
-    photo("m1-photo2", camera)
+    val second = photo("m1-photo2", camera)
+    assertEquals("m1: the second photo is the preset size", 1080 to 1920, second.width to second.height)
     probe("m1-end", "sawFailed" to sawFailed)
     assertNull("m1: the phase was never FAILED, $sawFailed", sawFailed)
   }

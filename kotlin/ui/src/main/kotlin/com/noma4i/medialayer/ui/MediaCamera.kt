@@ -699,7 +699,8 @@ class MediaCamera internal constructor(
       try {
         backend.takePhoto(raw, flash, profile)
         hold.close()
-        val made = services.upright(raw, profile.photoQuality.toDouble() / 100)
+        val quality = profile.photoQuality.toDouble() / 100
+        val made = profile.photoSize?.let { services.presetPhoto(raw, it, quality, services.admitShot) } ?: services.upright(raw, quality)
         deleteMediaFile(raw)
         if (lens == CameraLens.FRONT && profile.mirrorFrontPhoto) {
           try { services.mirrorPhoto(made, profile.photoQuality.toInt()) } catch (failure: Exception) { deleteMediaFile(made); throw failure }
@@ -725,9 +726,10 @@ class MediaCamera internal constructor(
     reading?.cancel()
     val square = profile.outputCrop == com.noma4i.medialayer.OutputCrop.SQUARE
     val outputSize = profile.outputSize
+    val preset = profile.videoSize
     reading = scope.launch {
       val info = try {
-        if (square || outputSize != null) services.frameTake(file, square, outputSize)
+        if (square || outputSize != null || preset != null) services.frameTake(file, square, outputSize, preset)
         services.clipInfo(file)
       } catch (cancelled: kotlinx.coroutines.CancellationException) {
         throw cancelled

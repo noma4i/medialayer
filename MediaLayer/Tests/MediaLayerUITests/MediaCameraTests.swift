@@ -203,13 +203,20 @@ private final class Counters: @unchecked Sendable {
   func gave() { lock.withLock { given += 1 }; TestSignal.shared.fire() }
   private var uprightTakes = 0
   var takeUprights: Int { lock.withLock { uprightTakes } }
+  private var presetTargets: [PixelSize] = []
+  private var takePresetSizes: [PixelSize?] = []
+  /// The size of the file the preset photo pass writes; nil means the raw photo already has the preset size and the pass writes nothing.
+  var presetSize: PixelSize?
+  var presetCalls: [PixelSize] { lock.withLock { presetTargets } }
+  var takePresets: [PixelSize?] { lock.withLock { takePresetSizes } }
+  func presetPhoto(_ target: PixelSize) { lock.withLock { presetTargets.append(target) }; TestSignal.shared.fire() }
   private var framings: [(square: Bool, size: PixelSize?)] = []
   /// An error the take framing throws; nil lets it pass.
   var frameError: Error?
   var takeFramings: [(square: Bool, size: PixelSize?)] { lock.withLock { framings } }
   /// A successful framing with an output size leaves a file of that size: the clip info reports it, the duration stays.
-  func uprightTake(square: Bool, size: PixelSize?) throws {
-    lock.withLock { uprightTakes += 1; framings.append((square, size)) }
+  func uprightTake(square: Bool, size: PixelSize?, preset: PixelSize?) throws {
+    lock.withLock { uprightTakes += 1; framings.append((square, size)); takePresetSizes.append(preset) }
     TestSignal.shared.fire()
     if let error = frameError { throw error }
     lock.withLock {
@@ -279,12 +286,12 @@ private let names = SystemSignalNames(
   foreground: Notification.Name("camera.test.foreground")
 )
 
-private func jpeg() -> Data {
+private func jpeg(width: Int = 3, height: Int = 5) -> Data {
   let format = UIGraphicsImageRendererFormat()
   format.scale = 1
-  return UIGraphicsImageRenderer(size: CGSize(width: 3, height: 5), format: format).jpegData(withCompressionQuality: 0.9) { context in
+  return UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format).jpegData(withCompressionQuality: 0.9) { context in
     UIColor.red.setFill()
-    context.fill(CGRect(x: 0, y: 0, width: 3, height: 5))
+    context.fill(CGRect(x: 0, y: 0, width: width, height: height))
   }
 }
 
@@ -321,7 +328,14 @@ private func makeRig(_ profile: CaptureProfile = .photo, lens: CameraLens = .bac
       try image.write(to: made)
       return made
     },
-    uprightTake: { _, _, square, size in try counters.uprightTake(square: square, size: size) },
+    presetPhoto: { raw, target, _, _ in
+      counters.presetPhoto(target)
+      guard let size = counters.presetSize else { return nil }
+      let made = raw.deletingLastPathComponent().appendingPathComponent("\(UUID().uuidString).jpg")
+      try jpeg(width: Int(size.width), height: Int(size.height)).write(to: made)
+      return made
+    },
+    uprightTake: { _, _, square, size, preset in try counters.uprightTake(square: square, size: size, preset: preset) },
     takeHeard: heard,
     directory: directory,
     center: center,
@@ -872,6 +886,37 @@ struct MediaCameraTests {
     let framing = try #require(rig.counters.takeFramings.first)
     #expect(framing.square && framing.size == PixelSize(width: 480, height: 480))
     #expect(clip.frame?.width == 480 && clip.frame?.height == 480, "the clip reports the frame of the final file")
+  }
+
+  @Test
+  func inv_capture_100_photo_is_the_preset_size_on_ios() async throws {
+    var profile = CaptureProfile.photo
+    profile.photoSize = PixelSize(width: 1080, height: 1920)
+    let wrong = try makeRig(profile) { _, counters in counters.presetSize = PixelSize(width: 1080, height: 1920) }
+    await ready(wrong)
+    let photo = try await wrong.camera.takePhoto()
+    #expect((photo.width, photo.height) == (1080, 1920))
+    #expect(wrong.counters.presetCalls == [PixelSize(width: 1080, height: 1920)])
+    #expect(wrong.counters.qualities.isEmpty, "the preset pass replaces the upright pass")
+    #expect(files(wrong) == [photo.url.lastPathComponent], "no raw or temp file stays")
+
+    let exact = try makeRig(profile)
+    await ready(exact)
+    let kept = try await exact.camera.takePhoto()
+    #expect(exact.counters.presetCalls == [PixelSize(width: 1080, height: 1920)])
+    #expect(exact.counters.qualities == [0.9], "a raw photo with the preset size keeps today's upright pass")
+    #expect((kept.width, kept.height) == (3, 5))
+  }
+
+  @Test
+  func inv_capture_100_take_gets_the_video_preset() async throws {
+    var profile = CaptureProfile.moment
+    profile.videoSize = PixelSize(width: 1280, height: 720)
+    let rig = try makeRig(profile)
+    await ready(rig)
+    try await rig.camera.startRecording()
+    _ = try await rig.camera.stopRecording()
+    #expect(rig.counters.takePresets == [PixelSize(width: 1280, height: 720)])
   }
 
   @Test

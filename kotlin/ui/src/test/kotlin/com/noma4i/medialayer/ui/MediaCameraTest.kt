@@ -270,6 +270,10 @@ private class Counters {
   val qualities = CopyOnWriteArrayList<Double>()
   val mainCalls = AtomicInteger()
   val framings = CopyOnWriteArrayList<Pair<Boolean, PixelSize?>>()
+  val takePresets = CopyOnWriteArrayList<PixelSize?>()
+  val presetCalls = CopyOnWriteArrayList<PixelSize>()
+  /** The size of the file the preset photo pass writes; null means the raw photo already has the preset size and the pass writes nothing. */
+  @Volatile var presetSize: PixelSize? = null
   @Volatile var frameFailure: Exception? = null
   @Volatile var sessionFailure: Exception? = null
   @Volatile var shotFailure: Exception? = null
@@ -328,8 +332,17 @@ class MediaCameraTest {
       },
       audio = audio,
       clipInfo = { _ -> backend.durationUs?.let { com.noma4i.medialayer.MediaInfo((it / 1000).toULong(), backend.frame) } },
-      frameTake = { _, square, size ->
+      presetPhoto = { raw, target, _, _ ->
+        counters.presetCalls.add(target)
+        counters.presetSize?.let { size ->
+          val made = File(raw.parentFile, "preset-${System.nanoTime()}.jpg")
+          made.outputStream().use { Bitmap.createBitmap(size.width.toInt(), size.height.toInt(), Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.JPEG, 90, it) }
+          made
+        }
+      },
+      frameTake = { _, square, size, preset ->
         counters.framings.add(square to size)
+        counters.takePresets.add(preset)
         counters.frameFailure?.let { throw it }
         if (size != null) backend.frame = ImageSize(size.width, size.height)
       },
@@ -1236,8 +1249,37 @@ class MediaCameraTest {
     ready(plain)
     plain.camera.startRecording()
     val clip = plain.camera.stopRecording()
-    assertEquals(emptyList<Pair<Boolean, PixelSize?>>(), plain.counters.framings.toList())
+    assertEquals("only the preset frames a profile without a square and an output size", listOf<Pair<Boolean, PixelSize?>>(false to null), plain.counters.framings.toList())
     assertEquals(720u to 1280u, clip.frame?.width to clip.frame?.height)
+  }
+
+  @Test
+  fun inv_capture_100_photo_is_the_preset_size_on_ios() = runBlocking {
+    val profile = captureProfile(CaptureKind.PHOTO).copy(photoSize = PixelSize(1080u, 1920u))
+    val wrong = rig(profile) { _, counters -> counters.presetSize = PixelSize(1080u, 1920u) }
+    ready(wrong)
+    val photo = wrong.camera.takePhoto()
+    assertEquals(1080 to 1920, photo.width to photo.height)
+    assertEquals(listOf(PixelSize(1080u, 1920u)), wrong.counters.presetCalls.toList())
+    assertEquals("the preset pass replaces the upright pass", emptyList<Double>(), wrong.counters.qualities.toList())
+    assertEquals(listOf(photo.file.name), wrong.files())
+
+    val exact = rig(profile)
+    ready(exact)
+    val kept = exact.camera.takePhoto()
+    assertEquals(listOf(PixelSize(1080u, 1920u)), exact.counters.presetCalls.toList())
+    assertEquals("a raw photo with the preset size keeps today's upright pass", listOf(0.9), exact.counters.qualities.toList())
+    assertEquals(3 to 5, kept.width to kept.height)
+  }
+
+  @Test
+  fun inv_capture_100_take_gets_the_video_preset() = runBlocking {
+    val profile = captureProfile(CaptureKind.MOMENT).copy(videoSize = PixelSize(1280u, 720u))
+    val rig = rig(profile)
+    ready(rig)
+    rig.camera.startRecording()
+    rig.camera.stopRecording()
+    assertEquals(listOf<PixelSize?>(PixelSize(1280u, 720u)), rig.counters.takePresets.toList())
   }
 
   @Test

@@ -98,7 +98,9 @@ internal class CameraServices(
   val upright: suspend (File, Double) -> File,
   val directory: () -> File,
   val mirrorPhoto: suspend (File, Int) -> Unit = { _, _ -> },
-  val frameTake: suspend (File, Boolean, PixelSize?) -> Unit = { _, _, _ -> }
+  val frameTake: suspend (File, Boolean, PixelSize?, PixelSize?) -> Unit = { _, _, _, _ -> },
+  /** The raw photo as a JPEG of the preset size (raw file, preset, quality, admission of the decode), or null when the upright raw photo already has that size. */
+  val presetPhoto: suspend (File, PixelSize, Double, suspend (Long) -> AutoCloseable) -> File? = { _, _, _, _ -> null }
 ) {
   companion object {
     fun live(context: Context): CameraServices {
@@ -125,7 +127,8 @@ internal class CameraServices(
         },
         directory = { directory },
         mirrorPhoto = { file, quality -> mirrorJpeg(file, quality) },
-        frameTake = { file, square, outputSize -> frameCaptureTake(context, file, square, outputSize) }
+        frameTake = { file, square, outputSize, preset -> frameCaptureTake(context, file, square, outputSize, preset) },
+        presetPhoto = { raw, target, quality, admit -> writePresetPhoto(raw, directory, target, quality, admit) }
       )
     }
   }

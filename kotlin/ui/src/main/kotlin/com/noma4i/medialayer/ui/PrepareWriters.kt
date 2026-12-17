@@ -57,7 +57,9 @@ import com.noma4i.medialayer.PixelSize
 import com.noma4i.medialayer.PreparePlan
 import com.noma4i.medialayer.PrepareProbe
 import com.noma4i.medialayer.VideoSource
+import com.noma4i.medialayer.capturePhotoEdit
 import com.noma4i.medialayer.captureVideoPlan
+import com.noma4i.medialayer.photoPlan
 import com.noma4i.medialayer.photoTurn
 import java.io.File
 import java.io.IOException
@@ -206,15 +208,15 @@ internal fun captureFrameSetup(plan: CaptureVideoPlan, facts: VideoFacts): Trans
 }
 
 /**
- * Frames a CameraX take in place: the square crop or the output size of the options. No option returns before any read, and a take the core plans no encode for stays as it is.
+ * Frames a CameraX take in place: the square crop, the output size or the preset size of the options. No option returns before any read, and a take the core plans no encode for stays as it is.
  * The frame is written next to the take and moved over it only when the work was not cancelled.
  */
-internal suspend fun frameCaptureTake(context: Context, file: File, square: Boolean, outputSize: PixelSize?) {
-  if (!square && outputSize == null) return
+internal suspend fun frameCaptureTake(context: Context, file: File, square: Boolean, outputSize: PixelSize?, preset: PixelSize? = null) {
+  if (!square && outputSize == null && preset == null) return
   withContext(Dispatchers.IO) {
     val facts = readVideoFacts(file)
     // An unmeasured bitrate goes to the planner as 0: the encoder picks it.
-    val plan = captureVideoPlan(PixelSize(facts.width.toUInt(), facts.height.toUInt()), facts.rotation, false, (facts.bitrate ?: 0).toUInt(), facts.frameRate, square, outputSize)
+    val plan = captureVideoPlan(PixelSize(facts.width.toUInt(), facts.height.toUInt()), facts.rotation, false, (facts.bitrate ?: 0).toUInt(), facts.frameRate, square, outputSize, preset)
     if (plan.encode == null) return@withContext
     val output = CaptureFiles.name(CaptureFileKind.CLIP, file.absoluteFile.parentFile ?: CaptureFiles.directory(context))
     try {
@@ -225,6 +227,29 @@ internal suspend fun frameCaptureTake(context: Context, file: File, square: Bool
       deleteMediaFile(output)
     }
   }
+}
+
+/**
+ * The raw photo as a JPEG of exactly [target]: a centered crop and a scale written in one pass into [directory]. Null when the upright raw photo already has that size: the caller keeps the upright pass as it is.
+ * [admit] reserves the decode cost of the plan before the writer reads the raw file.
+ */
+internal suspend fun writePresetPhoto(raw: File, directory: File, target: PixelSize, quality: Double, admit: suspend (Long) -> AutoCloseable): File? {
+  val probe = probeOfImage(raw) ?: throw IOException("${raw.path} is not an image")
+  val turned = probe.exifOrientation.toInt() >= 5
+  val upright = if (turned) PixelSize(probe.height, probe.width) else PixelSize(probe.width, probe.height)
+  val edit = capturePhotoEdit(upright, target, false)
+  if (edit.crop == null && edit.outputSize == upright) return null
+  val plan = photoPlan(probe.width, probe.height, probe.exifOrientation, edit) ?: throw IOException("the photo has no plan for ${target.width}x${target.height}")
+  val output = File(directory, "prepared-${java.util.UUID.randomUUID()}.jpg")
+  try {
+    admit(plan.cost.toLong()).use {
+      writePreparedImage(raw, output, PreparePlan.Image(plan, quality, ImageFormat.JPEG)) ?: throw IOException("${raw.path} does not decode")
+    }
+  } catch (error: Throwable) {
+    deleteMediaFile(output)
+    throw error
+  }
+  return output
 }
 
 /** The image of the plan written to [destination]: JPEG on white when the source has alpha, PNG as it is. Returns the mime and the output size, or null when the file does not decode. */

@@ -80,7 +80,9 @@ struct CameraServices {
   var clipInfo: @Sendable (URL) async throws -> MediaInfo?
   var upright: @Sendable (URL, Double) async throws -> URL
   var mirrorPhoto: @Sendable (URL, Double) async throws -> Void = { _, _ in }
-  var uprightTake: @Sendable (URL, Bool, Bool, PixelSize?) async throws -> Void = { _, _, _, _ in }
+  /// The raw photo as a JPEG of the preset size (raw file, preset, quality, admission of the decode), or nil when the upright raw photo already has that size.
+  var presetPhoto: @Sendable (URL, PixelSize, Double, @Sendable (UInt64) async throws -> Release) async throws -> URL? = { _, _, _, _ in nil }
+  var uprightTake: @Sendable (URL, Bool, Bool, PixelSize?, PixelSize?) async throws -> Void = { _, _, _, _, _ in }
   var takeHeard: @Sendable (URL) async throws -> Bool = { _ in true }
   var directory: URL
   var center: NotificationCenter
@@ -118,7 +120,8 @@ struct CameraServices {
         return output
       },
       mirrorPhoto: { url, quality in try MirrorPhoto.run(url, quality: quality) },
-      uprightTake: { url, mirror, square, outputSize in try await CaptureUpright.run(url, mirror: mirror, square: square, outputSize: outputSize) },
+      presetPhoto: { raw, target, quality, admit in try await PresetPhoto.run(raw: raw, target: target, quality: quality, admit: admit) },
+      uprightTake: { url, mirror, square, outputSize, preset in try await CaptureUpright.run(url, mirror: mirror, square: square, outputSize: outputSize, preset: preset) },
       takeHeard: { url in try await TakeAudio.hasSound(at: url) },
       directory: CaptureFiles.directory,
       center: .default,

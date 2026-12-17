@@ -89,7 +89,7 @@ class PrepareWritersTest {
 
   private fun framed(width: Int, height: Int, rotation: Int, square: Boolean, output: PixelSize?, bitrate: Int? = 4_000_000): Pair<CaptureVideoPlan, TransformSetup> {
     val facts = VideoFacts(width, height, rotation, 30f, bitrate, 2, true)
-    val plan = captureVideoPlan(PixelSize(width.toUInt(), height.toUInt()), rotation, false, (bitrate ?: 0).toUInt(), 30f, square, output)
+    val plan = captureVideoPlan(PixelSize(width.toUInt(), height.toUInt()), rotation, false, (bitrate ?: 0).toUInt(), 30f, square, output, null)
     return plan to captureFrameSetup(plan, facts)
   }
 

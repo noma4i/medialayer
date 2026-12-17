@@ -7,7 +7,7 @@ import MediaLayer
 /// The front mirror of the profile and the framing (a centered square crop and a smaller output) are applied in the same pass, in pixels.
 enum CaptureUpright {
   /// Runs after the system writer finished `url`. Nothing is written when the take needs no mirror, no crop and no scale: the file stays as the writer made it. A failure fails the take.
-  static func run(_ url: URL, mirror: Bool, square: Bool = false, outputSize: PixelSize? = nil) async throws {
+  static func run(_ url: URL, mirror: Bool, square: Bool = false, outputSize: PixelSize? = nil, preset: PixelSize? = nil) async throws {
     let started = DispatchTime.now().uptimeNanoseconds
     let asset = PrepareContainer.asset(url)
     guard let track = try await asset.loadTracks(withMediaType: .video).first else { return }
@@ -15,7 +15,7 @@ enum CaptureUpright {
     let rotation = Int((atan2(Double(transform.b), Double(transform.a)) * 180 / .pi).rounded())
     let framed = try captureVideoPlan(
       source: PixelSize(width: UInt32(size.width.rounded()), height: UInt32(size.height.rounded())), rotationDegrees: Int32(rotation),
-      mirror: mirror, bitrate: UInt32(max(rate, 1)), frameRate: frameRate, square: square, outputSize: outputSize
+      mirror: mirror, bitrate: UInt32(max(rate, 1)), frameRate: frameRate, square: square, outputSize: outputSize, preset: preset
     )
     guard let plan = framed.encode else { return }
     let hevc = formats.first.map { CMFormatDescriptionGetMediaSubType($0) == kCMVideoCodecType_HEVC } ?? false

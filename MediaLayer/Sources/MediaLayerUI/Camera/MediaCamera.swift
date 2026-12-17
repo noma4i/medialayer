@@ -676,7 +676,11 @@ public final class MediaCamera: @unchecked Sendable {
         let data = try await backend.takePhoto(flash: flash, profile: profile)
         try data.write(to: raw, options: .atomic)
         hold()
-        let made = try await services.upright(raw, Double(profile.photoQuality) / 100)
+        let quality = Double(profile.photoQuality) / 100
+        var sized: URL?
+        if let target = profile.photoSize { sized = try await services.presetPhoto(raw, target, quality, services.admitShot) }
+        let made: URL
+        if let sized { made = sized } else { made = try await services.upright(raw, quality) }
         NativeFailures.removeFile(raw)
         if lens == .front && profile.mirrorFrontPhoto {
           do { try await services.mirrorPhoto(made, Double(profile.photoQuality) / 100) } catch { NativeFailures.removeFile(made); throw error }
@@ -719,6 +723,7 @@ public final class MediaCamera: @unchecked Sendable {
     let mirror = run.takeLens == .front && profile.mirrorFrontVideo
     let square = profile.outputCrop == .square
     let outputSize = profile.outputSize
+    let preset = profile.videoSize
     let checkSound = profile.audio
     reading = Task { [services] in
       let outcome: (silent: Bool, info: MediaInfo?)
@@ -726,7 +731,7 @@ public final class MediaCamera: @unchecked Sendable {
         if checkSound, !(try await services.takeHeard(url)) {
           outcome = (true, nil)
         } else {
-          try await services.uprightTake(url, mirror, square, outputSize)
+          try await services.uprightTake(url, mirror, square, outputSize, preset)
           outcome = (false, try await services.clipInfo(url))
         }
       } catch {
