@@ -364,6 +364,47 @@ fn inv_capture_05_the_flash_and_the_zoom_of_a_camera_follow_its_unit_and_its_ran
 }
 
 #[test]
+fn inv_capture_05_start_zoom_resolves_on_each_open_and_sends_one_action() {
+    let open = |low: f32, high: f32| CaptureEvent::Opened { has_flash: true, zoom_min: low, zoom_max: high };
+    let bind = CaptureAction::Bind { lens: CameraLens::Back };
+    for base in [photo_profile(), moment()] {
+        let with = |start_zoom: Option<StartZoom>| CaptureProfile { start_zoom, ..base };
+        let start = |start_zoom: Option<StartZoom>, low: f32, high: f32| drive(with(start_zoom), capture_run(CameraLens::Back), &[CaptureEvent::DemandOn, open(low, high)]);
+        for unchanged in [None, Some(StartZoom::One)] {
+            let (run, actions) = start(unchanged, 0.5, 8.0);
+            assert_eq!((run.state.zoom, actions), (1.0, vec![bind]), "{unchanged:?}");
+        }
+        let (minimum, actions) = start(Some(StartZoom::Minimum), 0.5, 8.0);
+        assert_eq!(minimum.state.zoom, 0.5);
+        assert!(actions.starts_with(&[bind]) && actions.iter().filter(|action| **action == CaptureAction::SetZoom { ratio: 0.5 }).count() == 1);
+        let (flat, actions) = start(Some(StartZoom::Minimum), 1.0, 8.0);
+        assert_eq!((flat.state.zoom, actions), (1.0, vec![bind]), "the minimum at unity needs no action");
+        let (capped, actions) = start(Some(StartZoom::Ratio { value: 20.0 }), 1.0, 30.0);
+        assert_eq!((capped.state.zoom, actions), (15.0, vec![bind, CaptureAction::SetZoom { ratio: 15.0 }]));
+        let (raised, actions) = start(Some(StartZoom::Ratio { value: 0.2 }), 0.5, 8.0);
+        assert_eq!((raised.state.zoom, actions), (0.5, vec![bind, CaptureAction::SetZoom { ratio: 0.5 }]));
+        let (unity, actions) = start(Some(StartZoom::Ratio { value: 1.0 }), 0.5, 8.0);
+        assert_eq!((unity.state.zoom, actions), (1.0, vec![bind]));
+
+        let profile = with(Some(StartZoom::Minimum));
+        let (waiting, actions) = drive(profile, capture_run(CameraLens::Back), &[CaptureEvent::DemandOn, open(0.5, 8.0), open(0.5, 8.0)]);
+        assert_eq!((waiting.state.zoom, actions.iter().filter(|action| matches!(action, CaptureAction::SetZoom { .. })).count()), (0.5, 1), "a second Opened before Streaming sends nothing");
+        let (pinched, actions) = drive(profile, waiting, &[CaptureEvent::Streaming { on: true }, CaptureEvent::ZoomBy { factor: 2.0 }]);
+        assert_eq!((pinched.state.zoom, actions), (1.0, vec![CaptureAction::SetZoom { ratio: 1.0 }]), "the pinch is relative to the applied zoom");
+
+        let (front, actions) = drive(profile, pinched, &[CaptureEvent::SetLens { lens: CameraLens::Front }, open(1.0, 4.0)]);
+        assert_eq!((front.state.zoom, front.state.zoom_max, actions.iter().any(|action| matches!(action, CaptureAction::SetZoom { .. }))), (1.0, 4.0, false), "the new lens resolves its own range");
+        let ratio = with(Some(StartZoom::Ratio { value: 3.0 }));
+        let (second, actions) = drive(ratio, opened(ratio), &[CaptureEvent::SetLens { lens: CameraLens::Front }, open(1.0, 2.0)]);
+        assert_eq!((second.state.zoom, actions.last().copied()), (2.0, Some(CaptureAction::SetZoom { ratio: 2.0 })), "the ratio is clamped to the rebound range");
+    }
+    let torch = CaptureProfile { start_zoom: Some(StartZoom::Minimum), ..moment() };
+    let flashed = drive(torch, ready(torch), &[CaptureEvent::SetFlash { on: true }, CaptureEvent::SetLens { lens: CameraLens::Front }]).0;
+    let (_, actions) = drive(torch, flashed, &[open(0.5, 8.0)]);
+    assert_eq!(actions, vec![CaptureAction::SetTorch { on: true }, CaptureAction::SetZoom { ratio: 0.5 }], "the torch keeps its place before the zoom");
+}
+
+#[test]
 fn inv_capture_14_capture_files_have_one_name_scheme_and_only_those_names_are_orphans() {
     assert_eq!(capture_file_name(CaptureFileKind::Photo, "a1".to_string()), "capture-a1.jpg");
     assert_eq!(capture_file_name(CaptureFileKind::Clip, "a1".to_string()), "capture-a1.mp4");

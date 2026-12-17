@@ -1,6 +1,6 @@
 use statig::blocking::*;
 
-use super::profile::{CameraLens, CaptureMode, CaptureProfile};
+use super::profile::{CameraLens, CaptureMode, CaptureProfile, StartZoom};
 use super::refusal::CameraRefusal;
 use super::rules::{flash_plan, recovery_step, record_verdict, zoom_target, FaultKind, RecordEnd, RecordVerdict, RecoveryAction};
 use super::state::{CameraPhase, CaptureAction, CaptureEvent, CaptureRun, CaptureStep, TakeOutcome};
@@ -234,10 +234,18 @@ impl CaptureRunInput {
         state.has_flash = has_flash;
         state.zoom_min = zoom_min;
         state.zoom_max = zoom_max.min(15.0).max(zoom_min);
-        state.zoom = 1.0_f32.clamp(state.zoom_min, state.zoom_max);
+        let unity = 1.0_f32.clamp(state.zoom_min, state.zoom_max);
+        let target = match self.profile.start_zoom {
+            None | Some(StartZoom::One) => unity,
+            Some(StartZoom::Minimum) => state.zoom_min,
+            Some(StartZoom::Ratio { value }) => zoom_target(1.0, value, state.zoom_min, state.zoom_max),
+        };
+        let first = !self.run.open;
+        state.zoom = if first { target } else { state.zoom.clamp(state.zoom_min, state.zoom_max) };
         state.flash = flash_plan(state.flash, has_flash);
         self.run.open = true;
         if self.run.state.flash && self.profile.is_video() { self.actions.push(CaptureAction::SetTorch { on: true }); }
+        if first && target != unity { self.actions.push(CaptureAction::SetZoom { ratio: target }); }
     }
 
     fn is_ready(&self) -> bool { self.run.open && self.run.streaming }
