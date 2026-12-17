@@ -1,6 +1,21 @@
 package com.noma4i.medialayer.ui
 
+import android.content.Context
+import android.media.MediaCodecInfo
+import androidx.media3.transformer.VideoEncoderSettings
+import androidx.media3.common.Effect
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.Size
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.Crop
+import androidx.media3.effect.GlMatrixTransformation
+import androidx.media3.effect.Presentation
+import androidx.media3.effect.ScaleAndRotateTransformation
+import androidx.test.core.app.ApplicationProvider
+import com.noma4i.medialayer.CaptureVideoPlan
+import com.noma4i.medialayer.PixelSize
+import com.noma4i.medialayer.captureVideoPlan
+import java.io.File
 import androidx.media3.container.MdtaMetadataEntry
 import androidx.media3.container.Mp4LocationData
 import androidx.media3.container.Mp4TimestampData
@@ -70,6 +85,85 @@ class PrepareWritersTest {
       val inBitmap = mapped.mapIndexed { index, value -> Math.round(value - if (index % 2 == 0) left else top).toFloat() }
       assertEquals("tag $tag", points, inBitmap)
     }
+  }
+
+  private fun framed(width: Int, height: Int, rotation: Int, square: Boolean, output: PixelSize?, bitrate: Int? = 4_000_000): Pair<CaptureVideoPlan, TransformSetup> {
+    val facts = VideoFacts(width, height, rotation, 30f, bitrate, 2, true)
+    val plan = captureVideoPlan(PixelSize(width.toUInt(), height.toUInt()), rotation, false, (bitrate ?: 0).toUInt(), 30f, square, output)
+    return plan to captureFrameSetup(plan, facts)
+  }
+
+  @Test
+  fun inv_capture_91_anUnknownTakeBitrateLeavesTheEncoderBitrateAutomaticAndKeepsTheProfile() {
+    val (_, unknown) = framed(1280, 720, 0, true, null, bitrate = null)
+    val (_, known) = framed(1280, 720, 0, true, null)
+
+    assertEquals(0, unknown.videoBitrate)
+    assertTrue(unknown.videoEffects[0] is Crop)
+    val automatic = videoEncoderSettings(unknown)
+    assertEquals(VideoEncoderSettings.DEFAULT.bitrate, automatic.bitrate)
+    assertEquals(MediaCodecInfo.CodecProfileLevel.AVCProfileHigh, automatic.profile)
+    assertEquals(4_000_000, videoEncoderSettings(known).bitrate)
+  }
+
+  private fun sizeAfter(effect: Effect, width: Int, height: Int): Size = (effect as GlMatrixTransformation).configure(width, height)
+
+  @Test
+  fun inv_capture_91_aTurnedTakeIsCroppedToTheSquareThenScaledWithNoReflectionOrAudioConversion() {
+    val (plan, setup) = framed(1280, 720, -90, true, PixelSize(480u, 480u))
+
+    assertEquals(480u, plan.framing.output.width)
+    assertEquals(2, setup.videoEffects.size)
+    assertTrue(setup.videoEffects[0] is Crop)
+    assertTrue(setup.videoEffects[1] is Presentation)
+    val cropped = sizeAfter(setup.videoEffects[0], 720, 1280)
+    assertEquals(Size(720, 720), cropped)
+    assertEquals(Size(480, 480), sizeAfter(setup.videoEffects[1], cropped.width, cropped.height))
+    assertTrue(setup.videoEffects.none { it is ScaleAndRotateTransformation })
+    assertTrue(setup.audioProcessors.isEmpty())
+    assertEquals(null, setup.audioMime)
+    assertEquals(MimeTypes.VIDEO_H264, setup.videoMime)
+    assertEquals(4_000_000, setup.videoBitrate)
+  }
+
+  @Test
+  fun inv_capture_91_aNativeTakeGetsNoEncodeAndAnEmptyOptionsCallReadsNothing() = runTest {
+    val (plan, _) = framed(1280, 720, 0, false, null)
+
+    assertEquals(null, plan.encode)
+    frameCaptureTake(ApplicationProvider.getApplicationContext<Context>(), File("missing/take.mp4"), false, null)
+  }
+
+  @Test
+  fun inv_capture_91_aScaleOnlyPlanHoldsOnlyThePresentation() {
+    val (_, setup) = framed(1280, 720, 0, false, PixelSize(640u, 360u))
+
+    assertEquals(1, setup.videoEffects.size)
+    assertEquals(Size(640, 360), sizeAfter(setup.videoEffects[0], 1280, 720))
+  }
+
+  @Test
+  fun inv_capture_91_aCropOnlyPlanHoldsOnlyTheCropAtTheSizeOfTheCrop() {
+    val (plan, setup) = framed(1280, 720, 0, true, null)
+
+    assertEquals(plan.framing.crop.width, plan.framing.output.width)
+    assertEquals(1, setup.videoEffects.size)
+    assertTrue(setup.videoEffects[0] is Crop)
+    assertEquals(Size(720, 720), sizeAfter(setup.videoEffects[0], 1280, 720))
+  }
+
+  @Test
+  fun inv_capture_91_noProgressCallbackStartsNoTicker() = runTest {
+    val ticks = AtomicInteger()
+    val gate = CompletableDeferred<Unit>()
+    val running = launch { whileExporting(intervalMs = 20, read = { 0.5 }, report = null, onTick = { ticks.incrementAndGet() }) { gate.await() } }
+    runCurrent()
+    advanceTimeBy(1_000)
+    runCurrent()
+    gate.complete(Unit)
+    running.join()
+
+    assertEquals(0, ticks.get())
   }
 
   @Test

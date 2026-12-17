@@ -30,6 +30,7 @@ import androidx.media3.container.MdtaMetadataEntry
 import androidx.media3.container.Mp4LocationData
 import androidx.media3.container.Mp4TimestampData
 import androidx.media3.container.XmpData
+import androidx.media3.effect.Crop
 import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.ScaleAndRotateTransformation
@@ -46,16 +47,22 @@ import androidx.media3.transformer.InAppMp4Muxer
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
+import com.noma4i.medialayer.CaptureFileKind
+import com.noma4i.medialayer.CaptureVideoPlan
 import com.noma4i.medialayer.ImageFormat
 import com.noma4i.medialayer.MediaException
 import com.noma4i.medialayer.PhotoPlan
 import com.noma4i.medialayer.PhotoTurn
+import com.noma4i.medialayer.PixelSize
 import com.noma4i.medialayer.PreparePlan
 import com.noma4i.medialayer.PrepareProbe
 import com.noma4i.medialayer.VideoSource
+import com.noma4i.medialayer.captureVideoPlan
 import com.noma4i.medialayer.photoTurn
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.roundToInt
@@ -123,6 +130,12 @@ internal fun transformSetup(prepare: PreparePlan.Video, facts: VideoFacts, encod
   return TransformSetup(video, audio, plan.bitrate.toInt(), prepare.audioBitrate.toInt(), MimeTypes.VIDEO_H264, MimeTypes.AUDIO_AAC)
 }
 
+/** The video encoder request of the setup: the profile always, the bitrate only when the setup knows one (0 leaves it to the encoder). */
+@androidx.annotation.OptIn(UnstableApi::class)
+internal fun videoEncoderSettings(setup: TransformSetup): VideoEncoderSettings =
+  VideoEncoderSettings.Builder().apply { if (setup.videoBitrate > 0) setBitrate(setup.videoBitrate) }
+    .setEncodingProfileLevel(MediaCodecInfo.CodecProfileLevel.AVCProfileHigh, MediaCodecInfo.CodecProfileLevel.AVCLevel42).build()
+
 /** Writes the video by the setup: a setup with no mime only repacks the streams without metadata, otherwise Media3 decodes and encodes with the requested settings. */
 @androidx.annotation.OptIn(UnstableApi::class)
 internal suspend fun exportPrepared(request: VideoExport) = withContext(Dispatchers.Main.immediate) {
@@ -131,18 +144,15 @@ internal suspend fun exportPrepared(request: VideoExport) = withContext(Dispatch
   // Requested encoder settings make Media3 decode and re-encode, so a repack must not set them.
   val encoders = DefaultEncoderFactory.Builder(request.context).apply {
     if (setup.videoMime == null) return@apply
-    setRequestedVideoEncoderSettings(
-      VideoEncoderSettings.Builder().setBitrate(setup.videoBitrate)
-        .setEncodingProfileLevel(MediaCodecInfo.CodecProfileLevel.AVCProfileHigh, MediaCodecInfo.CodecProfileLevel.AVCLevel42).build()
-    )
-    setRequestedAudioEncoderSettings(AudioEncoderSettings.Builder().setBitrate(setup.audioBitrate).build())
+    setRequestedVideoEncoderSettings(videoEncoderSettings(setup))
+    if (setup.audioMime != null) setRequestedAudioEncoderSettings(AudioEncoderSettings.Builder().setBitrate(setup.audioBitrate).build())
   }.build()
   val handler = Handler(Looper.getMainLooper())
   val holder = ProgressHolder()
   var running: Transformer? = null
   whileExporting(
     read = { running?.takeIf { it.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE }?.let { holder.progress / 100.0 } },
-    report = { request.onProgress?.invoke(it) }
+    report = request.onProgress
   ) {
     suspendCancellableCoroutine { continuation ->
       val transformer = Transformer.Builder(request.context)
@@ -163,6 +173,56 @@ internal suspend fun exportPrepared(request: VideoExport) = withContext(Dispatch
       running = transformer
       continuation.invokeOnCancellation { handler.post { transformer.cancel() } }
       transformer.start(item, request.output.absolutePath)
+    }
+  }
+}
+
+/**
+ * The effects of a camera take framed by [plan]: the crop of the upright frame, then the scale to the output size, each only when it changes the frame.
+ * Media3 turns the frame by the container rotation itself and CameraX owns the reflection, so the setup holds no turn, no mirror and no audio conversion.
+ * The bitrate is the one of the plan encode, 0 when the take has none measured.
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+internal fun captureFrameSetup(plan: CaptureVideoPlan, facts: VideoFacts): TransformSetup {
+  val turned = facts.rotation.mod(180) == 90
+  val uprightWidth = if (turned) facts.height else facts.width
+  val uprightHeight = if (turned) facts.width else facts.height
+  val crop = plan.framing.crop
+  val output = plan.framing.output
+  val video = buildList<Effect> {
+    if (crop.width.toInt() != uprightWidth || crop.height.toInt() != uprightHeight) {
+      // Media3 crops in normalized device space: -1 to 1 across and 1 at the top of the frame.
+      val left = 2f * crop.x.toInt() / uprightWidth - 1f
+      val right = 2f * (crop.x + crop.width).toInt() / uprightWidth - 1f
+      val top = 1f - 2f * crop.y.toInt() / uprightHeight
+      val bottom = 1f - 2f * (crop.y + crop.height).toInt() / uprightHeight
+      add(Crop(left, right, bottom, top))
+    }
+    if (output.width != crop.width || output.height != crop.height) {
+      add(Presentation.createForWidthAndHeight(output.width.toInt(), output.height.toInt(), Presentation.LAYOUT_SCALE_TO_FIT))
+    }
+  }
+  return TransformSetup(video, emptyList(), plan.encode?.bitrate?.toInt() ?: 0, 0, MimeTypes.VIDEO_H264, null)
+}
+
+/**
+ * Frames a CameraX take in place: the square crop or the output size of the options. No option returns before any read, and a take the core plans no encode for stays as it is.
+ * The frame is written next to the take and moved over it only when the work was not cancelled.
+ */
+internal suspend fun frameCaptureTake(context: Context, file: File, square: Boolean, outputSize: PixelSize?) {
+  if (!square && outputSize == null) return
+  withContext(Dispatchers.IO) {
+    val facts = readVideoFacts(file)
+    // An unmeasured bitrate goes to the planner as 0: the encoder picks it.
+    val plan = captureVideoPlan(PixelSize(facts.width.toUInt(), facts.height.toUInt()), facts.rotation, false, (facts.bitrate ?: 0).toUInt(), facts.frameRate, square, outputSize)
+    if (plan.encode == null) return@withContext
+    val output = CaptureFiles.name(CaptureFileKind.CLIP, file.absoluteFile.parentFile ?: CaptureFiles.directory(context))
+    try {
+      exportPrepared(VideoExport(context, file, output, captureFrameSetup(plan, facts), null))
+      ensureActive()
+      Files.move(output.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+    } finally {
+      deleteMediaFile(output)
     }
   }
 }
@@ -324,14 +384,14 @@ internal fun readVideoFacts(file: File): VideoFacts {
   }
 }
 
-/** Reads the export progress every `intervalMs` while `block` runs and never after it ends, by completion or by cancellation. */
+/** Reads the export progress every `intervalMs` while `block` runs and never after it ends, by completion or by cancellation. No `report` starts no ticker. */
 internal suspend fun <T> whileExporting(
   intervalMs: Long = 100,
   read: () -> Double?,
-  report: (Double) -> Unit,
+  report: ((Double) -> Unit)?,
   onTick: () -> Unit = {},
   block: suspend () -> T
-): T = coroutineScope {
+): T = if (report == null) block() else coroutineScope {
   val ticker = launch {
     while (true) {
       delay(intervalMs)
