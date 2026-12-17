@@ -1821,6 +1821,8 @@ public protocol MediaLayerProtocol: AnyObject, Sendable {
     
     func evictNow() async throws 
     
+    func fetchFile(url: String, headers: [String: String]) async throws  -> Data
+    
     func fetchImage(url: String, headers: [String: String]) async throws  -> ImageFetchResult
     
     func imageSize(url: String, headers: [String: String]) async throws  -> ImageSize?
@@ -2020,6 +2022,23 @@ open func evictNow()async throws   {
             freeFunc: ffi_medialayer_rust_future_free_void,
             cancelFunc: ffi_medialayer_rust_future_cancel_void,
             liftFunc: { $0 },
+            errorHandler: FfiConverterTypeMediaError_lift
+        )
+}
+    
+open func fetchFile(url: String, headers: [String: String])async throws  -> Data  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_medialayer_fn_method_medialayer_fetch_file(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(url),FfiConverterDictionaryStringString.lower(headers)
+                )
+            },
+            pollFunc: ffi_medialayer_rust_future_poll_rust_buffer,
+            completeFunc: ffi_medialayer_rust_future_complete_rust_buffer,
+            freeFunc: ffi_medialayer_rust_future_free_rust_buffer,
+            cancelFunc: ffi_medialayer_rust_future_cancel_rust_buffer,
+            liftFunc: FfiConverterData.lift,
             errorHandler: FfiConverterTypeMediaError_lift
         )
 }
@@ -22165,6 +22184,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_medialayer_checksum_method_medialayer_evict_now() != 27358) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_medialayer_checksum_method_medialayer_fetch_file() != 57451) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_medialayer_checksum_method_medialayer_fetch_image() != 31267) {
