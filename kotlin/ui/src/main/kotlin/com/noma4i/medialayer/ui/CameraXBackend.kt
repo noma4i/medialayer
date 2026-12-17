@@ -1,11 +1,15 @@
 package com.noma4i.medialayer.ui
 
 import android.Manifest
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.ImageFormat
 import android.graphics.Matrix
 import android.hardware.camera2.CameraCharacteristics
+import android.view.animation.LinearInterpolator
 import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
@@ -52,6 +56,7 @@ import com.noma4i.medialayer.stabilizationMode
 import java.io.File
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.math.pow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -93,6 +98,35 @@ internal class PlanFacts(val cameraId: String, val supported: List<String>)
 internal class PlanRefused(val reason: PlanRefusal, facts: PlanFacts) :
   IllegalStateException("${reason.step}: camera ${facts.cameraId}, supported ${facts.supported}")
 
+/** The zoom ramp of CameraX: equal ratio steps in equal time, so the zoom looks linear; the end is exactly the target. */
+internal object ZoomRamp {
+  fun ratioAt(from: Float, to: Float, fraction: Float): Float = when {
+    fraction >= 1f -> to
+    fraction <= 0f -> from
+    else -> from * (to / from).pow(fraction)
+  }
+}
+
+/** The writes of one ramp: a display frame writes a distinct ratio strictly between the ends; the end alone writes the exact target, once, and never after a cancel. */
+internal class ZoomFrames(private val from: Float, private val to: Float) {
+  private var last = from
+  private var ended = false
+
+  fun update(fraction: Float): Float? {
+    if (ended) return null
+    val ratio = ZoomRamp.ratioAt(from, to, fraction)
+    if (ratio == from || ratio == to || ratio == last) return null
+    last = ratio
+    return ratio
+  }
+
+  fun end(cancelled: Boolean): Float? {
+    val first = !ended
+    ended = true
+    return if (first && !cancelled) to else null
+  }
+}
+
 /**
  * The hardware camera: CameraX use cases bound to the lifecycle of the preview. The binding runs on Main (CameraX requires it) and never waits for a future.
  * The format of the profile is picked by the one rule of the core, from the sizes this camera offers. A video take is the CameraX system Recorder: it turns,
@@ -111,6 +145,8 @@ internal class CameraXBackend(private val context: Context) : CaptureBackend {
   private var owner: LifecycleOwner? = null
   private var cameras: ProcessCameraProvider? = null
   private var camera: Camera? = null
+  /** The running zoom ramp; touched on Main only. */
+  private var ramp: ValueAnimator? = null
   private var preview: Preview? = null
   private var photo: ImageCapture? = null
   private var movie: VideoCapture<Recorder>? = null
@@ -267,6 +303,7 @@ internal class CameraXBackend(private val context: Context) : CaptureBackend {
   }
 
   private fun release(provider: ProcessCameraProvider) {
+    stopRamp()
     camera?.let { it.cameraInfo.cameraState.removeObserver(cameraObserver) }
     val cases = listOfNotNull(preview, photo, movie, analysis)
     if (cases.isNotEmpty()) provider.unbind(*cases.toTypedArray())
@@ -281,6 +318,7 @@ internal class CameraXBackend(private val context: Context) : CaptureBackend {
     session.incrementAndGet()
     lastBind = null
     main.execute {
+      stopRamp()
       recording?.close()
       recording = null
       cameras?.let(::release)
@@ -364,14 +402,69 @@ internal class CameraXBackend(private val context: Context) : CaptureBackend {
   }
 
   override fun setZoom(ratio: Float) {
-    main.execute { camera?.cameraControl?.setZoomRatio(ratio) }
+    val generation = session.get()
+    main.execute {
+      if (generation != session.get()) return@execute
+      stopRamp()
+      camera?.cameraControl?.setZoomRatio(ratio)
+    }
   }
 
   override fun setZoom(ratio: Float, done: (Throwable?) -> Unit) {
+    val generation = session.get()
     main.execute {
-      val future = camera?.cameraControl?.setZoomRatio(ratio) ?: return@execute done(IllegalStateException("Camera is closed"))
-      future.addListener({ try { future.get(); done(null) } catch (error: Exception) { done(error.cause ?: error) } }, main)
+      if (generation != session.get()) return@execute
+      stopRamp()
+      val bound = camera ?: return@execute done(IllegalStateException("Camera is closed"))
+      applyZoom(bound, generation, ratio, done)
     }
+  }
+
+  /** The camera of this bind still runs: a rebind, an unbind or a close made the work of an older one stale. */
+  private fun live(generation: Long, bound: Camera) = generation == session.get() && bound === camera
+
+  private fun applyZoom(bound: Camera, generation: Long, ratio: Float, done: (Throwable?) -> Unit) {
+    val future = bound.cameraControl.setZoomRatio(ratio)
+    future.addListener({
+      if (!live(generation, bound)) return@addListener
+      try { future.get(); done(null) } catch (error: Exception) { done(error.cause ?: error) }
+    }, main)
+  }
+
+  /** Steps the zoom in log space on the display frames; only the exact end reports to [done]. */
+  override fun rampZoom(ratio: Float, rampMs: UInt, done: (Throwable?) -> Unit) {
+    val generation = session.get()
+    main.execute {
+      if (generation != session.get()) return@execute
+      stopRamp()
+      val bound = camera ?: return@execute done(IllegalStateException("Camera is closed"))
+      val from = bound.cameraInfo.zoomState.value?.zoomRatio ?: ratio
+      if (rampMs == 0u || from <= 0f || from == ratio) return@execute applyZoom(bound, generation, ratio, done)
+      val frames = ZoomFrames(from, ratio)
+      val animator = ValueAnimator.ofFloat(0f, 1f)
+      animator.duration = rampMs.toLong()
+      animator.interpolator = LinearInterpolator()
+      animator.addUpdateListener {
+        if (live(generation, bound)) frames.update(it.animatedFraction)?.let(bound.cameraControl::setZoomRatio)
+      }
+      animator.addListener(object : AnimatorListenerAdapter() {
+        private var cancelled = false
+        override fun onAnimationCancel(animation: Animator) { cancelled = true }
+        override fun onAnimationEnd(animation: Animator) {
+          if (ramp === animation) ramp = null
+          val target = frames.end(cancelled) ?: return
+          if (live(generation, bound)) applyZoom(bound, generation, target, done)
+        }
+      })
+      ramp = animator
+      animator.start()
+    }
+  }
+
+  private fun stopRamp() {
+    val running = ramp ?: return
+    ramp = null
+    running.cancel()
   }
 
   override fun setFrameTap(analyzer: ImageAnalysis.Analyzer?) {

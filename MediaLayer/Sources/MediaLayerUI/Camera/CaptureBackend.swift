@@ -47,6 +47,8 @@ protocol CaptureBackend: AnyObject, Sendable {
   func recordedMs() -> UInt64
   func setTorch(_ on: Bool) throws
   func setZoom(_ ratio: Float) throws
+  /// Moves the zoom to `ratio` in about `rampMs`; a later `setZoom` or ramp replaces it.
+  func rampZoom(_ ratio: Float, rampMs: UInt32) throws
   func setFrameTap(_ tap: (@Sendable (CVPixelBuffer, UInt64) -> Void)?)
 }
 

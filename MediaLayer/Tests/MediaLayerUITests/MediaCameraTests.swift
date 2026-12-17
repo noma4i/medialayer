@@ -126,6 +126,10 @@ private final class FakeBackend: CaptureBackend, @unchecked Sendable {
     note("zoom \(ratio)")
     if let commandFailure { throw commandFailure }
   }
+  func rampZoom(_ ratio: Float, rampMs: UInt32) throws {
+    note("ramp \(ratio) \(rampMs)")
+    if let commandFailure { throw commandFailure }
+  }
   func setFrameTap(_ tap: (@Sendable (CVPixelBuffer, UInt64) -> Void)?) { lock.withLock { self.tap = tap }; TestSignal.shared.fire() }
 }
 
@@ -1458,6 +1462,31 @@ struct MediaCameraTests {
     await ready(plain)
     #expect(plain.camera.state.zoom == 1)
     #expect(plain.backend.log.filter { $0.hasPrefix("zoom") }.isEmpty)
+  }
+
+  @Test
+  func inv_capture_05_absolute_zoom_and_pinch() async throws {
+    let rig = try makeRig(.moment)
+    defer { rig.camera.detachPreview() }
+    await ready(rig)
+    rig.camera.setZoom(2)
+    await eventually("absolute 2") { rig.camera.state.zoom == 2 }
+    rig.camera.setZoom(3, rampMs: 200)
+    await eventually("ramp to 3") { rig.camera.state.zoom == 3 }
+    rig.camera.zoom(by: 2)
+    await eventually("the pinch is immediate") { rig.camera.state.zoom == 6 }
+    for invalid in [0, -1, Double.nan, Double.infinity] { rig.camera.setZoom(invalid) }
+    rig.camera.zoom(by: 0.5)
+    await eventually("the barrier pinch") { rig.camera.state.zoom == 3 }
+    #expect(rig.backend.log.filter { $0.hasPrefix("zoom") || $0.hasPrefix("ramp") } == ["zoom 2.0", "ramp 3.0 200", "zoom 6.0", "zoom 3.0"])
+  }
+
+  @Test
+  func inv_capture_05_the_ramp_rate_covers_the_log_distance_in_the_requested_time() {
+    #expect(ZoomRamp.rate(from: 1, to: 4, rampMs: 200) == 10)
+    #expect(ZoomRamp.rate(from: 4, to: 1, rampMs: 200) == 10)
+    #expect(ZoomRamp.rate(from: 2, to: 2, rampMs: 200) == 0)
+    #expect(ZoomRamp.rate(from: 1, to: 4, rampMs: 0) == 0)
   }
 }
 

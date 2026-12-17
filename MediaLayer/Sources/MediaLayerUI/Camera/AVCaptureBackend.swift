@@ -149,6 +149,14 @@ final class MovieCallbackGate {
   }
 }
 
+/// The ramp rate of `AVCaptureDevice.ramp(toVideoZoomFactor:withRate:)`: the zoom scales by pow(2, rate * time), so the log2 distance over the seconds gives the rate.
+enum ZoomRamp {
+  static func rate(from: Float, to: Float, rampMs: UInt32) -> Float {
+    guard from > 0, to > 0, from != to, rampMs > 0 else { return 0 }
+    return abs(log2(to / from)) * 1000 / Float(rampMs)
+  }
+}
+
 /// The hardware camera: one `AVCaptureSession` with the photo output and the movie output of the profile mode. Every call runs on its own serial queue, never on Main.
 final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
   let session = AVCaptureSession()
@@ -157,6 +165,8 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
   private let lock = NSLock()
   private var sink: (@Sendable (CaptureEvent) -> Void)?
   private var camera: AVCaptureDevice?
+  /// The device with a zoom ramp of this backend running; session queue only.
+  private var rampingCamera: AVCaptureDevice?
   private var photoOutput: AVCapturePhotoOutput?
   private var movieOutput: AVCaptureMovieFileOutput?
   private var lensRotation: AVCaptureDevice.RotationCoordinator?
@@ -251,6 +261,7 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
   }
 
   private func configure(lens: CameraLens, profile: CaptureProfile) {
+    cancelRamp()
     releaseCenterStage()
     let plan = CaptureOutputPlan(profile: profile)
     guard authorized(.video), !plan.microphoneAtBind || authorized(.audio) else { return emit(.refuse(reason: .permissionDenied)) }
@@ -463,6 +474,7 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
   func unbind(completion: @escaping @Sendable () -> Void) {
     queue.async {
       if self.movieOutput?.isRecording == true { self.movieOutput?.stopRecording() }
+      self.cancelRamp()
       self.session.stopRunning()
       self.session.beginConfiguration()
       self.session.inputs.forEach(self.session.removeInput)
@@ -613,9 +625,44 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
     try queue.sync {
       guard let camera = self.camera else { throw NSError(domain: AVFoundationErrorDomain, code: -1) }
       try camera.lockForConfiguration()
-      camera.videoZoomFactor = CGFloat(ratio)
-      camera.unlockForConfiguration()
+      defer { camera.unlockForConfiguration() }
+      camera.videoZoomFactor = try Self.zoomTarget(camera, ratio)
+      rampingCamera = nil
     }
+  }
+
+  func rampZoom(_ ratio: Float, rampMs: UInt32) throws {
+    try queue.sync {
+      guard let camera = self.camera else { throw NSError(domain: AVFoundationErrorDomain, code: -1) }
+      try camera.lockForConfiguration()
+      defer { camera.unlockForConfiguration() }
+      let target = try Self.zoomTarget(camera, ratio)
+      let rate = ZoomRamp.rate(from: Float(camera.videoZoomFactor), to: ratio, rampMs: rampMs)
+      if rate > 0 {
+        camera.ramp(toVideoZoomFactor: target, withRate: rate)
+        rampingCamera = camera
+      } else {
+        camera.videoZoomFactor = target
+        rampingCamera = nil
+      }
+    }
+  }
+
+  /// The ratio inside the zoom range the device offers now, read under the configuration lock; a value outside it is refused before any native write.
+  private static func zoomTarget(_ camera: AVCaptureDevice, _ ratio: Float) throws -> CGFloat {
+    guard ratio.isFinite, ratio >= Float(camera.minAvailableVideoZoomFactor), ratio <= Float(camera.maxAvailableVideoZoomFactor) else {
+      throw NSError(domain: AVFoundationErrorDomain, code: -1)
+    }
+    return min(max(CGFloat(ratio), camera.minAvailableVideoZoomFactor), camera.maxAvailableVideoZoomFactor)
+  }
+
+  /// Ends the ramp this backend started, on the session queue and under the configuration lock; a device with no ramp of ours is not touched.
+  private func cancelRamp() {
+    guard let camera = rampingCamera else { return }
+    rampingCamera = nil
+    do { try camera.lockForConfiguration() } catch { return Media.recordNativeFailure(error, source: .camera) }
+    defer { camera.unlockForConfiguration() }
+    camera.cancelVideoZoomRamp()
   }
 
   func setFrameTap(_ tap: (@Sendable (CVPixelBuffer, UInt64) -> Void)?) {

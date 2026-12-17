@@ -274,6 +274,11 @@ public final class MediaCamera: @unchecked Sendable {
     post(.zoomBy(factor: Float(factor)))
   }
 
+  /// Zooms to `factor` in the units of the main lens, over about `rampMs` milliseconds. A newer zoom request, a pinch or the release replaces a ramp. A nonpositive or non-finite factor does nothing.
+  public func setZoom(_ factor: Double, rampMs: UInt32 = 0) {
+    post(.zoomTo(factor: Float(factor), rampMs: rampMs))
+  }
+
   /// Gives the frames of the preview to `handler`, at most `maxPerSecond` a second, for the search of a face. The camera holds no frame output while nobody listens.
   public func observeFrames(maxPerSecond: Double, _ handler: @escaping @Sendable (CameraFrame) -> Void) -> CameraFrameObservation {
     let id = UUID()
@@ -477,6 +482,11 @@ public final class MediaCamera: @unchecked Sendable {
       }
     case let .setZoom(ratio):
       do { try backend.setZoom(ratio) } catch {
+        Media.recordNativeFailure(error, source: .camera)
+        run.state.zoom = before.zoom
+      }
+    case let .rampZoom(ratio, rampMs):
+      do { try backend.rampZoom(ratio, rampMs: rampMs) } catch {
         Media.recordNativeFailure(error, source: .camera)
         run.state.zoom = before.zoom
       }

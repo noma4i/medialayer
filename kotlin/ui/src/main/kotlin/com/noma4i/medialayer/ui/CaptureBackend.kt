@@ -70,6 +70,9 @@ internal interface CaptureBackend {
     try { setZoom(ratio); done(null) } catch (error: Exception) { done(error) }
   }
 
+  /** Moves the zoom to [ratio] in about [rampMs]. A later zoom request, a rebind or an unbind retires the ramp and its [done] never comes. */
+  fun rampZoom(ratio: Float, rampMs: UInt, done: (Throwable?) -> Unit)
+
   fun setFrameTap(analyzer: ImageAnalysis.Analyzer?)
 
   fun sensorToView(): android.graphics.Matrix?

@@ -231,6 +231,9 @@ class MediaCamera internal constructor(
 
   fun zoomBy(factor: Double) = post(CaptureEvent.ZoomBy(factor.toFloat()))
 
+  /** Zooms to [factor] in the units of the main lens, over about [rampMs] milliseconds. A newer zoom request, a pinch or the release replaces a ramp. A nonpositive or non-finite factor does nothing. */
+  fun setZoom(factor: Double, rampMs: UInt = 0u) = post(CaptureEvent.ZoomTo(factor.toFloat(), rampMs))
+
   /**
    * Gives the frames of the preview to [analyzer], at most [maxPerSecond] a second, for the search of a face. The analyzer closes the image.
    * The camera holds no analysis use case while nobody listens.
@@ -474,7 +477,10 @@ class MediaCamera internal constructor(
 
   private fun perform(action: CaptureAction, before: CameraState) {
     when (action) {
-      is CaptureAction.Bind -> open(action.lens)
+      is CaptureAction.Bind -> {
+        zoomGeneration++
+        open(action.lens)
+      }
       is CaptureAction.Restart -> {
         if (run.state.outcome != null) {
           ended = Result.failure(refusal(CameraRefusal.INTERRUPTED))
@@ -515,6 +521,10 @@ class MediaCamera internal constructor(
         val generation = ++zoomGeneration
         backend.setZoom(action.ratio) { failure -> refused("zoom", failure, { generation == zoomGeneration }) { run = run.copy(state = run.state.copy(zoom = before.zoom)) } }
       }
+      is CaptureAction.RampZoom -> {
+        val generation = ++zoomGeneration
+        backend.rampZoom(action.ratio, action.rampMs) { failure -> refused("zoom", failure, { generation == zoomGeneration }) { run = run.copy(state = run.state.copy(zoom = before.zoom)) } }
+      }
     }
   }
 
@@ -532,6 +542,7 @@ class MediaCamera internal constructor(
   }
 
   private fun teardownHardware() {
+    zoomGeneration++
     backend.unbind()
     reading?.cancel()
     reading = null

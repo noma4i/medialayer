@@ -217,6 +217,11 @@ private class FakeBackend : CaptureBackend {
     zoomFailure?.let { throw it }
   }
 
+  override fun rampZoom(ratio: Float, rampMs: UInt, done: (Throwable?) -> Unit) {
+    note("ramp $ratio $rampMs")
+    if (holdControls) heldControls.add(ratio to done) else done(zoomFailure)
+  }
+
   /** While set, a zoom or torch request waits in [heldControls] for the test to complete it, as a CameraX future does. */
   @Volatile var holdControls = false
   val heldControls = CopyOnWriteArrayList<Pair<Any, (Throwable?) -> Unit>>()
@@ -1042,6 +1047,109 @@ class MediaCameraTest {
     ready(plain)
     assertEquals(1f, plain.camera.state.value.zoom)
     assertEquals(emptyList<String>(), plain.backend.log.filter { it.startsWith("zoom") })
+  }
+
+  @Test
+  fun inv_capture_05_absolute_zoom_and_pinch() {
+    val rig = rig(moment)
+    try {
+      ready(rig)
+      rig.camera.setZoom(2.0)
+      eventually("absolute 2") { rig.camera.state.value.zoom == 2f }
+      rig.camera.setZoom(3.0, 200u)
+      eventually("ramp to 3") { rig.camera.state.value.zoom == 3f }
+      rig.camera.zoomBy(2.0)
+      eventually("the pinch is immediate") { rig.camera.state.value.zoom == 6f }
+      for (invalid in listOf(0.0, -1.0, Double.NaN, Double.POSITIVE_INFINITY)) rig.camera.setZoom(invalid)
+      rig.camera.zoomBy(0.5)
+      eventually("the barrier pinch") { rig.camera.state.value.zoom == 3f }
+      assertEquals(listOf("zoom 2.0", "ramp 3.0 200", "zoom 6.0", "zoom 3.0"), rig.backend.log.filter { it.startsWith("zoom") || it.startsWith("ramp") })
+    } finally {
+      rig.camera.close()
+    }
+  }
+
+  @Test
+  fun inv_capture_05_the_ramp_runs_in_log_space_and_ends_on_the_target() {
+    assertEquals(2f, ZoomRamp.ratioAt(1f, 4f, 0.5f))
+    assertEquals(2f, ZoomRamp.ratioAt(4f, 1f, 0.5f))
+    assertEquals(4f, ZoomRamp.ratioAt(1f, 4f, 1f))
+    assertEquals(1f, ZoomRamp.ratioAt(4f, 1f, 1f))
+  }
+
+  @Test
+  fun inv_capture_05_a_ramp_writes_one_intermediate_ratio_and_the_end_writes_the_target_once() {
+    val up = ZoomFrames(1f, 4f)
+    assertEquals(listOf(null, 2f, null), listOf(0f, 0.5f, 1f).map(up::update))
+    assertEquals(null, up.update(0.5f))
+    assertEquals(4f, up.end(cancelled = false))
+    assertEquals(null, up.end(cancelled = false))
+    assertEquals(null, up.update(0.25f))
+    val down = ZoomFrames(4f, 1f)
+    assertEquals(listOf(null, 2f, null), listOf(0f, 0.5f, 1f).map(down::update))
+    assertEquals(1f, down.end(cancelled = false))
+    assertEquals(null, ZoomFrames(1f, 4f).end(cancelled = true))
+  }
+
+  @Test
+  fun inv_capture_05_a_held_failed_ramp_after_a_lens_change_leaves_the_new_zoom_and_no_stale_failure() = runBlocking {
+    AppPath().use { app ->
+      val rig = rig(moment.copy(startZoom = com.noma4i.medialayer.StartZoom.Minimum), app = app) { backend, _ -> backend.zoomMinimum = 0.5f }
+      try {
+        ready(rig)
+        eventually("the start zoom") { rig.camera.state.value.zoom == 0.5f }
+        val failures = async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) { Media.failures.take(1).toList() }
+        val held = rig.backend.heldControls
+        rig.backend.holdControls = true
+        rig.camera.setZoom(2.0, 200u)
+        eventually("ramp held") { held.size == 1 }
+
+        // The new lens needs no zoom command. Only the bind invalidates the old completion.
+        rig.backend.zoomMinimum = 1f
+        rig.camera.setLens(CameraLens.FRONT)
+        eventually("front ready at unity") { rig.camera.state.value.lens == CameraLens.FRONT && rig.camera.state.value.phase == CameraPhase.READY && rig.camera.state.value.zoom == 1f }
+        assertEquals(1, held.size)
+        held[0].second(IllegalStateException("ramp stale"))
+
+        rig.backend.holdControls = false
+        rig.backend.zoomFailure = IllegalArgumentException("zoom out of range")
+        rig.camera.setZoom(3.0)
+
+        assertEquals(listOf(NativeFailure(FailureSource.CAMERA, "java.lang.IllegalArgumentException", 0L, "zoom out of range")), withTimeout(5_000) { failures.await() })
+        assertEquals(1f, rig.camera.state.value.zoom)
+      } finally {
+        rig.camera.close()
+      }
+    }
+  }
+
+  @Test
+  fun inv_capture_05_a_newer_zoom_request_retires_a_ramp_and_its_stale_failure() = runBlocking {
+    AppPath().use { app ->
+      val rig = rig(moment, app = app)
+      try {
+        ready(rig)
+        val failures = async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) { Media.failures.take(1).toList() }
+        val held = rig.backend.heldControls
+        rig.backend.holdControls = true
+
+        rig.camera.setZoom(2.0, 200u)
+        rig.camera.setZoom(3.0)
+        eventually("ramp and absolute held") { held.size == 2 }
+        held[0].second(IllegalStateException("ramp stale"))
+        held[1].second(null)
+        eventually("the newer value stays") { rig.camera.state.value.zoom == 3f }
+
+        rig.camera.setZoom(4.0, 200u)
+        eventually("second ramp held") { held.size == 3 }
+        held[2].second(IllegalArgumentException("zoom out of range"))
+
+        assertEquals(listOf(NativeFailure(FailureSource.CAMERA, "java.lang.IllegalArgumentException", 0L, "zoom out of range")), withTimeout(5_000) { failures.await() })
+        assertEquals(3f, rig.camera.state.value.zoom)
+      } finally {
+        rig.camera.close()
+      }
+    }
   }
 
   @Test
