@@ -17,7 +17,6 @@ final class ProbeTests: XCTestCase {
   }()
 
   override class func setUp() {
-    UserDefaults.standard.set(true, forKey: "MLTrace")
     MediaTrace.observer = { line in
       lock.withLock {
         let file = folder.appendingPathComponent("trace.log")
@@ -144,6 +143,185 @@ final class ProbeTests: XCTestCase {
     profile.mirrorFrontVideo = true
     try await take("take_front_mirrored_5s", profile: profile, lens: .front, seconds: 5)
   }
+  private struct PCMLevel { var samples = 0; var peak = 0; var rms = 0.0 }
+
+  /// Reads the first audio track as signed 16-bit interleaved linear PCM in 64 KiB pieces, so memory stays bounded. Call it off the main thread.
+  private static func pcmLevel(of url: URL) throws -> PCMLevel {
+    let asset = AVURLAsset(url: url)
+    guard let track = asset.tracks(withMediaType: .audio).first else { throw ReturnProbeError.noAudioTrack }
+    let reader = try AVAssetReader(asset: asset)
+    let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+      AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false,
+      AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false,
+    ])
+    guard reader.canAdd(output) else { throw ReturnProbeError.noAudioTrack }
+    reader.add(output)
+    guard reader.startReading() else { throw reader.error ?? ReturnProbeError.noAudioTrack }
+    var level = PCMLevel()
+    var squares = 0.0
+    var piece = [Int16](repeating: 0, count: 32_768)
+    while let buffer = output.copyNextSampleBuffer() {
+      guard let block = CMSampleBufferGetDataBuffer(buffer) else { throw ReturnProbeError.noAudioTrack }
+      let length = CMBlockBufferGetDataLength(block)
+      var offset = 0
+      while offset < length {
+        let count = min(piece.count * 2, length - offset) & ~1
+        if count == 0 { break }
+        let status = piece.withUnsafeMutableBytes { CMBlockBufferCopyDataBytes(block, atOffset: offset, dataLength: count, destination: $0.baseAddress!) }
+        guard status == kCMBlockBufferNoErr else { throw ReturnProbeError.noAudioTrack }
+        for index in 0..<(count / 2) {
+          let value = Int(piece[index])
+          level.peak = max(level.peak, abs(value))
+          squares += Double(value * value)
+        }
+        level.samples += count / 2
+        offset += count
+      }
+    }
+    guard reader.status == .completed, level.samples > 0 else { throw reader.error ?? ReturnProbeError.noAudioTrack }
+    level.rms = (squares / Double(level.samples)).squareRoot() / 32768
+    return level
+  }
+
+  /// Order gate for the return probe: the active event counts only after a background event, and each event fires once.
+  @MainActor private final class ReturnGate {
+    private var backgrounded = false
+    private var activated = false
+    private let onBackground: () -> Void
+    private let onActive: () -> Void
+    init(onBackground: @escaping () -> Void, onActive: @escaping () -> Void) { self.onBackground = onBackground; self.onActive = onActive }
+    func enteredBackground() {
+      guard !backgrounded else { return }
+      backgrounded = true
+      onBackground()
+    }
+    func becameActive() {
+      guard backgrounded, !activated else { return }
+      activated = true
+      onActive()
+    }
+  }
+
+  /// A take of 4 s on the open camera. Reports duration, size, audio track count and PCM level, then deletes the delivered file. A failure is reported with its error codes and fails the test.
+  /// `requireAudio` demands decoded PCM samples and a nonzero peak, checked before the clip is removed.
+  @MainActor private func returnTake(_ name: String, _ camera: MediaCamera, requireAudio: Bool = false) async throws {
+    do {
+      try await camera.startRecording()
+      try await Task.sleep(nanoseconds: 4_000_000_000)
+      let clip = try await camera.stopRecording()
+      defer { try? FileManager.default.removeItem(at: clip.url) }
+      let asset = AVURLAsset(url: clip.url)
+      let seconds = try await asset.load(.duration).seconds
+      let audioTracks = try await asset.loadTracks(withMediaType: .audio).count
+      let bytes = (try? FileManager.default.attributesOfItem(atPath: clip.url.path)[.size] as? Int) ?? 0
+      let clipURL = clip.url
+      let pcm = await Task.detached { try? Self.pcmLevel(of: clipURL) }.value
+      let level: [(String, Any)] = pcm.map { [("pcmSamples", $0.samples), ("pcmPeak", $0.peak), ("pcmRms", String(format: "%.5f", $0.rms))] } ?? [("pcm", "unavailable")]
+      probe(name, [("durationS", String(format: "%.2f", seconds)), ("clipMs", clip.durationMs), ("bytes", bytes), ("audioTracks", audioTracks), ("frame", String(describing: clip.frame))] + level)
+      XCTAssertGreaterThan(seconds, 0)
+      XCTAssertGreaterThan(audioTracks, 0)
+      if requireAudio {
+        XCTAssertGreaterThan(pcm?.samples ?? 0, 0, "the take has decoded PCM samples")
+        XCTAssertGreaterThan(pcm?.peak ?? 0, 0, "the take has nonzero audio")
+      }
+    } catch {
+      let nsError = error as NSError
+      let underlying = (nsError.userInfo[NSUnderlyingErrorKey] as? NSError).map { "\($0.domain)#\($0.code)" } ?? "none"
+      probe(name + "_failed", [("error", "\(nsError.domain)#\(nsError.code)"), ("underlying", underlying)])
+      throw error
+    }
+  }
+
+  private enum ReturnProbeError: Error { case notReturned, notReady, noAudioTrack }
+
+  /// Home and return of the app, driven from outside: the mirrored front take must work again on the same mounted camera.
+  /// `controlTake` records a take before Home. `settleSeconds` is the wait after the camera is ready again.
+  @MainActor private func frontMirrorAfterReturn(controlTake: Bool, minTakeMs: UInt64?, settleSeconds: Double) async throws {
+    var profile = CaptureProfile.circle
+    profile.mirrorFrontVideo = true
+    if let minTakeMs { profile.minTakeMs = minTakeMs }
+    let (camera, _) = try await open(profile, .front)
+    var observers: [NSObjectProtocol] = []
+    defer { observers.forEach { NotificationCenter.default.removeObserver($0) } }
+    do {
+      if controlTake { try await returnTake("return_control", camera) }
+      let background = expectation(description: "didEnterBackground")
+      let active = expectation(description: "didBecomeActive")
+      let gate = ReturnGate(onBackground: { background.fulfill() }, onActive: { active.fulfill() })
+      observers.append(NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in MainActor.assumeIsolated { gate.enteredBackground() } })
+      observers.append(NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in MainActor.assumeIsolated { gate.becameActive() } })
+      probe("await_home", [("timeoutS", 75)])
+      let outcome = await XCTWaiter().fulfillment(of: [background, active], timeout: 75, enforceOrder: true)
+      probe("returned", [("outcome", outcome.rawValue)])
+      guard outcome == .completed else { throw ReturnProbeError.notReturned }
+      let started = Date()
+      while !camera.state.isReady {
+        if camera.state.phase == .failed || Date().timeIntervalSince(started) > 30 { throw ReturnProbeError.notReady }
+        try await Task.sleep(nanoseconds: 20_000_000)
+      }
+      try await Task.sleep(nanoseconds: UInt64(settleSeconds * 1_000_000_000))
+      try await returnTake("return_after", camera)
+    } catch {
+      try? await close(camera)
+      throw error
+    }
+    try await close(camera)
+  }
+
+  @MainActor func testD_frontMirrorAfterReturn() async throws {
+    try XCTSkipUnless(ProcessInfo.processInfo.environment["PROBE_RETURN"] == "1")
+    try await frontMirrorAfterReturn(controlTake: true, minTakeMs: nil, settleSeconds: 2)
+  }
+
+  /// First take on the newly opened camera comes after Home: no take before it, minTakeMs 500 as in YUPI, 3.5 s wait after return.
+  @MainActor func testE_firstFrontMirrorAfterReturn() async throws {
+    try XCTSkipUnless(ProcessInfo.processInfo.environment["PROBE_RETURN"] == "1")
+    try await frontMirrorAfterReturn(controlTake: false, minTakeMs: 500, settleSeconds: 3.5)
+  }
+
+  /// An external caller deactivates the shared audio session on Main after the camera is ready and before the first take (TimTam diag3). No Home step.
+  @MainActor func testG_externalAudioDeactivationBeforeFirstTake() async throws {
+    try XCTSkipUnless(ProcessInfo.processInfo.environment["PROBE_FOREIGN"] == "1")
+    var profile = CaptureProfile.circle
+    profile.mirrorFrontVideo = true
+    profile.minTakeMs = 500
+    let (camera, _) = try await open(profile, .front)
+    do {
+      let started = Date()
+      while UIApplication.shared.applicationState != .active {
+        if Date().timeIntervalSince(started) > 30 { throw ReturnProbeError.notReady }
+        try await Task.sleep(nanoseconds: 20_000_000)
+      }
+      try await Task.sleep(nanoseconds: 200_000_000)
+      do {
+        try AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+        probe("external_deactivate", [("status", "ok")])
+      } catch {
+        let nsError = error as NSError
+        probe("external_deactivate", [("status", "failed"), ("domain", nsError.domain), ("code", nsError.code)])
+        guard AVAudioSession.ErrorCode(rawValue: nsError.code) == .isBusy else { throw error }
+      }
+      try await Task.sleep(nanoseconds: 3_500_000_000)
+      try await returnTake("foreign_after", camera, requireAudio: true)
+    } catch {
+      try? await close(camera)
+      throw error
+    }
+    try await close(camera)
+  }
+
+  /// Activation before Home is ignored, repeats are ignored: exactly one background and one active, in that order.
+  @MainActor func testF_returnGateOrder() {
+    var events: [String] = []
+    let gate = ReturnGate(onBackground: { events.append("background") }, onActive: { events.append("active") })
+    gate.becameActive()
+    gate.enteredBackground()
+    gate.enteredBackground()
+    gate.becameActive()
+    gate.becameActive()
+    XCTAssertEqual(events, ["background", "active"])
+  }
+
   @MainActor func testA_takeFront15s() async throws { try await take("take_front_15s", profile: .circle, lens: .front, seconds: 15) }
 
   @MainActor func testB_takeFront60s() async throws { try await take("take_front_60s", profile: .circle, lens: .front, seconds: 60) }

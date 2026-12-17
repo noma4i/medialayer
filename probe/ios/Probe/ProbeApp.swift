@@ -15,6 +15,7 @@ struct ProbeApp: App {
   /// The app opens the layer at launch, as docs/getting-started.md says; `openMs` is the time it took.
   nonisolated(unsafe) static var openMs = 0
   static let opening = Task { () -> MediaLayer in
+    UserDefaults.standard.set(true, forKey: "MLTrace")
     let started = Date()
     let layer = try await MediaLayer.open()
     openMs = Int(Date().timeIntervalSince(started) * 1000)
