@@ -976,6 +976,46 @@ struct MediaCameraTests {
     #expect(rig.backend.count("photo flash=off") == 1)
   }
 
+  // CAPTURE-98: the front screen flash holds the photo until the app reports the white screen.
+  @Test
+  func inv_capture_98_screen_flash_waits_for_ready_then_shoots() async throws {
+    var profile = photoMovie()
+    profile.screenFlashEnabled = true
+    let rig = try makeRig(profile, lens: .front)
+    defer { removeRig(rig) }
+    await ready(rig)
+    rig.camera.setPhotoFlash(.on)
+    await eventually("photo flash on") { rig.camera.state.photoFlash == .on }
+
+    let camera = rig.camera
+    let shot = Task { try await camera.takePhoto() }
+    await eventually("screen flash 1") { rig.camera.state.screenFlash == 1 }
+    #expect(rig.backend.count("photo flash=on") == 0)
+    rig.camera.screenFlashReady(2)
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(rig.backend.count("photo flash=on") == 0)
+    rig.camera.screenFlashReady(1)
+    _ = try await shot.value
+    #expect(rig.backend.count("photo flash=on") == 1)
+    await eventually("screen flash cleared") { rig.camera.state.screenFlash == nil }
+  }
+
+  @Test
+  func inv_capture_98_screen_flash_deadline_shoots_without_ready() async throws {
+    var profile = photoMovie()
+    profile.screenFlashEnabled = true
+    profile.screenFlashTimeoutMs = 100
+    let rig = try makeRig(profile, lens: .front)
+    defer { removeRig(rig) }
+    await ready(rig)
+    rig.camera.setPhotoFlash(.on)
+    await eventually("photo flash on") { rig.camera.state.photoFlash == .on }
+
+    _ = try await rig.camera.takePhoto()
+    #expect(rig.backend.count("photo flash=on") == 1)
+    await eventually("screen flash cleared") { rig.camera.state.screenFlash == nil }
+  }
+
   @Test
   func inv_capture_95_native_facts_reach_state_and_clear_on_lens_switch() async throws {
     let rig = try makeRig(.moment)

@@ -1317,6 +1317,48 @@ class MediaCameraTest {
     Unit
   }
 
+  // CAPTURE-98: the front screen flash holds the photo until the app reports the white screen.
+  @Test
+  fun inv_capture_98_screen_flash_waits_for_ready_then_shoots() = runBlocking {
+    val rig = rig(photoMovie.copy(screenFlashEnabled = true), CameraLens.FRONT) { backend, _ -> backend.hasFlash = false }
+    try {
+      ready(rig)
+      rig.camera.setPhotoFlash(PhotoFlash.ON)
+      eventually("photo flash on") { rig.camera.state.value.photoFlash == PhotoFlash.ON }
+
+      val shot = async(Dispatchers.Default) { rig.camera.takePhoto() }
+      eventually("screen flash 1") { rig.camera.state.value.screenFlash == 1UL }
+      assertEquals(0, rig.backend.count("photo flash=on"))
+      rig.camera.screenFlashReady(2UL)
+      Thread.sleep(100)
+      assertEquals(0, rig.backend.count("photo flash=on"))
+      rig.camera.screenFlashReady(1UL)
+      shot.await()
+      assertEquals(1, rig.backend.count("photo flash=on"))
+      eventually("screen flash cleared") { rig.camera.state.value.screenFlash == null }
+    } finally {
+      removeRig(rig)
+    }
+    Unit
+  }
+
+  @Test
+  fun inv_capture_98_screen_flash_deadline_shoots_without_ready() = runBlocking {
+    val rig = rig(photoMovie.copy(screenFlashEnabled = true, screenFlashTimeoutMs = 100u), CameraLens.FRONT) { backend, _ -> backend.hasFlash = false }
+    try {
+      ready(rig)
+      rig.camera.setPhotoFlash(PhotoFlash.ON)
+      eventually("photo flash on") { rig.camera.state.value.photoFlash == PhotoFlash.ON }
+
+      rig.camera.takePhoto()
+      assertEquals(1, rig.backend.count("photo flash=on"))
+      eventually("screen flash cleared") { rig.camera.state.value.screenFlash == null }
+    } finally {
+      removeRig(rig)
+    }
+    Unit
+  }
+
   @Test
   fun inv_capture_95_native_facts_reach_state_and_clear_on_lens_switch() = runBlocking {
     val rig = rig(moment)

@@ -105,6 +105,7 @@ class MediaCamera internal constructor(
   private var shooting: Job? = null
   private var reading: Job? = null
   private var ticker: Job? = null
+  private var flashDeadline: Job? = null
   private var recordingFile: File? = null
   private var recordedEnd = RecordEnd.COMPLETED
   private var clipInfo: MediaInfo? = null
@@ -248,6 +249,9 @@ class MediaCamera internal constructor(
 
   /** Returns focus and exposure to the continuous mode and clears `state.focus`. */
   fun releaseFocus() = post(CaptureEvent.ReleaseFocus)
+
+  /** Tells the camera that the white screen of `state.screenFlash` is on screen. Without it the photo is taken after the profile's `screenFlashTimeoutMs`. */
+  fun screenFlashReady(id: ULong) = post(CaptureEvent.ScreenFlashReady(id))
 
   /**
    * Gives the frames of the preview to [analyzer], at most [maxPerSecond] a second, for the search of a face. The analyzer closes the image.
@@ -542,6 +546,15 @@ class MediaCamera internal constructor(
       }
       is CaptureAction.Focus -> backend.focus(action.id, action.point, action.lock) { ok -> post(CaptureEvent.FocusDone(action.id, ok)) }
       CaptureAction.ReleaseFocus -> backend.releaseFocus()
+      is CaptureAction.ScreenFlash -> {
+        flashDeadline?.cancel()
+        val id = action.id
+        val timeoutMs = action.timeoutMs.toLong()
+        flashDeadline = scope.launch {
+          delay(timeoutMs)
+          post(CaptureEvent.ScreenFlashTimeout(id))
+        }
+      }
     }
   }
 

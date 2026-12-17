@@ -300,6 +300,11 @@ public final class MediaCamera: @unchecked Sendable {
     post(.releaseFocus)
   }
 
+  /// Tells the camera that the white screen of `state.screenFlash` is on screen. Without it the photo is taken after the profile's `screenFlashTimeoutMs`.
+  public func screenFlashReady(_ id: UInt64) {
+    post(.screenFlashReady(id: id))
+  }
+
   /// Gives the frames of the preview to `handler`, at most `maxPerSecond` a second, for the search of a face. The camera holds no frame output while nobody listens.
   public func observeFrames(maxPerSecond: Double, _ handler: @escaping @Sendable (CameraFrame) -> Void) -> CameraFrameObservation {
     let id = UUID()
@@ -515,6 +520,12 @@ public final class MediaCamera: @unchecked Sendable {
       backend.focus(id: id, point: point, lock: lock) { [weak self] ok in self?.post(.focusDone(id: id, ok: ok)) }
     case .releaseFocus:
       backend.releaseFocus()
+    case let .screenFlash(id, timeoutMs):
+      let current = epoch
+      queue.asyncAfter(deadline: .now() + .milliseconds(Int(timeoutMs))) { [weak self] in
+        guard let self, self.epoch == current else { return }
+        self.post(.screenFlashTimeout(id: id))
+      }
     }
   }
 
