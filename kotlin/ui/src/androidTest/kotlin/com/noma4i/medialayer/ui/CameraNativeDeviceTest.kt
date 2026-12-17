@@ -135,7 +135,7 @@ class CameraNativeDeviceTest {
 
   private enum class Disturbance { LENS, PREVIEW }
 
-  private fun record(audio: Boolean, lens: CameraLens = CameraLens.BACK, kind: CaptureKind = CaptureKind.MOMENT, mirrored: Boolean = false, disturb: Disturbance? = null, holdMs: Long = 0) = runBlocking {
+  private fun record(audio: Boolean, lens: CameraLens = CameraLens.BACK, kind: CaptureKind = CaptureKind.MOMENT, mirrored: Boolean = false, disturb: Disturbance? = null, holdMs: Long = 0, firstFrame: Boolean = false) = runBlocking {
     val profile = captureProfile(kind).copy(audio = audio).let { if (mirrored) it.copy(mirrorFrontVideo = true) else it }
     val failures = async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) { Media.failures.collect { reported.add(it) } }
     val hearing = async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) { checkNotNull(layer).microphoneAvailability.collect { heard.value += it } }
@@ -197,8 +197,28 @@ class CameraNativeDeviceTest {
       assertEquals("the audio packets follow the profile", audio, found.audio > 0)
       if (audio) assertEquals(MediaFormat.MIMETYPE_AUDIO_AAC, found.audioMime)
       assertTrue("the clip is ${clip.durationMs} ms, the least take is ${profile.minTakeMs}", clip.durationMs.toULong() >= profile.minTakeMs)
+      if (firstFrame) {
+        val retriever = MediaMetadataRetriever()
+        var frame: android.graphics.Bitmap? = null
+        try {
+          retriever.setDataSource(clip.file.absolutePath)
+          frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+          assertNotNull("the first frame of ${clip.file} decodes", frame)
+          android.util.Log.i("MediaLayerProbe", "PROBE take first frame lens=$lens width=${frame!!.width} height=${frame.height}")
+          assertTrue("the first frame is portrait, ${frame.width}x${frame.height}", frame.height > frame.width)
+        } finally {
+          frame?.recycle()
+          retriever.release()
+        }
+      }
     }
   }
+
+  @Test
+  fun portrait_first_frame_with_sound_on_back() = record(audio = true, lens = CameraLens.BACK, kind = CaptureKind.MOMENT, firstFrame = true)
+
+  @Test
+  fun portrait_first_frame_with_sound_on_front() = record(audio = true, lens = CameraLens.FRONT, kind = CaptureKind.MOMENT, firstFrame = true)
 
   /** INV-AUDIO-85 on the platform: the circle stop of the Yupi A16 case, then a voice at once while the preview lives, three times; a voice during a take is busy. */
   @Test
