@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.69.0 - 2026-12-18
+
+### Added
+
+- MediaLayer remoteFile reads a remote file through the media disk cache.
+
 ## 3.68.1 - 2026-12-18
 
 ### Fixed
