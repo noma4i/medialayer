@@ -27,6 +27,7 @@ Recovery: exit code 3 and `URGENT` mean the clear proof is missing. The app stay
 Offline check of this path with stub commands: `bash scripts/check_probe_exit.sh`.
 
 Checks: `open` (READY in 5 s), `take_front_5s` (circle), `take_back_5s` (moment), `take_front_15s` (pause after stop not above 1.5 s), `trace_rules` (angle, no frameOutput commit while bound, audio track, no rewrite),
-`coverage` (the coverage line as printed, `coverage=absent` before it exists; no take refused), `voice_5s`.
+`coverage` (the coverage line as printed, `coverage=absent` before it exists; no take refused), `voice_5s`,
+Moment API (`CaptureMode.photoVideo`): `testM1_photoVideoFactsPhotoMoviePhoto`, `testM2_zoomMainLensUnits`, `testM3_focusSettles`, `testM4_torchAndPhotoFlash`, `testM5_frontScreenFlash`.
 The run is saved under `target/device-ios/<time>/`, with `files/` holding the clips, `probe.log` and the first frame of every clip as PNG:
 look at the PNGs by eye, the orientation of a face is not a number.

@@ -443,4 +443,185 @@ final class ProbeTests: XCTestCase {
     XCTAssertEqual(tracks, 1)
     try? FileManager.default.copyItem(at: recording.url, to: file)
   }
+
+  /// The Moment API profile: photo and movie on one preview, the ultra-wide set on the back lens.
+  private func momentProfile(screenFlash: Bool = false) -> CaptureProfile {
+    var profile = CaptureProfile.moment
+    profile.mode = .photoVideo
+    profile.photoSize = PixelSize(width: 1080, height: 1920)
+    profile.maxDurationMs = 60_000
+    profile.minTakeMs = 0
+    profile.ultraWide = true
+    profile.screenFlashEnabled = screenFlash
+    return profile
+  }
+
+  /// Opens the camera, runs `body` and closes it on every path, also on a thrown error or a cancelled test.
+  @MainActor private func withCamera(_ profile: CaptureProfile, _ lens: CameraLens, _ body: (MediaCamera) async throws -> Void) async throws {
+    let (camera, _) = try await open(profile, lens)
+    defer { ProbeScreen.shared.camera = nil }
+    do {
+      try await body(camera)
+    } catch {
+      try? await close(camera)
+      throw error
+    }
+    try await close(camera)
+  }
+
+  /// Polls every 20 ms until `condition` holds. Returns the wait in ms, or nil after `seconds`.
+  @MainActor private func waitMs(_ seconds: Double, _ condition: () -> Bool) async throws -> Int? {
+    let started = Date()
+    while !condition() {
+      if Date().timeIntervalSince(started) > seconds { return nil }
+      try await Task.sleep(nanoseconds: 20_000_000)
+    }
+    return Int(Date().timeIntervalSince(started) * 1000)
+  }
+
+  /// Copies a delivered file into the run folder like `take()` does.
+  private func keep(_ url: URL, as name: String) throws -> URL {
+    let kept = Self.folder.appendingPathComponent(name)
+    try? FileManager.default.removeItem(at: kept)
+    try FileManager.default.copyItem(at: url, to: kept)
+    return kept
+  }
+
+  /// Opens a photo-and-movie camera: its facts at READY, a photo, a 3 s movie, a photo again, all on the same READY back camera.
+  @MainActor func testM1_photoVideoFactsPhotoMoviePhoto() async throws {
+    try await withCamera(momentProfile(), .back) { camera in
+      let facts = try XCTUnwrap(camera.state.facts)
+      probe("m1_facts", [("zoomStops", facts.zoomStops), ("hasTorch", facts.hasTorch), ("hasPhotoFlash", facts.hasPhotoFlash), ("canLockFocus", facts.canLockFocus),
+                         ("hasUltraWide", facts.hasUltraWide), ("centerStageSupported", facts.centerStageSupported), ("centerStageActive", String(describing: facts.centerStageActive)),
+                         ("stabilization", String(describing: facts.stabilization)), ("videoSize", String(describing: facts.videoSize)), ("photoSize", String(describing: facts.photoSize)),
+                         ("visibleShortSpan", String(describing: facts.visibleShortSpan)), ("zoomMin", camera.state.zoomMin), ("zoomMax", camera.state.zoomMax)])
+      let first = try await camera.takePhoto()
+      let firstFile = try keep(first.url, as: "m1_photo_1.jpg")
+      probe("m1_photo_1", [("size", "\(first.width)x\(first.height)"), ("lens", String(describing: first.lens))])
+      XCTAssertTrue(FileManager.default.fileExists(atPath: firstFile.path))
+      XCTAssertGreaterThan(first.width, 0)
+      XCTAssertGreaterThan(first.height, 0)
+      try await camera.startRecording()
+      try await Task.sleep(nanoseconds: 3_000_000_000)
+      let clip = try await camera.stopRecording()
+      let movie = try keep(clip.url, as: "m1_movie.mp4")
+      let movieFacts = try await self.facts(of: movie)
+      probe("m1_movie", [("audioTracks", movieFacts.audioTracks), ("videoS", String(format: "%.2f", movieFacts.videoSeconds)), ("audioS", String(format: "%.2f", movieFacts.audioSeconds)),
+                         ("size", "\(Int(movieFacts.size.width))x\(Int(movieFacts.size.height))"), ("clipMs", clip.durationMs)])
+      XCTAssertEqual(movieFacts.audioTracks, 1)
+      XCTAssertEqual(movieFacts.videoSeconds, 3, accuracy: 0.7)
+      let second = try await camera.takePhoto()
+      let secondFile = try keep(second.url, as: "m1_photo_2.jpg")
+      probe("m1_photo_2", [("size", "\(second.width)x\(second.height)"), ("lens", String(describing: second.lens))])
+      XCTAssertTrue(FileManager.default.fileExists(atPath: secondFile.path))
+      XCTAssertGreaterThan(second.width, 0)
+      XCTAssertGreaterThan(second.height, 0)
+      probe("m1_end", [("phase", String(describing: camera.state.phase)), ("lens", String(describing: camera.state.lens))])
+      XCTAssertTrue(camera.state.isReady, "the camera stays ready: \(camera.state)")
+      XCTAssertEqual(camera.state.lens, .back)
+      XCTAssertNotEqual(camera.state.phase, .failed)
+    }
+  }
+
+  /// Zoom in the units of the main lens: 2, then 0.5 when the ultra-wide stop exists, then 1.
+  @MainActor func testM2_zoomMainLensUnits() async throws {
+    try await withCamera(momentProfile(), .back) { camera in
+      let facts = try XCTUnwrap(camera.state.facts)
+      probe("m2_facts", [("zoomStops", facts.zoomStops), ("zoomMin", camera.state.zoomMin), ("zoomMax", camera.state.zoomMax)])
+      XCTAssertLessThanOrEqual(camera.state.zoomMin, 1)
+      XCTAssertGreaterThanOrEqual(camera.state.zoomMax, 1)
+      camera.setZoom(2, rampMs: 200)
+      let twoMs = try await waitMs(3) { camera.state.zoom == 2 }
+      probe("m2_zoom_2", [("settledMs", String(describing: twoMs)), ("zoom", camera.state.zoom)])
+      XCTAssertNotNil(twoMs, "zoom 2 not reached: \(camera.state)")
+      if facts.zoomStops.contains(0.5) {
+        camera.setZoom(0.5)
+        let halfMs = try await waitMs(3) { camera.state.zoom == 0.5 }
+        probe("m2_zoom_0.5", [("settledMs", String(describing: halfMs)), ("zoom", camera.state.zoom)])
+        XCTAssertNotNil(halfMs, "zoom 0.5 not reached: \(camera.state)")
+      } else {
+        probe("m2_zoom_0.5", [("result", "no ultra-wide")])
+      }
+      camera.setZoom(1)
+      let oneMs = try await waitMs(3) { camera.state.zoom == 1 }
+      probe("m2_zoom_1", [("settledMs", String(describing: oneMs)), ("zoom", camera.state.zoom)])
+      XCTAssertNotNil(oneMs, "zoom 1 not reached: \(camera.state)")
+    }
+  }
+
+  /// Tap focus settles: the center with the lock the lens allows, then a release, then a second point without a lock.
+  @MainActor func testM3_focusSettles() async throws {
+    try await withCamera(momentProfile(), .back) { camera in
+      let facts = try XCTUnwrap(camera.state.facts)
+      camera.focus(at: PreviewPoint(x: 0.5, y: 0.5), lock: facts.canLockFocus)
+      let doneMs = try await waitMs(5) { camera.state.focus?.done == true }
+      probe("m3_focus_center", [("canLockFocus", facts.canLockFocus), ("doneMs", doneMs.map(String.init) ?? "not done"), ("focus", String(describing: camera.state.focus))])
+      guard doneMs != nil else { return XCTFail("the focus never reported done: \(camera.state)") }
+      XCTAssertEqual(camera.state.focus?.locked, facts.canLockFocus)
+      camera.releaseFocus()
+      let releasedMs = try await waitMs(2) { camera.state.focus == nil }
+      probe("m3_focus_release", [("releasedMs", String(describing: releasedMs))])
+      XCTAssertNotNil(releasedMs, "the focus was not released: \(camera.state)")
+      camera.focus(at: PreviewPoint(x: 0.2, y: 0.8), lock: false)
+      let cornerMs = try await waitMs(5) { camera.state.focus?.done == true }
+      probe("m3_focus_corner", [("doneMs", cornerMs.map(String.init) ?? "not done"), ("focus", String(describing: camera.state.focus))])
+      XCTAssertNotNil(cornerMs, "the second focus never reported done: \(camera.state)")
+    }
+  }
+
+  /// Torch and photo flash follow the facts of the lens.
+  @MainActor func testM4_torchAndPhotoFlash() async throws {
+    try await withCamera(momentProfile(), .back) { camera in
+      let facts = try XCTUnwrap(camera.state.facts)
+      camera.setTorch(true)
+      let torchOnMs = try await waitMs(2) { camera.state.torch == facts.hasTorch }
+      probe("m4_torch_on", [("hasTorch", facts.hasTorch), ("settledMs", String(describing: torchOnMs)), ("torch", camera.state.torch)])
+      XCTAssertNotNil(torchOnMs, "torch not \(facts.hasTorch): \(camera.state)")
+      camera.setTorch(false)
+      let torchOffMs = try await waitMs(2) { !camera.state.torch }
+      probe("m4_torch_off", [("settledMs", String(describing: torchOffMs)), ("torch", camera.state.torch)])
+      XCTAssertNotNil(torchOffMs, "torch not off: \(camera.state)")
+      let expected: PhotoFlash = facts.hasPhotoFlash ? .auto : .off
+      camera.setPhotoFlash(.auto)
+      let flashMs = try await waitMs(2) { camera.state.photoFlash == expected }
+      probe("m4_photo_flash", [("hasPhotoFlash", facts.hasPhotoFlash), ("settledMs", String(describing: flashMs)), ("photoFlash", String(describing: camera.state.photoFlash))])
+      XCTAssertNotNil(flashMs, "photo flash not \(expected): \(camera.state)")
+      let photo = try await camera.takePhoto()
+      let file = try keep(photo.url, as: "m4_photo.jpg")
+      probe("m4_photo", [("size", "\(photo.width)x\(photo.height)"), ("lens", String(describing: photo.lens))])
+      XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+    }
+  }
+
+  /// The front lens with the flash on: the library asks for a lit screen, or the lens has its own flash.
+  @MainActor func testM5_frontScreenFlash() async throws {
+    try await withCamera(momentProfile(screenFlash: true), .front) { camera in
+      let facts = try XCTUnwrap(camera.state.facts)
+      camera.setPhotoFlash(.on)
+      var result: Result<CapturedPhoto, Error>?
+      let shot = Task { @MainActor in
+        do { result = .success(try await camera.takePhoto()) } catch { result = .failure(error) }
+      }
+      defer { shot.cancel() }
+      let seenMs = try await waitMs(2) { camera.state.screenFlash != nil || result != nil }
+      if let id = camera.state.screenFlash {
+        probe("m5_screen_flash", [("id", id), ("seenMs", String(describing: seenMs)), ("hasPhotoFlash", facts.hasPhotoFlash)])
+        camera.screenFlashReady(id)
+        let photoMs = try await waitMs(3) { result != nil }
+        probe("m5_photo", [("photoMs", String(describing: photoMs)), ("screenFlash", String(describing: camera.state.screenFlash))])
+        let photo = try XCTUnwrap(result, "no photo after screenFlashReady: \(camera.state)").get()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: try keep(photo.url, as: "m5_photo.jpg").path))
+        XCTAssertNil(camera.state.screenFlash, "the screen flash stays after the photo")
+      } else if facts.hasPhotoFlash {
+        let photoMs = try await waitMs(5) { result != nil }
+        probe("m5_native_front_flash", [("photoMs", String(describing: photoMs)), ("screenFlash", String(describing: camera.state.screenFlash))])
+        let photo = try XCTUnwrap(result, "no photo with the native front flash: \(camera.state)").get()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: try keep(photo.url, as: "m5_photo.jpg").path))
+        XCTAssertNil(camera.state.screenFlash)
+      } else {
+        probe("m5_failed", [("state", String(describing: camera.state))])
+        XCTFail("neither a screen flash nor a native front flash: \(camera.state)")
+      }
+    }
+  }
 }
