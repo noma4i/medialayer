@@ -14,6 +14,25 @@ fn invalid(detail: &str) -> MediaError {
     MediaError::InvalidSpec { detail: detail.to_string() }
 }
 
+/// Short-side field of view of a native frame in micro-degrees, from the horizontal field the camera reports.
+/// `frame` is the native size before any turn: its width is the horizontal side. A frame not wider than high keeps the horizontal field.
+/// `None` for a zero side, a field that is not finite or outside (0, 180) degrees, or a result that rounds to 0.
+#[uniffi::export]
+pub fn capture_short_field(frame: PixelSize, horizontal_degrees: f64) -> Option<u32> {
+    if frame.width == 0 || frame.height == 0 || !horizontal_degrees.is_finite() || horizontal_degrees <= 0.0 || horizontal_degrees >= 180.0 {
+        return None;
+    }
+    let degrees = if frame.width <= frame.height {
+        horizontal_degrees
+    } else {
+        let half = (horizontal_degrees / 2.0).to_radians();
+        let ratio = f64::from(frame.height) / f64::from(frame.width);
+        2.0 * (half.tan() * ratio).atan().to_degrees()
+    };
+    let micro = (degrees * 1_000_000.0).round();
+    if micro >= 1.0 { Some(micro as u32) } else { None }
+}
+
 /// Geometry of the preview and the file for one frame (the displayed sides, after the turn, before the mirror).
 /// Without `square` the crop is the whole frame. With `square` it is the centered square of the short side, offsets floored.
 /// `output_size` defaults to the crop size. A given size keeps the crop ratio exactly and never exceeds the crop (no upscaling).

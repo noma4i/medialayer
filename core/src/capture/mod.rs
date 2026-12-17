@@ -14,7 +14,7 @@ pub use profile::{capture_profile, check_capture_profile, stabilization_mode, Ca
 pub use refusal::{camera_refusal_text, capture_cost, capture_file_name, is_capture_orphan, shot_cost, CameraRefusal, CaptureFileKind};
 pub use rules::{capture_tick_ms, flash_plan, frame_gate, microphone_lost, record_verdict, recovery_step, zoom_target, FaultKind, RecordEnd, RecordVerdict, RecoveryAction};
 pub use upright::capture_upright_plan;
-pub use framing::{capture_framing, CaptureFraming};
+pub use framing::{capture_framing, capture_short_field, CaptureFraming};
 pub use state::{capture_run, capture_step, CameraPhase, CameraState, CaptureAction, CaptureEvent, CaptureRun, CaptureStep, TakeOutcome};
 
 #[cfg(test)]

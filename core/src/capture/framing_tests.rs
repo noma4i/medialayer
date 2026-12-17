@@ -1,4 +1,4 @@
-use super::{capture_framing, CaptureFraming};
+use super::{capture_framing, capture_short_field, CaptureFraming};
 use crate::api::MediaError;
 use crate::ffi::PixelSize;
 use crate::send_prep::PixelRect;
@@ -84,4 +84,33 @@ fn inv_capture_02_framing_u32_boundary() {
     assert_eq!(square.crop, rect(0, 0, max - 1, max - 1));
     assert_eq!(capture_framing(size(max, 2), true, None).unwrap().crop, rect((max - 2) / 2, 0, 2, 2));
     assert!(is_invalid(capture_framing(size(max, max - 1), false, Some(size(max - 1, max - 1)))));
+}
+
+#[test]
+fn inv_capture_02_field_native_landscape_sizes() {
+    assert_eq!(capture_short_field(size(1440, 1080), 90.0), Some(73_739_795));
+    assert_eq!(capture_short_field(size(1920, 1080), 90.0), Some(58_715_507));
+}
+
+#[test]
+fn inv_capture_02_field_portrait_and_square_keep_horizontal() {
+    assert_eq!(capture_short_field(size(1080, 1440), 90.0), Some(90_000_000));
+    assert_eq!(capture_short_field(size(1080, 1080), 90.0), Some(90_000_000));
+}
+
+#[test]
+fn inv_capture_02_field_reduced_size_same_angle() {
+    assert_eq!(capture_short_field(size(720, 540), 90.0), capture_short_field(size(1440, 1080), 90.0));
+    assert_eq!(capture_short_field(size(960, 540), 90.0), capture_short_field(size(1920, 1080), 90.0));
+}
+
+#[test]
+fn inv_capture_02_field_invalid_inputs_are_none() {
+    let frame = size(1440, 1080);
+    for degrees in [0.0, -1.0, -90.0, 180.0, 181.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(capture_short_field(frame, degrees), None);
+    }
+    assert_eq!(capture_short_field(size(0, 1080), 90.0), None);
+    assert_eq!(capture_short_field(size(1440, 0), 90.0), None);
+    assert_eq!(capture_short_field(size(u32::MAX, 1), 1e-9), None);
 }
