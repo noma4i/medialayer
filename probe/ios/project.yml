@@ -45,7 +45,25 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         TEST_HOST: $(BUILT_PRODUCTS_DIR)/MediaLayerProbe.app/MediaLayerProbe
         BUNDLE_LOADER: $(TEST_HOST)
+  GrantTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [GrantTests]
+    dependencies:
+      - target: MediaLayerProbe
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(PROBE_BUNDLE_ID:default=com.noma4i.medialayer.probe).granttests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: MediaLayerProbe
 schemes:
+  ProbeGrants:
+    build:
+      targets:
+        MediaLayerProbe: all
+        GrantTests: [test]
+    test:
+      targets: [GrantTests]
   MediaLayerProbe:
     build:
       targets:

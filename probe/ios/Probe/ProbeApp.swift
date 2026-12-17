@@ -1,3 +1,4 @@
+import AVFoundation
 import MediaLayer
 import MediaLayerUI
 import SwiftUI
@@ -23,7 +24,56 @@ struct ProbeApp: App {
   }
 
   var body: some Scene {
-    WindowGroup { ProbeView().mediaLayer(opening: Self.opening) }
+    WindowGroup {
+      if CommandLine.arguments.contains("-ProbePermissionsOnly") {
+        GrantsView()
+      } else {
+        ProbeView().mediaLayer(opening: Self.opening)
+      }
+    }
+  }
+}
+
+/// Permission-only mode for GrantTests: no layer, no recording. Each prompt starts from its own button.
+struct GrantsView: View {
+  @State private var state = "ready"
+  @State private var camera = AVCaptureDevice.authorizationStatus(for: .video)
+  @State private var microphone = AVCaptureDevice.authorizationStatus(for: .audio)
+
+  var body: some View {
+    VStack(spacing: 16) {
+      Text(state).accessibilityIdentifier("state")
+      Text(Self.name(camera)).accessibilityIdentifier("camera-status")
+      Text(Self.name(microphone)).accessibilityIdentifier("microphone-status")
+      if camera == .notDetermined {
+        Button("request-camera") { ask(.video, "request-camera") }.accessibilityIdentifier("request-camera")
+      }
+      // The next prompt starts only after the camera is granted: a failure stops the chain.
+      if microphone == .notDetermined && camera == .authorized {
+        Button("request-microphone") { ask(.audio, "request-microphone") }.accessibilityIdentifier("request-microphone")
+      }
+    }
+    .padding()
+  }
+
+  private func ask(_ type: AVMediaType, _ step: String) {
+    state = step
+    Task { @MainActor in
+      let granted = await AVCaptureDevice.requestAccess(for: type)
+      camera = AVCaptureDevice.authorizationStatus(for: .video)
+      microphone = AVCaptureDevice.authorizationStatus(for: .audio)
+      state = granted ? "granted" : "denied"
+    }
+  }
+
+  private static func name(_ status: AVAuthorizationStatus) -> String {
+    switch status {
+    case .authorized: "authorized"
+    case .notDetermined: "notDetermined"
+    case .denied: "denied"
+    case .restricted: "restricted"
+    @unknown default: "unknown"
+    }
   }
 }
 

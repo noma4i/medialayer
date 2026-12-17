@@ -50,16 +50,18 @@ final class ProbeTests: XCTestCase {
     Task { @MainActor in ProbeScreen.shared.report += "\n" + text }
   }
 
-  private func permissions() async {
-    for type in [AVMediaType.video, .audio] {
-      if AVCaptureDevice.authorizationStatus(for: type) == .notDetermined { _ = await AVCaptureDevice.requestAccess(for: type) }
-      XCTAssertEqual(AVCaptureDevice.authorizationStatus(for: type), .authorized, "grant camera and microphone to MediaLayerProbe on the phone, then run again")
-    }
+  private struct NotGranted: Error, CustomStringConvertible {
+    let description = "permission missing: run the ProbeGrants scheme (GrantTests/testGrants) first"
+  }
+
+  /// Hosted tests never raise a prompt: a missing grant stops the test here.
+  private func permissions(_ types: [AVMediaType] = [.video, .audio]) throws {
+    for type in types where AVCaptureDevice.authorizationStatus(for: type) != .authorized { throw NotGranted() }
   }
 
   /// Opens a camera on the probe screen and waits for READY. Returns the camera and the wait in ms.
   @MainActor private func open(_ profile: CaptureProfile, _ lens: CameraLens) async throws -> (MediaCamera, Int) {
-    await permissions()
+    try permissions()
     _ = try await ProbeApp.opening.value
     let camera = try MediaCamera(profile: profile, lens: lens)
     let started = Date()
@@ -417,7 +419,7 @@ final class ProbeTests: XCTestCase {
   }
 
   @MainActor func test9_voice5s() async throws {
-    await permissions()
+    try permissions([.audio])
     _ = try await ProbeApp.opening.value
     let recorder = MediaVoiceRecorder()
     let file = Self.folder.appendingPathComponent("voice_5s.m4a")
