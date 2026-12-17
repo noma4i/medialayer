@@ -98,6 +98,12 @@ pub struct CaptureProfile {
     pub center_stage: Option<CenterStage>,
     #[uniffi(default = None)]
     pub mirror_front_preview: Option<bool>,
+    /// The front lens lights the screen for a photo with the flash `On` when the lens has no flash unit.
+    #[uniffi(default = false)]
+    pub screen_flash_enabled: bool,
+    /// How long the machine waits for the screen to be lit before it takes the photo anyway, 100 to 10000 ms.
+    #[uniffi(default = 1000)]
+    pub screen_flash_timeout_ms: u32,
 }
 
 /// Whether the front lens preview is mirrored: an explicit `mirror_front_preview` wins, otherwise the file flag of the mode (photo or video). The back lens is never mirrored, the platform checks the lens.
@@ -128,6 +134,8 @@ pub fn capture_profile(kind: CaptureKind) -> CaptureProfile {
         start_zoom: None,
         center_stage: None,
         mirror_front_preview: None,
+        screen_flash_enabled: false,
+        screen_flash_timeout_ms: 1000,
     };
     match kind {
         CaptureKind::Photo => CaptureProfile { mode: CaptureMode::Photo, photo_size: Some(PixelSize { width: 1080, height: 1920 }), audio: false, ..base },
@@ -155,6 +163,9 @@ pub fn check_capture_profile(profile: CaptureProfile) -> Result<CaptureProfile, 
     }
     if !(FPS_LEAST..=FPS_MOST).contains(&profile.fps) {
         return refuse("the frame rate is outside 1 to 60");
+    }
+    if !(100..=10_000).contains(&profile.screen_flash_timeout_ms) {
+        return refuse("the screen flash timeout is outside 100 ms to 10 seconds");
     }
     if profile.photo_quality == 0 || profile.photo_quality > 100 {
         return refuse("the photo quality is outside 1 to 100");

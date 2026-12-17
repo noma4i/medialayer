@@ -1222,3 +1222,67 @@ fn inv_capture_97_lens_change_release_and_close_clear_the_focus() {
     let reopened = drive(profile, off, &[CaptureEvent::DemandOn, open_with(1.0, 8.0, measured()), CaptureEvent::Streaming { on: true }, tap(0.5, 0.5, false)]).0;
     assert_eq!(reopened.state.focus.map(|focus| focus.id), Some(2), "ids keep growing across a reopen");
 }
+
+fn screen_profile(enabled: bool) -> CaptureProfile {
+    CaptureProfile { screen_flash_enabled: enabled, ..photo_profile() }
+}
+
+fn lens_ready(profile: CaptureProfile, lens: CameraLens, unit: bool, mode: PhotoFlash) -> CaptureRun {
+    let open = [CaptureEvent::DemandOn, CaptureEvent::Opened { zoom_min: 1.0, zoom_max: 5.0, facts: flash_unit(unit) }, CaptureEvent::Streaming { on: true }, CaptureEvent::SetPhotoFlash { mode }];
+    drive(profile, capture_run(lens), &open).0
+}
+
+#[test]
+fn inv_capture_98_screen_flash_waits_for_the_matching_ready_then_takes_one_photo() {
+    let profile = screen_profile(true);
+    let front = lens_ready(profile, CameraLens::Front, false, PhotoFlash::On);
+    assert_eq!(front.state.photo_flash, PhotoFlash::On, "the screen counts as a flash unit");
+    let asked = capture_step(front, CaptureEvent::Photo, profile);
+    assert_eq!(asked.actions, vec![CaptureAction::ScreenFlash { id: 1, timeout_ms: 1000 }]);
+    assert_eq!((asked.run.state.screen_flash, asked.run.state.shooting), (Some(1), true));
+    let other = capture_step(asked.run, CaptureEvent::ScreenFlashReady { id: 2 }, profile);
+    assert_eq!((other.run, other.actions), (asked.run, vec![]), "another id changes nothing");
+    let ready = capture_step(asked.run, CaptureEvent::ScreenFlashReady { id: 1 }, profile);
+    assert_eq!(ready.actions, vec![CaptureAction::TakePhoto]);
+    assert_eq!(ready.run.state.screen_flash, Some(1), "the flash stays until the photo is done");
+    let again = capture_step(ready.run, CaptureEvent::ScreenFlashReady { id: 1 }, profile);
+    assert_eq!((again.run, again.actions), (ready.run, vec![]), "a second ready takes no second photo");
+    let late = capture_step(ready.run, CaptureEvent::ScreenFlashTimeout { id: 1 }, profile);
+    assert_eq!((late.run, late.actions), (ready.run, vec![]), "a timeout after the exposure does nothing");
+    let done = capture_step(ready.run, CaptureEvent::PhotoDone { ok: true }, profile);
+    assert_eq!((done.run.state.screen_flash, done.run.state.shooting), (None, false));
+}
+
+#[test]
+fn inv_capture_98_timeout_takes_the_photo_without_the_screen() {
+    let profile = screen_profile(true);
+    let asked = capture_step(lens_ready(profile, CameraLens::Front, false, PhotoFlash::On), CaptureEvent::Photo, profile);
+    let timed = capture_step(asked.run, CaptureEvent::ScreenFlashTimeout { id: 1 }, profile);
+    assert_eq!((timed.run.state.screen_flash, timed.actions), (None, vec![CaptureAction::TakePhoto]));
+    let ready = capture_step(timed.run, CaptureEvent::ScreenFlashReady { id: 1 }, profile);
+    assert_eq!((ready.run, ready.actions), (timed.run, vec![]), "a late ready takes no second photo");
+}
+
+#[test]
+fn inv_capture_98_auto_back_lens_native_unit_and_disabled_use_the_plain_photo() {
+    let cases = [
+        ("auto front", screen_profile(true), CameraLens::Front, false, PhotoFlash::Auto),
+        ("on back with a unit", screen_profile(true), CameraLens::Back, true, PhotoFlash::On),
+        ("on front with a native unit", screen_profile(true), CameraLens::Front, true, PhotoFlash::On),
+        ("on front with the screen flash disabled", screen_profile(false), CameraLens::Front, false, PhotoFlash::On),
+    ];
+    for (name, profile, lens, unit, mode) in cases {
+        let step = capture_step(lens_ready(profile, lens, unit, mode), CaptureEvent::Photo, profile);
+        assert_eq!((step.actions, step.run.state.screen_flash), (vec![CaptureAction::TakePhoto], None), "{name}");
+    }
+}
+
+#[test]
+fn inv_capture_98_close_clears_the_screen_flash() {
+    let profile = screen_profile(true);
+    let asked = capture_step(lens_ready(profile, CameraLens::Front, false, PhotoFlash::On), CaptureEvent::Photo, profile).run;
+    for (name, event) in [("demand off", CaptureEvent::DemandOff), ("layer closed", CaptureEvent::LayerClosed), ("fault reset", CaptureEvent::Fault { kind: FaultKind::Reset })] {
+        let run = capture_step(asked, event, profile).run;
+        assert_eq!((run.state.screen_flash, run.screen_exposing, run.state.shooting), (None, false, false), "{name}");
+    }
+}

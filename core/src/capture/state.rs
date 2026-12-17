@@ -77,6 +77,9 @@ pub struct CameraState {
     /// The tap focus. Cleared with the facts and on every lens change.
     #[uniffi(default = None)]
     pub focus: Option<CameraFocus>,
+    /// The id of the screen flash a photo waits for. Present from the photo command until the photo is done, the timeout fires or the session ends.
+    #[uniffi(default = None)]
+    pub screen_flash: Option<u64>,
 }
 
 /// The state of a camera and what the machine remembers between steps. The platform keeps one run per camera and replaces it with the step result.
@@ -99,6 +102,12 @@ pub struct CaptureRun {
     /// The id of the last accepted focus. It stays monotonic across releases.
     #[uniffi(default = 0)]
     pub focus_seq: u64,
+    /// The id of the last screen flash. It stays monotonic across sessions.
+    #[uniffi(default = 0)]
+    pub screen_seq: u64,
+    /// The screen is lit and the photo is taken: a late timeout does nothing.
+    #[uniffi(default = false)]
+    pub screen_exposing: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
@@ -130,6 +139,8 @@ pub enum CaptureEvent {
     Focus { point: PreviewPoint, lock: bool },
     ReleaseFocus,
     FocusDone { id: u64, ok: bool },
+    ScreenFlashReady { id: u64 },
+    ScreenFlashTimeout { id: u64 },
 }
 
 /// A delivered clip belongs to its take: the platform keeps the clip of every `Captured { take }` until the app fetches it with `clip(take)` or the layer closes (`LayerClosed`).
@@ -151,6 +162,7 @@ pub enum CaptureAction {
     RampZoom { ratio: f32, ramp_ms: u32 },
     Focus { id: u64, point: PreviewPoint, lock: bool },
     ReleaseFocus,
+    ScreenFlash { id: u64, timeout_ms: u32 },
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -163,7 +175,7 @@ pub struct CaptureStep {
 #[uniffi::export]
 pub fn capture_run(lens: CameraLens) -> CaptureRun {
     CaptureRun {
-        state: CameraState { phase: CameraPhase::Idle, lens, torch: false, photo_flash: PhotoFlash::Off, zoom: 1.0, zoom_min: 1.0, zoom_max: 1.0, recorded_ms: 0, shooting: false, fault: None, refused_ms: None, take: None, outcome: None, facts: None, focus: None },
+        state: CameraState { phase: CameraPhase::Idle, lens, torch: false, photo_flash: PhotoFlash::Off, zoom: 1.0, zoom_min: 1.0, zoom_max: 1.0, recorded_ms: 0, shooting: false, fault: None, refused_ms: None, take: None, outcome: None, facts: None, focus: None, screen_flash: None },
         open: false,
         streaming: false,
         audio_flowing: None,
@@ -176,6 +188,8 @@ pub fn capture_run(lens: CameraLens) -> CaptureRun {
         pending_lens: None,
         take_lens: lens,
         focus_seq: 0,
+        screen_seq: 0,
+        screen_exposing: false,
     }
 }
 

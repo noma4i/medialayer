@@ -33,6 +33,8 @@ fn inv_capture_01_all_preset_fields() {
         start_zoom: None,
         center_stage: None,
         mirror_front_preview: None,
+        screen_flash_enabled: false,
+        screen_flash_timeout_ms: 1000,
     };
     assert_eq!(capture_profile(CaptureKind::Photo), literal(CaptureMode::Photo, None, Some(size(1080, 1920)), 0, 0, false, VideoStabilization::Off));
     assert_eq!(capture_profile(CaptureKind::Moment), literal(CaptureMode::Video, Some(size(1280, 720)), None, 10_000, 500, true, VideoStabilization::Off));
@@ -254,4 +256,19 @@ fn inv_capture_02_widest_ignores_a_format_without_photos_or_with_a_zero_side_and
     let big = span(size(1440, 1080), &[(30, 30)], Some(3120));
     assert_eq!(pick_with(&[big.clone(), wide.clone()], CaptureKind::Moment, None), Some(1), "no aspect: the spans are not read");
     assert_eq!(pick_with(&[big, wide], CaptureKind::Moment, Some(CaptureAspect::Automatic)), Some(1));
+}
+
+#[test]
+fn inv_capture_98_the_screen_flash_timeout_is_checked() {
+    let photo = capture_profile(CaptureKind::Photo);
+    for timeout in [99, 10_001] {
+        assert!(refused(CaptureProfile { screen_flash_timeout_ms: timeout, ..photo }), "{timeout}");
+    }
+    for timeout in [100, 10_000] {
+        assert!(check_capture_profile(CaptureProfile { screen_flash_timeout_ms: timeout, ..photo }).is_ok(), "{timeout}");
+    }
+    for kind in KINDS {
+        let profile = capture_profile(kind);
+        assert_eq!((profile.screen_flash_enabled, profile.screen_flash_timeout_ms), (false, 1000), "{kind:?}");
+    }
 }

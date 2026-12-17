@@ -179,10 +179,14 @@ impl Capture {
             CaptureRunEvent::Input(CaptureEvent::Refuse { reason }) => { context.fail(*reason); Transition(State::failed()) }
             CaptureRunEvent::Input(CaptureEvent::PhotoDone { ok }) if context.run.state.shooting => {
                 context.run.state.shooting = false;
+                context.run.state.screen_flash = None;
+                context.run.screen_exposing = false;
                 context.run.state.fault = (!ok).then_some(CameraRefusal::PhotoFailed);
                 context.run.state.refused_ms = None;
                 if let Some(lens) = context.run.pending_lens.take() { context.rebind(lens); Transition(State::opening()) } else { Handled }
             }
+            CaptureRunEvent::Input(CaptureEvent::ScreenFlashReady { id }) => { context.screen_flash_ready(*id); Handled }
+            CaptureRunEvent::Input(CaptureEvent::ScreenFlashTimeout { id }) => { context.screen_flash_timeout(*id); Handled }
             CaptureRunEvent::Input(CaptureEvent::RecordStarted) if context.run.starting => {
                 context.run.starting = false;
                 context.run.started = true;
@@ -228,9 +232,10 @@ impl CaptureRunInput {
         state.zoom = 1.0;
         state.recorded_ms = 0;
         state.shooting = false;
+        state.screen_flash = None;
         state.fault = None;
         state.refused_ms = None;
-        self.run = CaptureRun { open: false, streaming: false, starting: false, started: false, discard: false, microphone_lost: false, end: None, pending_lens: None, ..self.run };
+        self.run = CaptureRun { open: false, streaming: false, screen_exposing: false, starting: false, started: false, discard: false, microphone_lost: false, end: None, pending_lens: None, ..self.run };
     }
 
     fn demand_on(&mut self) {
@@ -266,7 +271,8 @@ impl CaptureRunInput {
         let first = !self.run.open;
         state.zoom = if first { target } else { state.zoom.clamp(state.zoom_min, state.zoom_max) };
         state.torch = flash_plan(state.torch, facts.has_torch);
-        state.photo_flash = photo_flash_plan(state.photo_flash, facts.has_photo_flash);
+        let front_screen = state.lens == CameraLens::Front && self.profile.screen_flash_enabled;
+        state.photo_flash = photo_flash_plan(state.photo_flash, facts.has_photo_flash || front_screen);
         state.facts = Some(zoom_stops(facts, state.lens, state.zoom_min, state.zoom_max));
         self.run.open = true;
         if self.run.state.torch { self.actions.push(CaptureAction::SetTorch { on: true }); }
@@ -307,8 +313,34 @@ impl CaptureRunInput {
         let takes_photo = matches!(self.profile.mode, CaptureMode::Photo | CaptureMode::PhotoVideo);
         if takes_photo && !self.run.state.shooting && !self.recording_in_progress() {
             self.run.state.shooting = true;
-            self.actions.push(CaptureAction::TakePhoto);
+            if self.lights_screen() {
+                self.run.screen_seq = self.run.screen_seq.saturating_add(1);
+                let id = self.run.screen_seq;
+                self.run.state.screen_flash = Some(id);
+                self.run.screen_exposing = false;
+                self.actions.push(CaptureAction::ScreenFlash { id, timeout_ms: self.profile.screen_flash_timeout_ms });
+            } else {
+                self.actions.push(CaptureAction::TakePhoto);
+            }
         }
+    }
+
+    /// The front lens has no flash unit of its own, the profile asks for the screen and the flash is `On`.
+    fn lights_screen(&self) -> bool {
+        let has_unit = self.run.state.facts.is_some_and(|facts| facts.has_photo_flash);
+        self.run.state.lens == CameraLens::Front && self.profile.screen_flash_enabled && !has_unit && self.run.state.photo_flash == PhotoFlash::On
+    }
+
+    fn screen_flash_ready(&mut self, id: u64) {
+        if self.run.state.screen_flash != Some(id) || self.run.screen_exposing { return; }
+        self.run.screen_exposing = true;
+        self.actions.push(CaptureAction::TakePhoto);
+    }
+
+    fn screen_flash_timeout(&mut self, id: u64) {
+        if self.run.state.screen_flash != Some(id) || self.run.screen_exposing { return; }
+        self.run.state.screen_flash = None;
+        self.actions.push(CaptureAction::TakePhoto);
     }
 
     fn start(&mut self) {
@@ -403,7 +435,8 @@ impl CaptureRunInput {
 
     fn set_photo_flash(&mut self, mode: PhotoFlash) {
         if !matches!(self.profile.mode, CaptureMode::Photo | CaptureMode::PhotoVideo) { return; }
-        let has_unit = self.run.state.facts.is_some_and(|facts| facts.has_photo_flash);
+        let front_screen = self.run.state.lens == CameraLens::Front && self.profile.screen_flash_enabled;
+        let has_unit = self.run.state.facts.is_some_and(|facts| facts.has_photo_flash) || front_screen;
         self.run.state.photo_flash = if self.run.open { photo_flash_plan(mode, has_unit) } else { mode };
     }
 
