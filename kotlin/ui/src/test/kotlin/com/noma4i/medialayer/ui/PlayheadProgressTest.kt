@@ -3,6 +3,7 @@ package com.noma4i.medialayer.ui
 import com.noma4i.medialayer.CameraLens
 import com.noma4i.medialayer.CameraPhase
 import com.noma4i.medialayer.CameraState
+import com.noma4i.medialayer.PhotoFlash
 import com.noma4i.medialayer.PlayheadAnchor
 import com.noma4i.medialayer.PlayheadReport
 import com.noma4i.medialayer.VoicePhase
@@ -14,7 +15,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 private fun cameraState(phase: CameraPhase, recordedMs: ULong, take: ULong?) =
-  CameraState(phase, CameraLens.BACK, false, false, 1f, 1f, 1f, recordedMs, false, null, null, take, null)
+  CameraState(phase, CameraLens.BACK, false, PhotoFlash.OFF, 1f, 1f, 1f, recordedMs, false, null, null, take, null)
 
 private fun cameraReport(state: CameraState, limitMs: ULong, nowMs: ULong, previousTake: ULong?) =
   takeReport(state.recordedMs, state.phase == CameraPhase.RECORDING, state.take, limitMs, nowMs, previousTake)

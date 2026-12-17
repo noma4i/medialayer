@@ -84,7 +84,7 @@ class MediaCamera internal constructor(
   init { checkCaptureProfile(profile) }
   private val queue = Executors.newSingleThreadExecutor { Thread(it, "medialayer-camera").apply { isDaemon = true } }
   private var run = CaptureRun(
-    CameraState(CameraPhase.IDLE, lens, false, false, 1f, 1f, 1f, 0uL, false, null, null, null, null, null),
+    CameraState(CameraPhase.IDLE, lens, false, PhotoFlash.OFF, 1f, 1f, 1f, 0uL, false, null, null, null, null, null),
     false, false, null, false, false, false, false, null, false, null, lens
   )
   private val published = MutableStateFlow(run.state)
