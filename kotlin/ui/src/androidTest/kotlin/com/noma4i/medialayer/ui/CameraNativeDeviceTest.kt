@@ -256,8 +256,9 @@ class CameraNativeDeviceTest {
 
   private enum class Disturbance { LENS, PREVIEW }
 
-  private fun record(audio: Boolean, lens: CameraLens = CameraLens.BACK, kind: CaptureKind = CaptureKind.MOMENT, mirrored: Boolean = false, disturb: Disturbance? = null, holdMs: Long = 0, firstFrame: Boolean = false, framing: Boolean = false) = runBlocking {
+  private fun record(audio: Boolean, lens: CameraLens = CameraLens.BACK, kind: CaptureKind = CaptureKind.MOMENT, mirrored: Boolean = false, disturb: Disturbance? = null, holdMs: Long = 0, firstFrame: Boolean = false, framing: Boolean = false, square480: Boolean = false) = runBlocking {
     val profile = captureProfile(kind).copy(audio = audio).let { if (mirrored) it.copy(mirrorFrontVideo = true) else it }
+      .let { if (square480) it.copy(outputCrop = com.noma4i.medialayer.OutputCrop.SQUARE, outputSize = com.noma4i.medialayer.PixelSize(480u, 480u)) else it }
     val failures = async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) { Media.failures.collect { reported.add(it) } }
     val hearing = async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) { checkNotNull(layer).microphoneAvailability.collect { heard.value += it } }
     val composed = CompletableDeferred<MediaCamera>()
@@ -337,7 +338,12 @@ class CameraNativeDeviceTest {
           frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
           assertNotNull("the first frame of ${clip.file} decodes", frame)
           android.util.Log.i("MediaLayerProbe", "PROBE take first frame lens=$lens width=${frame!!.width} height=${frame.height}")
-          assertTrue("the first frame is portrait, ${frame.width}x${frame.height}", frame.height > frame.width)
+          if (square480) {
+            assertEquals("the decoded first frame is 480x480, ${frame.width}x${frame.height}", 480 to 480, frame.width to frame.height)
+            assertEquals("clip.frame is 480x480, ${clip.frame}", 480u to 480u, clip.frame?.let { it.width to it.height })
+          } else {
+            assertTrue("the first frame is portrait, ${frame.width}x${frame.height}", frame.height > frame.width)
+          }
         } finally {
           frame?.recycle()
           retriever.release()
@@ -355,6 +361,12 @@ class CameraNativeDeviceTest {
 
   @Test
   fun portrait_first_frame_with_sound_on_front() = record(audio = true, lens = CameraLens.FRONT, kind = CaptureKind.MOMENT, firstFrame = true)
+
+  @Test
+  fun square_first_frame_with_sound_on_front() = record(audio = true, lens = CameraLens.FRONT, kind = CaptureKind.CIRCLE, mirrored = true, holdMs = 1_500, firstFrame = true, square480 = true)
+
+  @Test
+  fun square_first_frame_with_sound_on_back() = record(audio = true, lens = CameraLens.BACK, kind = CaptureKind.CIRCLE, holdMs = 1_500, firstFrame = true, square480 = true)
 
   /** INV-AUDIO-85 on the platform: the circle stop of the Yupi A16 case, then a voice at once while the preview lives, three times; a voice during a take is busy. */
   @Test

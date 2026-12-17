@@ -77,7 +77,7 @@ final class ProbeTests: XCTestCase {
     _ = camera
   }
 
-  private struct Facts { var size = CGSize.zero; var identity = false; var audioTracks = 0; var videoSeconds = 0.0; var audioSeconds = 0.0 }
+  private struct Facts { var size = CGSize.zero; var decoded = CGSize.zero; var identity = false; var audioTracks = 0; var videoSeconds = 0.0; var audioSeconds = 0.0 }
 
   private func facts(of url: URL) async throws -> Facts {
     let asset = AVURLAsset(url: url)
@@ -95,11 +95,12 @@ final class ProbeTests: XCTestCase {
     let generator = AVAssetImageGenerator(asset: asset)
     generator.appliesPreferredTrackTransform = true
     let image = try await generator.image(at: .zero).image
+    facts.decoded = CGSize(width: image.width, height: image.height)
     try UIImage(cgImage: image).pngData()?.write(to: Self.folder.appendingPathComponent(url.deletingPathExtension().lastPathComponent + ".png"))
     return facts
   }
 
-  @MainActor private func take(_ name: String, profile: CaptureProfile, lens: CameraLens, seconds: Double) async throws {
+  @MainActor private func take(_ name: String, profile: CaptureProfile, lens: CameraLens, seconds: Double, square: Bool = false) async throws {
     let (camera, _) = try await open(profile, lens)
     try await camera.startRecording()
     try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
@@ -111,10 +112,17 @@ final class ProbeTests: XCTestCase {
     try FileManager.default.copyItem(at: clip.url, to: kept)
     let facts = try await facts(of: kept)
     probe(name, [("stopToClipMs", stopToClipMs), ("uprightMs", stopToClipMs), ("size", "\(Int(facts.size.width))x\(Int(facts.size.height))"), ("identity", facts.identity), ("audioTracks", facts.audioTracks),
-                 ("videoS", String(format: "%.2f", facts.videoSeconds)), ("audioS", String(format: "%.2f", facts.audioSeconds)), ("clipMs", clip.durationMs)])
+                 ("videoS", String(format: "%.2f", facts.videoSeconds)), ("audioS", String(format: "%.2f", facts.audioSeconds)), ("clipMs", clip.durationMs),
+                 ("decoded", "\(Int(facts.decoded.width))x\(Int(facts.decoded.height))"), ("frame", String(describing: clip.frame))])
     try await close(camera)
+    if square {
+      XCTAssertEqual(facts.decoded, CGSize(width: 480, height: 480), "the decoded first image is 480x480")
+      XCTAssertEqual(facts.size, CGSize(width: 480, height: 480), "the displayed size is 480x480")
+      XCTAssertEqual(clip.frame, ImageSize(width: 480, height: 480), "clip.frame is 480x480")
+      XCTAssertTrue(facts.identity, "the delivered square take has an identity matrix")
+    }
     // Only a mirrored front take is re-encoded, so only it has an identity matrix and upright pixels; the other takes keep their rotation tag.
-    if lens == .front && profile.mirrorFrontVideo {
+    if lens == .front && profile.mirrorFrontVideo && !square {
       XCTAssertTrue(facts.identity, "the delivered mirrored take has an identity matrix")
       XCTAssertGreaterThan(facts.size.height, facts.size.width)
     }
@@ -143,6 +151,18 @@ final class ProbeTests: XCTestCase {
     profile.mirrorFrontVideo = true
     try await take("take_front_mirrored_5s", profile: profile, lens: .front, seconds: 5)
   }
+  /// 480 square circle take with audio, through the public profile: front is mirrored, back is not.
+  private func squareProfile(mirrorFront: Bool) -> CaptureProfile {
+    var profile = CaptureProfile.circle
+    profile.mirrorFrontVideo = mirrorFront
+    profile.outputCrop = .square
+    profile.outputSize = PixelSize(width: 480, height: 480)
+    return profile
+  }
+
+  @MainActor func testSquareFront() async throws { try await take("take_square_front_5s", profile: squareProfile(mirrorFront: true), lens: .front, seconds: 5, square: true) }
+  @MainActor func testSquareBack() async throws { try await take("take_square_back_5s", profile: squareProfile(mirrorFront: false), lens: .back, seconds: 5, square: true) }
+
   private struct PCMLevel { var samples = 0; var peak = 0; var rms = 0.0 }
 
   /// Reads the first audio track as signed 16-bit interleaved linear PCM in 64 KiB pieces, so memory stays bounded. Call it off the main thread.
