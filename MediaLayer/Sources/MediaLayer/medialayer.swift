@@ -6469,13 +6469,188 @@ public func FfiConverterTypeBitrateStep_lower(_ value: BitrateStep) -> RustBuffe
 
 
 /**
+ * What the native camera measured on open. `stop_*` are computed by core only (`CaptureEvent::Opened` overwrites the supplied values): the zoom stops reachable on the lens inside the zoom bounds.
+ * A measurement the platform did not take (`center_stage_active`, `stabilization`, sizes, `visible_short_span`) stays `None`.
+ */
+public struct CameraFacts: Equatable, Hashable {
+    public var hasTorch: Bool
+    public var hasPhotoFlash: Bool
+    public var canFlipWhileRecording: Bool
+    public var canLockFocus: Bool
+    public var centerStageSupported: Bool
+    public var hasUltraWide: Bool
+    public var centerStageActive: Bool?
+    public var stabilization: VideoStabilization?
+    public var videoSize: PixelSize?
+    public var photoSize: PixelSize?
+    public var visibleShortSpan: UInt32?
+    public var stopHalf: Bool
+    public var stopOne: Bool
+    public var stopTwo: Bool
+    public var stopFive: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(hasTorch: Bool, hasPhotoFlash: Bool, canFlipWhileRecording: Bool, canLockFocus: Bool, centerStageSupported: Bool, hasUltraWide: Bool, centerStageActive: Bool?, stabilization: VideoStabilization?, videoSize: PixelSize?, photoSize: PixelSize?, visibleShortSpan: UInt32?, stopHalf: Bool, stopOne: Bool, stopTwo: Bool, stopFive: Bool) {
+        self.hasTorch = hasTorch
+        self.hasPhotoFlash = hasPhotoFlash
+        self.canFlipWhileRecording = canFlipWhileRecording
+        self.canLockFocus = canLockFocus
+        self.centerStageSupported = centerStageSupported
+        self.hasUltraWide = hasUltraWide
+        self.centerStageActive = centerStageActive
+        self.stabilization = stabilization
+        self.videoSize = videoSize
+        self.photoSize = photoSize
+        self.visibleShortSpan = visibleShortSpan
+        self.stopHalf = stopHalf
+        self.stopOne = stopOne
+        self.stopTwo = stopTwo
+        self.stopFive = stopFive
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension CameraFacts: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCameraFacts: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CameraFacts {
+        return
+            try CameraFacts(
+                hasTorch: FfiConverterBool.read(from: &buf), 
+                hasPhotoFlash: FfiConverterBool.read(from: &buf), 
+                canFlipWhileRecording: FfiConverterBool.read(from: &buf), 
+                canLockFocus: FfiConverterBool.read(from: &buf), 
+                centerStageSupported: FfiConverterBool.read(from: &buf), 
+                hasUltraWide: FfiConverterBool.read(from: &buf), 
+                centerStageActive: FfiConverterOptionBool.read(from: &buf), 
+                stabilization: FfiConverterOptionTypeVideoStabilization.read(from: &buf), 
+                videoSize: FfiConverterOptionTypePixelSize.read(from: &buf), 
+                photoSize: FfiConverterOptionTypePixelSize.read(from: &buf), 
+                visibleShortSpan: FfiConverterOptionUInt32.read(from: &buf), 
+                stopHalf: FfiConverterBool.read(from: &buf), 
+                stopOne: FfiConverterBool.read(from: &buf), 
+                stopTwo: FfiConverterBool.read(from: &buf), 
+                stopFive: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CameraFacts, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.hasTorch, into: &buf)
+        FfiConverterBool.write(value.hasPhotoFlash, into: &buf)
+        FfiConverterBool.write(value.canFlipWhileRecording, into: &buf)
+        FfiConverterBool.write(value.canLockFocus, into: &buf)
+        FfiConverterBool.write(value.centerStageSupported, into: &buf)
+        FfiConverterBool.write(value.hasUltraWide, into: &buf)
+        FfiConverterOptionBool.write(value.centerStageActive, into: &buf)
+        FfiConverterOptionTypeVideoStabilization.write(value.stabilization, into: &buf)
+        FfiConverterOptionTypePixelSize.write(value.videoSize, into: &buf)
+        FfiConverterOptionTypePixelSize.write(value.photoSize, into: &buf)
+        FfiConverterOptionUInt32.write(value.visibleShortSpan, into: &buf)
+        FfiConverterBool.write(value.stopHalf, into: &buf)
+        FfiConverterBool.write(value.stopOne, into: &buf)
+        FfiConverterBool.write(value.stopTwo, into: &buf)
+        FfiConverterBool.write(value.stopFive, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCameraFacts_lift(_ buf: RustBuffer) throws -> CameraFacts {
+    return try FfiConverterTypeCameraFacts.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCameraFacts_lower(_ value: CameraFacts) -> RustBuffer {
+    return FfiConverterTypeCameraFacts.lower(value)
+}
+
+
+/**
+ * The tap focus of the camera. `id` grows with every accepted focus and never repeats in a run. `locked` is true only when the lens can lock focus. `done` is true once the native focus settled.
+ */
+public struct CameraFocus: Equatable, Hashable {
+    public var id: UInt64
+    public var point: PreviewPoint
+    public var locked: Bool
+    public var done: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: UInt64, point: PreviewPoint, locked: Bool, done: Bool) {
+        self.id = id
+        self.point = point
+        self.locked = locked
+        self.done = done
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension CameraFocus: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCameraFocus: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CameraFocus {
+        return
+            try CameraFocus(
+                id: FfiConverterUInt64.read(from: &buf), 
+                point: FfiConverterTypePreviewPoint.read(from: &buf), 
+                locked: FfiConverterBool.read(from: &buf), 
+                done: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CameraFocus, into buf: inout [UInt8]) {
+        FfiConverterUInt64.write(value.id, into: &buf)
+        FfiConverterTypePreviewPoint.write(value.point, into: &buf)
+        FfiConverterBool.write(value.locked, into: &buf)
+        FfiConverterBool.write(value.done, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCameraFocus_lift(_ buf: RustBuffer) throws -> CameraFocus {
+    return try FfiConverterTypeCameraFocus.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCameraFocus_lower(_ value: CameraFocus) -> RustBuffer {
+    return FfiConverterTypeCameraFocus.lower(value)
+}
+
+
+/**
  * What the app sees of a camera. `shooting` is true while a photo is taken, `recorded_ms` grows only in `Recording`, `refused_ms` is the length of the recording a `TooShort` fault refused.
  */
 public struct CameraState: Equatable, Hashable {
     public var phase: CameraPhase
     public var lens: CameraLens
-    public var flash: Bool
-    public var hasFlash: Bool
+    public var torch: Bool
+    public var photoFlash: PhotoFlash
     public var zoom: Float
     public var zoomMin: Float
     public var zoomMax: Float
@@ -6485,14 +6660,35 @@ public struct CameraState: Equatable, Hashable {
     public var refusedMs: UInt64?
     public var take: UInt64?
     public var outcome: TakeOutcome?
+    /**
+     * Present from `Opened` until the camera closes, rebinds, fails, goes off or the layer closes.
+     */
+    public var facts: CameraFacts?
+    /**
+     * The tap focus. Cleared with the facts and on every lens change.
+     */
+    public var focus: CameraFocus?
+    /**
+     * The id of the screen flash a photo waits for. Present from the photo command until the photo is done, the timeout fires or the session ends.
+     */
+    public var screenFlash: UInt64?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(phase: CameraPhase, lens: CameraLens, flash: Bool, hasFlash: Bool, zoom: Float, zoomMin: Float, zoomMax: Float, recordedMs: UInt64, shooting: Bool, fault: CameraRefusal?, refusedMs: UInt64?, take: UInt64?, outcome: TakeOutcome?) {
+    public init(phase: CameraPhase, lens: CameraLens, torch: Bool, photoFlash: PhotoFlash, zoom: Float, zoomMin: Float, zoomMax: Float, recordedMs: UInt64, shooting: Bool, fault: CameraRefusal?, refusedMs: UInt64?, take: UInt64?, outcome: TakeOutcome?, 
+        /**
+         * Present from `Opened` until the camera closes, rebinds, fails, goes off or the layer closes.
+         */facts: CameraFacts? = nil, 
+        /**
+         * The tap focus. Cleared with the facts and on every lens change.
+         */focus: CameraFocus? = nil, 
+        /**
+         * The id of the screen flash a photo waits for. Present from the photo command until the photo is done, the timeout fires or the session ends.
+         */screenFlash: UInt64? = nil) {
         self.phase = phase
         self.lens = lens
-        self.flash = flash
-        self.hasFlash = hasFlash
+        self.torch = torch
+        self.photoFlash = photoFlash
         self.zoom = zoom
         self.zoomMin = zoomMin
         self.zoomMax = zoomMax
@@ -6502,6 +6698,9 @@ public struct CameraState: Equatable, Hashable {
         self.refusedMs = refusedMs
         self.take = take
         self.outcome = outcome
+        self.facts = facts
+        self.focus = focus
+        self.screenFlash = screenFlash
     }
 
     
@@ -6522,8 +6721,8 @@ public struct FfiConverterTypeCameraState: FfiConverterRustBuffer {
             try CameraState(
                 phase: FfiConverterTypeCameraPhase.read(from: &buf), 
                 lens: FfiConverterTypeCameraLens.read(from: &buf), 
-                flash: FfiConverterBool.read(from: &buf), 
-                hasFlash: FfiConverterBool.read(from: &buf), 
+                torch: FfiConverterBool.read(from: &buf), 
+                photoFlash: FfiConverterTypePhotoFlash.read(from: &buf), 
                 zoom: FfiConverterFloat.read(from: &buf), 
                 zoomMin: FfiConverterFloat.read(from: &buf), 
                 zoomMax: FfiConverterFloat.read(from: &buf), 
@@ -6532,15 +6731,18 @@ public struct FfiConverterTypeCameraState: FfiConverterRustBuffer {
                 fault: FfiConverterOptionTypeCameraRefusal.read(from: &buf), 
                 refusedMs: FfiConverterOptionUInt64.read(from: &buf), 
                 take: FfiConverterOptionUInt64.read(from: &buf), 
-                outcome: FfiConverterOptionTypeTakeOutcome.read(from: &buf)
+                outcome: FfiConverterOptionTypeTakeOutcome.read(from: &buf), 
+                facts: FfiConverterOptionTypeCameraFacts.read(from: &buf), 
+                focus: FfiConverterOptionTypeCameraFocus.read(from: &buf), 
+                screenFlash: FfiConverterOptionUInt64.read(from: &buf)
         )
     }
 
     public static func write(_ value: CameraState, into buf: inout [UInt8]) {
         FfiConverterTypeCameraPhase.write(value.phase, into: &buf)
         FfiConverterTypeCameraLens.write(value.lens, into: &buf)
-        FfiConverterBool.write(value.flash, into: &buf)
-        FfiConverterBool.write(value.hasFlash, into: &buf)
+        FfiConverterBool.write(value.torch, into: &buf)
+        FfiConverterTypePhotoFlash.write(value.photoFlash, into: &buf)
         FfiConverterFloat.write(value.zoom, into: &buf)
         FfiConverterFloat.write(value.zoomMin, into: &buf)
         FfiConverterFloat.write(value.zoomMax, into: &buf)
@@ -6550,6 +6752,9 @@ public struct FfiConverterTypeCameraState: FfiConverterRustBuffer {
         FfiConverterOptionUInt64.write(value.refusedMs, into: &buf)
         FfiConverterOptionUInt64.write(value.take, into: &buf)
         FfiConverterOptionTypeTakeOutcome.write(value.outcome, into: &buf)
+        FfiConverterOptionTypeCameraFacts.write(value.facts, into: &buf)
+        FfiConverterOptionTypeCameraFocus.write(value.focus, into: &buf)
+        FfiConverterOptionUInt64.write(value.screenFlash, into: &buf)
     }
 }
 
@@ -6570,7 +6775,66 @@ public func FfiConverterTypeCameraState_lower(_ value: CameraState) -> RustBuffe
 
 
 /**
+ * The crop of a captured frame and the size the written pixels get.
+ * `crop` is in the frame as the viewer sees it: after the turn, before the mirror.
+ */
+public struct CaptureFraming: Equatable, Hashable {
+    public var crop: PixelRect
+    public var output: PixelSize
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(crop: PixelRect, output: PixelSize) {
+        self.crop = crop
+        self.output = output
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension CaptureFraming: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCaptureFraming: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CaptureFraming {
+        return
+            try CaptureFraming(
+                crop: FfiConverterTypePixelRect.read(from: &buf), 
+                output: FfiConverterTypePixelSize.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CaptureFraming, into buf: inout [UInt8]) {
+        FfiConverterTypePixelRect.write(value.crop, into: &buf)
+        FfiConverterTypePixelSize.write(value.output, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCaptureFraming_lift(_ buf: RustBuffer) throws -> CaptureFraming {
+    return try FfiConverterTypeCaptureFraming.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCaptureFraming_lower(_ value: CaptureFraming) -> RustBuffer {
+    return FfiConverterTypeCaptureFraming.lower(value)
+}
+
+
+/**
  * What a camera place captures. A `Photo` profile has no video and no limit, a `Video` profile has a video size and a limit.
+ * The six trailing options are independent, `None` means the default of the preset: `Automatic`, no crop, native size, zoom one, `System`, the preview follows the file.
  */
 public struct CaptureProfile: Equatable, Hashable {
     public var mode: CaptureMode
@@ -6591,6 +6855,28 @@ public struct CaptureProfile: Equatable, Hashable {
     public var stabilization: VideoStabilization
     public var photoQuality: UInt32
     public var reducesRedEye: Bool
+    public var captureAspect: CaptureAspect?
+    public var outputCrop: OutputCrop?
+    public var outputSize: PixelSize?
+    public var startZoom: StartZoom?
+    public var centerStage: CenterStage?
+    public var mirrorFrontPreview: Bool?
+    /**
+     * The front lens lights the screen for a photo with the flash `On` when the lens has no flash unit.
+     */
+    public var screenFlashEnabled: Bool
+    /**
+     * How long the machine waits for the screen to be lit before it takes the photo anyway, 100 to 10000 ms.
+     */
+    public var screenFlashTimeoutMs: UInt32
+    /**
+     * The back lens opens the ultra-wide camera set of the phone, so the zoom reaches 0.5 in main-lens units.
+     */
+    public var ultraWide: Bool
+    /**
+     * The app allows a lens change during a recording. It takes effect only when `CameraFacts.can_flip_while_recording` is true, otherwise a lens change ends the take as before.
+     */
+    public var flipWhileRecording: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -6600,7 +6886,19 @@ public struct CaptureProfile: Equatable, Hashable {
          */mirrorFrontVideo: Bool, 
         /**
          * The preview of a photo profile and the photo of the front lens are mirrored.
-         */mirrorFrontPhoto: Bool = false, stabilization: VideoStabilization, photoQuality: UInt32, reducesRedEye: Bool) {
+         */mirrorFrontPhoto: Bool = false, stabilization: VideoStabilization, photoQuality: UInt32, reducesRedEye: Bool, captureAspect: CaptureAspect? = nil, outputCrop: OutputCrop? = nil, outputSize: PixelSize? = nil, startZoom: StartZoom? = nil, centerStage: CenterStage? = nil, mirrorFrontPreview: Bool? = nil, 
+        /**
+         * The front lens lights the screen for a photo with the flash `On` when the lens has no flash unit.
+         */screenFlashEnabled: Bool = false, 
+        /**
+         * How long the machine waits for the screen to be lit before it takes the photo anyway, 100 to 10000 ms.
+         */screenFlashTimeoutMs: UInt32 = UInt32(1000), 
+        /**
+         * The back lens opens the ultra-wide camera set of the phone, so the zoom reaches 0.5 in main-lens units.
+         */ultraWide: Bool = false, 
+        /**
+         * The app allows a lens change during a recording. It takes effect only when `CameraFacts.can_flip_while_recording` is true, otherwise a lens change ends the take as before.
+         */flipWhileRecording: Bool = false) {
         self.mode = mode
         self.videoSize = videoSize
         self.photoSize = photoSize
@@ -6613,6 +6911,16 @@ public struct CaptureProfile: Equatable, Hashable {
         self.stabilization = stabilization
         self.photoQuality = photoQuality
         self.reducesRedEye = reducesRedEye
+        self.captureAspect = captureAspect
+        self.outputCrop = outputCrop
+        self.outputSize = outputSize
+        self.startZoom = startZoom
+        self.centerStage = centerStage
+        self.mirrorFrontPreview = mirrorFrontPreview
+        self.screenFlashEnabled = screenFlashEnabled
+        self.screenFlashTimeoutMs = screenFlashTimeoutMs
+        self.ultraWide = ultraWide
+        self.flipWhileRecording = flipWhileRecording
     }
 
     
@@ -6642,7 +6950,17 @@ public struct FfiConverterTypeCaptureProfile: FfiConverterRustBuffer {
                 mirrorFrontPhoto: FfiConverterBool.read(from: &buf), 
                 stabilization: FfiConverterTypeVideoStabilization.read(from: &buf), 
                 photoQuality: FfiConverterUInt32.read(from: &buf), 
-                reducesRedEye: FfiConverterBool.read(from: &buf)
+                reducesRedEye: FfiConverterBool.read(from: &buf), 
+                captureAspect: FfiConverterOptionTypeCaptureAspect.read(from: &buf), 
+                outputCrop: FfiConverterOptionTypeOutputCrop.read(from: &buf), 
+                outputSize: FfiConverterOptionTypePixelSize.read(from: &buf), 
+                startZoom: FfiConverterOptionTypeStartZoom.read(from: &buf), 
+                centerStage: FfiConverterOptionTypeCenterStage.read(from: &buf), 
+                mirrorFrontPreview: FfiConverterOptionBool.read(from: &buf), 
+                screenFlashEnabled: FfiConverterBool.read(from: &buf), 
+                screenFlashTimeoutMs: FfiConverterUInt32.read(from: &buf), 
+                ultraWide: FfiConverterBool.read(from: &buf), 
+                flipWhileRecording: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -6659,6 +6977,16 @@ public struct FfiConverterTypeCaptureProfile: FfiConverterRustBuffer {
         FfiConverterTypeVideoStabilization.write(value.stabilization, into: &buf)
         FfiConverterUInt32.write(value.photoQuality, into: &buf)
         FfiConverterBool.write(value.reducesRedEye, into: &buf)
+        FfiConverterOptionTypeCaptureAspect.write(value.captureAspect, into: &buf)
+        FfiConverterOptionTypeOutputCrop.write(value.outputCrop, into: &buf)
+        FfiConverterOptionTypePixelSize.write(value.outputSize, into: &buf)
+        FfiConverterOptionTypeStartZoom.write(value.startZoom, into: &buf)
+        FfiConverterOptionTypeCenterStage.write(value.centerStage, into: &buf)
+        FfiConverterOptionBool.write(value.mirrorFrontPreview, into: &buf)
+        FfiConverterBool.write(value.screenFlashEnabled, into: &buf)
+        FfiConverterUInt32.write(value.screenFlashTimeoutMs, into: &buf)
+        FfiConverterBool.write(value.ultraWide, into: &buf)
+        FfiConverterBool.write(value.flipWhileRecording, into: &buf)
     }
 }
 
@@ -6700,6 +7028,18 @@ public struct CaptureRun: Equatable, Hashable {
      * The lens the running or last take was started on. A delivered clip carries this lens, not `state.lens`, which a lens change may already have moved on.
      */
     public var takeLens: CameraLens
+    /**
+     * The id of the last accepted focus. It stays monotonic across releases.
+     */
+    public var focusSeq: UInt64
+    /**
+     * The id of the last screen flash. It stays monotonic across sessions.
+     */
+    public var screenSeq: UInt64
+    /**
+     * The screen is lit and the photo is taken: a late timeout does nothing.
+     */
+    public var screenExposing: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -6709,7 +7049,16 @@ public struct CaptureRun: Equatable, Hashable {
          */microphoneLost: Bool, end: RecordEnd?, recoverySpent: Bool, pendingLens: CameraLens?, 
         /**
          * The lens the running or last take was started on. A delivered clip carries this lens, not `state.lens`, which a lens change may already have moved on.
-         */takeLens: CameraLens) {
+         */takeLens: CameraLens, 
+        /**
+         * The id of the last accepted focus. It stays monotonic across releases.
+         */focusSeq: UInt64 = UInt64(0), 
+        /**
+         * The id of the last screen flash. It stays monotonic across sessions.
+         */screenSeq: UInt64 = UInt64(0), 
+        /**
+         * The screen is lit and the photo is taken: a late timeout does nothing.
+         */screenExposing: Bool = false) {
         self.state = state
         self.`open` = `open`
         self.streaming = streaming
@@ -6722,6 +7071,9 @@ public struct CaptureRun: Equatable, Hashable {
         self.recoverySpent = recoverySpent
         self.pendingLens = pendingLens
         self.takeLens = takeLens
+        self.focusSeq = focusSeq
+        self.screenSeq = screenSeq
+        self.screenExposing = screenExposing
     }
 
     
@@ -6751,7 +7103,10 @@ public struct FfiConverterTypeCaptureRun: FfiConverterRustBuffer {
                 end: FfiConverterOptionTypeRecordEnd.read(from: &buf), 
                 recoverySpent: FfiConverterBool.read(from: &buf), 
                 pendingLens: FfiConverterOptionTypeCameraLens.read(from: &buf), 
-                takeLens: FfiConverterTypeCameraLens.read(from: &buf)
+                takeLens: FfiConverterTypeCameraLens.read(from: &buf), 
+                focusSeq: FfiConverterUInt64.read(from: &buf), 
+                screenSeq: FfiConverterUInt64.read(from: &buf), 
+                screenExposing: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -6768,6 +7123,9 @@ public struct FfiConverterTypeCaptureRun: FfiConverterRustBuffer {
         FfiConverterBool.write(value.recoverySpent, into: &buf)
         FfiConverterOptionTypeCameraLens.write(value.pendingLens, into: &buf)
         FfiConverterTypeCameraLens.write(value.takeLens, into: &buf)
+        FfiConverterUInt64.write(value.focusSeq, into: &buf)
+        FfiConverterUInt64.write(value.screenSeq, into: &buf)
+        FfiConverterBool.write(value.screenExposing, into: &buf)
     }
 }
 
@@ -6838,6 +7196,64 @@ public func FfiConverterTypeCaptureStep_lift(_ buf: RustBuffer) throws -> Captur
 #endif
 public func FfiConverterTypeCaptureStep_lower(_ value: CaptureStep) -> RustBuffer {
     return FfiConverterTypeCaptureStep.lower(value)
+}
+
+
+/**
+ * The framing of a take and the one encode it needs.
+ * `encode` is `None` when the take is delivered as it is: no mirror, the crop is the whole upright frame and the output keeps its size.
+ */
+public struct CaptureVideoPlan: Equatable, Hashable {
+    public var framing: CaptureFraming
+    public var encode: VideoPlan?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(framing: CaptureFraming, encode: VideoPlan?) {
+        self.framing = framing
+        self.encode = encode
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension CaptureVideoPlan: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCaptureVideoPlan: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CaptureVideoPlan {
+        return
+            try CaptureVideoPlan(
+                framing: FfiConverterTypeCaptureFraming.read(from: &buf), 
+                encode: FfiConverterOptionTypeVideoPlan.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CaptureVideoPlan, into buf: inout [UInt8]) {
+        FfiConverterTypeCaptureFraming.write(value.framing, into: &buf)
+        FfiConverterOptionTypeVideoPlan.write(value.encode, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCaptureVideoPlan_lift(_ buf: RustBuffer) throws -> CaptureVideoPlan {
+    return try FfiConverterTypeCaptureVideoPlan.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCaptureVideoPlan_lower(_ value: CaptureVideoPlan) -> RustBuffer {
+    return FfiConverterTypeCaptureVideoPlan.lower(value)
 }
 
 
@@ -8090,15 +8506,23 @@ public struct FormatCandidate: Equatable, Hashable {
     public var frameRates: [FpsRange]
     public var highPhotoQuality: Bool
     public var highestPhotoQuality: Bool
+    /**
+     * The field the format sees on the short axis at the common zoom, in one unit across the formats of a lens; 0 or `None` = unknown. Only `Widest` reads it.
+     */
+    public var visibleShortSpan: UInt32?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(videoSize: PixelSize, photoSizes: [PixelSize], frameRates: [FpsRange], highPhotoQuality: Bool, highestPhotoQuality: Bool) {
+    public init(videoSize: PixelSize, photoSizes: [PixelSize], frameRates: [FpsRange], highPhotoQuality: Bool, highestPhotoQuality: Bool, 
+        /**
+         * The field the format sees on the short axis at the common zoom, in one unit across the formats of a lens; 0 or `None` = unknown. Only `Widest` reads it.
+         */visibleShortSpan: UInt32? = nil) {
         self.videoSize = videoSize
         self.photoSizes = photoSizes
         self.frameRates = frameRates
         self.highPhotoQuality = highPhotoQuality
         self.highestPhotoQuality = highestPhotoQuality
+        self.visibleShortSpan = visibleShortSpan
     }
 
     
@@ -8121,7 +8545,8 @@ public struct FfiConverterTypeFormatCandidate: FfiConverterRustBuffer {
                 photoSizes: FfiConverterSequenceTypePixelSize.read(from: &buf), 
                 frameRates: FfiConverterSequenceTypeFpsRange.read(from: &buf), 
                 highPhotoQuality: FfiConverterBool.read(from: &buf), 
-                highestPhotoQuality: FfiConverterBool.read(from: &buf)
+                highestPhotoQuality: FfiConverterBool.read(from: &buf), 
+                visibleShortSpan: FfiConverterOptionUInt32.read(from: &buf)
         )
     }
 
@@ -8131,6 +8556,7 @@ public struct FfiConverterTypeFormatCandidate: FfiConverterRustBuffer {
         FfiConverterSequenceTypeFpsRange.write(value.frameRates, into: &buf)
         FfiConverterBool.write(value.highPhotoQuality, into: &buf)
         FfiConverterBool.write(value.highestPhotoQuality, into: &buf)
+        FfiConverterOptionUInt32.write(value.visibleShortSpan, into: &buf)
     }
 }
 
@@ -10535,6 +10961,63 @@ public func FfiConverterTypePoolSettings_lower(_ value: PoolSettings) -> RustBuf
 }
 
 
+/**
+ * A point of the visible preview, normalized 0..=1, origin top left. The platform maps it through its preview layer.
+ */
+public struct PreviewPoint: Equatable, Hashable {
+    public var x: Float
+    public var y: Float
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(x: Float, y: Float) {
+        self.x = x
+        self.y = y
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension PreviewPoint: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePreviewPoint: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PreviewPoint {
+        return
+            try PreviewPoint(
+                x: FfiConverterFloat.read(from: &buf), 
+                y: FfiConverterFloat.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PreviewPoint, into buf: inout [UInt8]) {
+        FfiConverterFloat.write(value.x, into: &buf)
+        FfiConverterFloat.write(value.y, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePreviewPoint_lift(_ buf: RustBuffer) throws -> PreviewPoint {
+    return try FfiConverterTypePreviewPoint.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePreviewPoint_lower(_ value: PreviewPoint) -> RustBuffer {
+    return FfiConverterTypePreviewPoint.lower(value)
+}
+
+
 public struct ReleaseCounts: Equatable, Hashable {
     public var timer: UInt64
     public var pressure: UInt64
@@ -12925,6 +13408,13 @@ public enum CaptureAction: Equatable, Hashable {
     )
     case setZoom(ratio: Float
     )
+    case rampZoom(ratio: Float, rampMs: UInt32
+    )
+    case focus(id: UInt64, point: PreviewPoint, lock: Bool
+    )
+    case releaseFocus
+    case screenFlash(id: UInt64, timeoutMs: UInt32
+    )
 
 
 
@@ -12971,6 +13461,17 @@ public struct FfiConverterTypeCaptureAction: FfiConverterRustBuffer {
         )
         
         case 11: return .setZoom(ratio: try FfiConverterFloat.read(from: &buf)
+        )
+        
+        case 12: return .rampZoom(ratio: try FfiConverterFloat.read(from: &buf), rampMs: try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        case 13: return .focus(id: try FfiConverterUInt64.read(from: &buf), point: try FfiConverterTypePreviewPoint.read(from: &buf), lock: try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 14: return .releaseFocus
+        
+        case 15: return .screenFlash(id: try FfiConverterUInt64.read(from: &buf), timeoutMs: try FfiConverterUInt32.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -13029,6 +13530,29 @@ public struct FfiConverterTypeCaptureAction: FfiConverterRustBuffer {
             writeInt(&buf, Int32(11))
             FfiConverterFloat.write(ratio, into: &buf)
             
+        
+        case let .rampZoom(ratio,rampMs):
+            writeInt(&buf, Int32(12))
+            FfiConverterFloat.write(ratio, into: &buf)
+            FfiConverterUInt32.write(rampMs, into: &buf)
+            
+        
+        case let .focus(id,point,lock):
+            writeInt(&buf, Int32(13))
+            FfiConverterUInt64.write(id, into: &buf)
+            FfiConverterTypePreviewPoint.write(point, into: &buf)
+            FfiConverterBool.write(lock, into: &buf)
+            
+        
+        case .releaseFocus:
+            writeInt(&buf, Int32(14))
+        
+        
+        case let .screenFlash(id,timeoutMs):
+            writeInt(&buf, Int32(15))
+            FfiConverterUInt64.write(id, into: &buf)
+            FfiConverterUInt32.write(timeoutMs, into: &buf)
+            
         }
     }
 }
@@ -13050,13 +13574,96 @@ public func FfiConverterTypeCaptureAction_lower(_ value: CaptureAction) -> RustB
 
 
 
+/**
+ * The aspect the camera format is chosen for. `Automatic` keeps the size penalty, `Widest` maximizes the visible field after the crop.
+ */
+
+public enum CaptureAspect: Equatable, Hashable {
+    
+    case automatic
+    case sixteenNine
+    case fourThree
+    case widest
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension CaptureAspect: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCaptureAspect: FfiConverterRustBuffer {
+    typealias SwiftType = CaptureAspect
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CaptureAspect {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .automatic
+        
+        case 2: return .sixteenNine
+        
+        case 3: return .fourThree
+        
+        case 4: return .widest
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CaptureAspect, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .automatic:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .sixteenNine:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .fourThree:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .widest:
+            writeInt(&buf, Int32(4))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCaptureAspect_lift(_ buf: RustBuffer) throws -> CaptureAspect {
+    return try FfiConverterTypeCaptureAspect.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCaptureAspect_lower(_ value: CaptureAspect) -> RustBuffer {
+    return FfiConverterTypeCaptureAspect.lower(value)
+}
+
+
+
 
 public enum CaptureEvent: Equatable, Hashable {
     
     case demandOn
     case demandOff
     case layerClosed
-    case opened(hasFlash: Bool, zoomMin: Float, zoomMax: Float
+    case opened(zoomMin: Float, zoomMax: Float, facts: CameraFacts
     )
     case cameraClosed
     case streaming(on: Bool
@@ -13084,9 +13691,22 @@ public enum CaptureEvent: Equatable, Hashable {
     )
     case setLens(lens: CameraLens
     )
-    case setFlash(on: Bool
+    case setTorch(on: Bool
+    )
+    case setPhotoFlash(mode: PhotoFlash
     )
     case zoomBy(factor: Float
+    )
+    case zoomTo(factor: Float, rampMs: UInt32
+    )
+    case focus(point: PreviewPoint, lock: Bool
+    )
+    case releaseFocus
+    case focusDone(id: UInt64, ok: Bool
+    )
+    case screenFlashReady(id: UInt64
+    )
+    case screenFlashTimeout(id: UInt64
     )
 
 
@@ -13115,7 +13735,7 @@ public struct FfiConverterTypeCaptureEvent: FfiConverterRustBuffer {
         
         case 3: return .layerClosed
         
-        case 4: return .opened(hasFlash: try FfiConverterBool.read(from: &buf), zoomMin: try FfiConverterFloat.read(from: &buf), zoomMax: try FfiConverterFloat.read(from: &buf)
+        case 4: return .opened(zoomMin: try FfiConverterFloat.read(from: &buf), zoomMax: try FfiConverterFloat.read(from: &buf), facts: try FfiConverterTypeCameraFacts.read(from: &buf)
         )
         
         case 5: return .cameraClosed
@@ -13160,10 +13780,30 @@ public struct FfiConverterTypeCaptureEvent: FfiConverterRustBuffer {
         case 20: return .setLens(lens: try FfiConverterTypeCameraLens.read(from: &buf)
         )
         
-        case 21: return .setFlash(on: try FfiConverterBool.read(from: &buf)
+        case 21: return .setTorch(on: try FfiConverterBool.read(from: &buf)
         )
         
-        case 22: return .zoomBy(factor: try FfiConverterFloat.read(from: &buf)
+        case 22: return .setPhotoFlash(mode: try FfiConverterTypePhotoFlash.read(from: &buf)
+        )
+        
+        case 23: return .zoomBy(factor: try FfiConverterFloat.read(from: &buf)
+        )
+        
+        case 24: return .zoomTo(factor: try FfiConverterFloat.read(from: &buf), rampMs: try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        case 25: return .focus(point: try FfiConverterTypePreviewPoint.read(from: &buf), lock: try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 26: return .releaseFocus
+        
+        case 27: return .focusDone(id: try FfiConverterUInt64.read(from: &buf), ok: try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 28: return .screenFlashReady(id: try FfiConverterUInt64.read(from: &buf)
+        )
+        
+        case 29: return .screenFlashTimeout(id: try FfiConverterUInt64.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -13186,11 +13826,11 @@ public struct FfiConverterTypeCaptureEvent: FfiConverterRustBuffer {
             writeInt(&buf, Int32(3))
         
         
-        case let .opened(hasFlash,zoomMin,zoomMax):
+        case let .opened(zoomMin,zoomMax,facts):
             writeInt(&buf, Int32(4))
-            FfiConverterBool.write(hasFlash, into: &buf)
             FfiConverterFloat.write(zoomMin, into: &buf)
             FfiConverterFloat.write(zoomMax, into: &buf)
+            FfiConverterTypeCameraFacts.write(facts, into: &buf)
             
         
         case .cameraClosed:
@@ -13267,14 +13907,51 @@ public struct FfiConverterTypeCaptureEvent: FfiConverterRustBuffer {
             FfiConverterTypeCameraLens.write(lens, into: &buf)
             
         
-        case let .setFlash(on):
+        case let .setTorch(on):
             writeInt(&buf, Int32(21))
             FfiConverterBool.write(on, into: &buf)
             
         
-        case let .zoomBy(factor):
+        case let .setPhotoFlash(mode):
             writeInt(&buf, Int32(22))
+            FfiConverterTypePhotoFlash.write(mode, into: &buf)
+            
+        
+        case let .zoomBy(factor):
+            writeInt(&buf, Int32(23))
             FfiConverterFloat.write(factor, into: &buf)
+            
+        
+        case let .zoomTo(factor,rampMs):
+            writeInt(&buf, Int32(24))
+            FfiConverterFloat.write(factor, into: &buf)
+            FfiConverterUInt32.write(rampMs, into: &buf)
+            
+        
+        case let .focus(point,lock):
+            writeInt(&buf, Int32(25))
+            FfiConverterTypePreviewPoint.write(point, into: &buf)
+            FfiConverterBool.write(lock, into: &buf)
+            
+        
+        case .releaseFocus:
+            writeInt(&buf, Int32(26))
+        
+        
+        case let .focusDone(id,ok):
+            writeInt(&buf, Int32(27))
+            FfiConverterUInt64.write(id, into: &buf)
+            FfiConverterBool.write(ok, into: &buf)
+            
+        
+        case let .screenFlashReady(id):
+            writeInt(&buf, Int32(28))
+            FfiConverterUInt64.write(id, into: &buf)
+            
+        
+        case let .screenFlashTimeout(id):
+            writeInt(&buf, Int32(29))
+            FfiConverterUInt64.write(id, into: &buf)
             
         }
     }
@@ -13441,6 +14118,10 @@ public enum CaptureMode: Equatable, Hashable {
     
     case photo
     case video
+    /**
+     * One preview and one bind for both: a photo while no movie runs, a movie while no photo runs.
+     */
+    case photoVideo
 
 
 
@@ -13466,6 +14147,8 @@ public struct FfiConverterTypeCaptureMode: FfiConverterRustBuffer {
         
         case 2: return .video
         
+        case 3: return .photoVideo
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -13480,6 +14163,10 @@ public struct FfiConverterTypeCaptureMode: FfiConverterRustBuffer {
         
         case .video:
             writeInt(&buf, Int32(2))
+        
+        
+        case .photoVideo:
+            writeInt(&buf, Int32(3))
         
         }
     }
@@ -13498,6 +14185,82 @@ public func FfiConverterTypeCaptureMode_lift(_ buf: RustBuffer) throws -> Captur
 #endif
 public func FfiConverterTypeCaptureMode_lower(_ value: CaptureMode) -> RustBuffer {
     return FfiConverterTypeCaptureMode.lower(value)
+}
+
+
+
+/**
+ * Center Stage of the device. `System` leaves the user setting alone.
+ */
+
+public enum CenterStage: Equatable, Hashable {
+    
+    case system
+    case off
+    case on
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension CenterStage: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCenterStage: FfiConverterRustBuffer {
+    typealias SwiftType = CenterStage
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CenterStage {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .system
+        
+        case 2: return .off
+        
+        case 3: return .on
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CenterStage, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .system:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .off:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .on:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCenterStage_lift(_ buf: RustBuffer) throws -> CenterStage {
+    return try FfiConverterTypeCenterStage.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCenterStage_lower(_ value: CenterStage) -> RustBuffer {
+    return FfiConverterTypeCenterStage.lower(value)
 }
 
 
@@ -15839,6 +16602,75 @@ public func FfiConverterTypeOutgoingUpload_lower(_ value: OutgoingUpload) -> Rus
 
 
 
+/**
+ * The crop of the file and the preview. `Square` centers the square on the full short side.
+ */
+
+public enum OutputCrop: Equatable, Hashable {
+    
+    case none
+    case square
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension OutputCrop: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOutputCrop: FfiConverterRustBuffer {
+    typealias SwiftType = OutputCrop
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OutputCrop {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .none
+        
+        case 2: return .square
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: OutputCrop, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .none:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .square:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOutputCrop_lift(_ buf: RustBuffer) throws -> OutputCrop {
+    return try FfiConverterTypeOutputCrop.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOutputCrop_lower(_ value: OutputCrop) -> RustBuffer {
+    return FfiConverterTypeOutputCrop.lower(value)
+}
+
+
+
 
 public enum PauseReason: Equatable, Hashable {
     
@@ -15936,6 +16768,82 @@ public func FfiConverterTypePauseReason_lift(_ buf: RustBuffer) throws -> PauseR
 #endif
 public func FfiConverterTypePauseReason_lower(_ value: PauseReason) -> RustBuffer {
     return FfiConverterTypePauseReason.lower(value)
+}
+
+
+
+/**
+ * The flash of a photo. The platform reads it when it takes the photo: no action is sent for it. Without a flash unit it is `Off`.
+ */
+
+public enum PhotoFlash: Equatable, Hashable {
+    
+    case off
+    case on
+    case auto
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension PhotoFlash: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePhotoFlash: FfiConverterRustBuffer {
+    typealias SwiftType = PhotoFlash
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PhotoFlash {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .off
+        
+        case 2: return .on
+        
+        case 3: return .auto
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: PhotoFlash, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .off:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .on:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .auto:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePhotoFlash_lift(_ buf: RustBuffer) throws -> PhotoFlash {
+    return try FfiConverterTypePhotoFlash.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePhotoFlash_lower(_ value: PhotoFlash) -> RustBuffer {
+    return FfiConverterTypePhotoFlash.lower(value)
 }
 
 
@@ -17367,6 +18275,85 @@ public func FfiConverterTypeSlotCall_lower(_ value: SlotCall) -> RustBuffer {
 
 
 
+/**
+ * The zoom set when the camera binds and when the lens changes, not at every take. The core clamps `Ratio` to the device range.
+ */
+
+public enum StartZoom: Equatable, Hashable {
+    
+    case one
+    case minimum
+    case ratio(value: Float
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension StartZoom: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeStartZoom: FfiConverterRustBuffer {
+    typealias SwiftType = StartZoom
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> StartZoom {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .one
+        
+        case 2: return .minimum
+        
+        case 3: return .ratio(value: try FfiConverterFloat.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: StartZoom, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .one:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .minimum:
+            writeInt(&buf, Int32(2))
+        
+        
+        case let .ratio(value):
+            writeInt(&buf, Int32(3))
+            FfiConverterFloat.write(value, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeStartZoom_lift(_ buf: RustBuffer) throws -> StartZoom {
+    return try FfiConverterTypeStartZoom.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeStartZoom_lower(_ value: StartZoom) -> RustBuffer {
+    return FfiConverterTypeStartZoom.lower(value)
+}
+
+
+
 
 public enum TakeOutcome: Equatable, Hashable {
     
@@ -18147,6 +19134,54 @@ fileprivate struct FfiConverterOptionTypeTraceSink: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeCameraFacts: FfiConverterRustBuffer {
+    typealias SwiftType = CameraFacts?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeCameraFacts.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeCameraFacts.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeCameraFocus: FfiConverterRustBuffer {
+    typealias SwiftType = CameraFocus?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeCameraFocus.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeCameraFocus.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeCropAspect: FfiConverterRustBuffer {
     typealias SwiftType = CropAspect?
 
@@ -18651,6 +19686,54 @@ fileprivate struct FfiConverterOptionTypeCameraRefusal: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeCaptureAspect: FfiConverterRustBuffer {
+    typealias SwiftType = CaptureAspect?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeCaptureAspect.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeCaptureAspect.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeCenterStage: FfiConverterRustBuffer {
+    typealias SwiftType = CenterStage?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeCenterStage.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeCenterStage.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeCoverageVerdict: FfiConverterRustBuffer {
     typealias SwiftType = CoverageVerdict?
 
@@ -18739,6 +19822,30 @@ fileprivate struct FfiConverterOptionTypeKind: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeKind.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeOutputCrop: FfiConverterRustBuffer {
+    typealias SwiftType = OutputCrop?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeOutputCrop.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeOutputCrop.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -18859,6 +19966,30 @@ fileprivate struct FfiConverterOptionTypeRemoteResult: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeRemoteResult.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeStartZoom: FfiConverterRustBuffer {
+    typealias SwiftType = StartZoom?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeStartZoom.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeStartZoom.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -19708,12 +20839,69 @@ public func formatCandidates(videoSizes: [PixelSize], jpegSizes: [PixelSize], ra
 /**
  * The one format for a profile, the same rule on both platforms. The penalty of a format is the sum of the distances to the wishes of the profile
  * (frame rate, video size, photo size, then the two photo quality flags), the first wish weighs the most. A photo profile skips formats without photo sizes.
+ * An explicit `FourThree` or `SixteenNine` ranks first the formats that hold the frame rate, then the nearest aspect (either orientation), then the penalty, then the first format; formats with a zero side are ignored.
+ * The index is always the one in the given list.
  */
 public func pickFormat(candidates: [FormatCandidate], profile: CaptureProfile) -> FormatChoice?  {
     return try!  FfiConverterOptionTypeFormatChoice.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_medialayer_fn_func_pick_format(
         FfiConverterSequenceTypeFormatCandidate.lower(candidates),
+        FfiConverterTypeCaptureProfile_lower(profile),uniffiCallStatus
+    )
+})
+}
+/**
+ * Geometry of the preview and the file for one frame (the displayed sides, after the turn, before the mirror).
+ * Without `square` the crop is the whole frame. With `square` it is the centered square of the short side, offsets floored.
+ * `output_size` defaults to the crop size. A given size keeps the crop ratio exactly and never exceeds the crop (no upscaling).
+ * Zero sides, a wrong ratio and a larger size give `InvalidSpec`.
+ */
+public func captureFraming(frame: PixelSize, square: Bool, outputSize: PixelSize?)throws  -> CaptureFraming  {
+    return try  FfiConverterTypeCaptureFraming_lift(try rustCallWithError(FfiConverterTypeMediaError_lift) {
+        uniffiCallStatus in
+    uniffi_medialayer_fn_func_capture_framing(
+        FfiConverterTypePixelSize_lower(frame),
+        FfiConverterBool.lower(square),
+        FfiConverterOptionTypePixelSize.lower(outputSize),uniffiCallStatus
+    )
+})
+}
+/**
+ * The photo edit that makes a frame the preset size: the centered crop of the upright frame to the preset aspect (oriented like the frame), scaled to the preset exactly.
+ * A crop that is the whole frame gives `crop` `None`. Zero sides give `InvalidSpec`.
+ */
+public func capturePhotoEdit(upright: PixelSize, target: PixelSize, mirror: Bool)throws  -> PhotoEdit  {
+    return try  FfiConverterTypePhotoEdit_lift(try rustCallWithError(FfiConverterTypeMediaError_lift) {
+        uniffiCallStatus in
+    uniffi_medialayer_fn_func_capture_photo_edit(
+        FfiConverterTypePixelSize_lower(upright),
+        FfiConverterTypePixelSize_lower(target),
+        FfiConverterBool.lower(mirror),uniffiCallStatus
+    )
+})
+}
+/**
+ * Short-side field of view of a native frame in micro-degrees, from the horizontal field the camera reports.
+ * `frame` is the native size before any turn: its width is the horizontal side. A frame not wider than high keeps the horizontal field.
+ * `None` for a zero side, a field that is not finite or outside (0, 180) degrees, or a result that rounds to 0.
+ */
+public func captureShortField(frame: PixelSize, horizontalDegrees: Double) -> UInt32?  {
+    return try!  FfiConverterOptionUInt32.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_medialayer_fn_func_capture_short_field(
+        FfiConverterTypePixelSize_lower(frame),
+        FfiConverterDouble.lower(horizontalDegrees),uniffiCallStatus
+    )
+})
+}
+/**
+ * Whether the front lens preview is mirrored: an explicit `mirror_front_preview` wins, otherwise the file flag of the mode (photo or video). The back lens is never mirrored, the platform checks the lens.
+ */
+public func captureFrontPreviewMirror(profile: CaptureProfile) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_medialayer_fn_func_capture_front_preview_mirror(
         FfiConverterTypeCaptureProfile_lower(profile),uniffiCallStatus
     )
 })
@@ -19858,6 +21046,18 @@ public func microphoneLost(audioEndUs: Int64, videoEndUs: Int64) -> Bool  {
 })
 }
 /**
+ * The photo flash is what was asked for only when the camera has a flash unit, else `Off`.
+ */
+public func photoFlashPlan(requested: PhotoFlash, hasUnit: Bool) -> PhotoFlash  {
+    return try!  FfiConverterTypePhotoFlash_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_medialayer_fn_func_photo_flash_plan(
+        FfiConverterTypePhotoFlash_lower(requested),
+        FfiConverterBool.lower(hasUnit),uniffiCallStatus
+    )
+})
+}
+/**
  * The verdict of a finished recording. Closed or thrown away is `Skip`, a recording that never started is `CameraNotReady`, a failed end or a missing length is `Failed`,
  * a length not above the least take is `TooShort`, anything else is `Deliver`. The end by the limit is a good end.
  */
@@ -19940,6 +21140,27 @@ public func captureUprightPlan(width: UInt32, height: UInt32, rotationDegrees: I
         FfiConverterBool.lower(mirror),
         FfiConverterUInt32.lower(bitrate),
         FfiConverterFloat.lower(frameRate),uniffiCallStatus
+    )
+})
+}
+/**
+ * Plan for a take of stored size `source` that the viewer sees turned by `rotation_degrees` (a multiple of 90).
+ * The framing is computed on the upright size. One encode writes `framing.output` with the turn to bake and the mirror.
+ * Without `output_size` and `square`, a `preset` frames the take: the centered crop to the preset aspect (oriented like the take), scaled to the preset exactly. A take already that size is delivered as it is.
+ * Zero sides, a turn that is not a multiple of 90, a wrong ratio and a larger output give `InvalidSpec`.
+ */
+public func captureVideoPlan(source: PixelSize, rotationDegrees: Int32, mirror: Bool, bitrate: UInt32, frameRate: Float, square: Bool, outputSize: PixelSize?, preset: PixelSize?)throws  -> CaptureVideoPlan  {
+    return try  FfiConverterTypeCaptureVideoPlan_lift(try rustCallWithError(FfiConverterTypeMediaError_lift) {
+        uniffiCallStatus in
+    uniffi_medialayer_fn_func_capture_video_plan(
+        FfiConverterTypePixelSize_lower(source),
+        FfiConverterInt32.lower(rotationDegrees),
+        FfiConverterBool.lower(mirror),
+        FfiConverterUInt32.lower(bitrate),
+        FfiConverterFloat.lower(frameRate),
+        FfiConverterBool.lower(square),
+        FfiConverterOptionTypePixelSize.lower(outputSize),
+        FfiConverterOptionTypePixelSize.lower(preset),uniffiCallStatus
     )
 })
 }
@@ -20613,7 +21834,19 @@ private let initializationResult: InitializationResult = {
     if (uniffi_medialayer_checksum_func_format_candidates() != 39713) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_medialayer_checksum_func_pick_format() != 52614) {
+    if (uniffi_medialayer_checksum_func_pick_format() != 63216) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_medialayer_checksum_func_capture_framing() != 38948) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_medialayer_checksum_func_capture_photo_edit() != 8803) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_medialayer_checksum_func_capture_short_field() != 52636) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_medialayer_checksum_func_capture_front_preview_mirror() != 45118) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_medialayer_checksum_func_capture_profile() != 7459) {
@@ -20652,6 +21885,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_medialayer_checksum_func_microphone_lost() != 46528) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_medialayer_checksum_func_photo_flash_plan() != 9311) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_medialayer_checksum_func_record_verdict() != 43405) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -20668,6 +21904,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_medialayer_checksum_func_capture_upright_plan() != 51889) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_medialayer_checksum_func_capture_video_plan() != 48790) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_medialayer_checksum_func_crop_drag() != 58593) {
