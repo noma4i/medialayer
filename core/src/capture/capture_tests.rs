@@ -52,7 +52,7 @@ fn inv_capture_01_the_three_profiles_are_the_table_and_a_bad_profile_is_refused(
 
 #[test]
 fn inv_capture_02_the_format_is_picked_by_one_table_of_penalties() {
-    let candidate = |video: PixelSize, photos: Vec<PixelSize>, rates: Vec<FpsRange>, high: bool, highest: bool| FormatCandidate { video_size: video, photo_sizes: photos, frame_rates: rates, high_photo_quality: high, highest_photo_quality: highest };
+    let candidate = |video: PixelSize, photos: Vec<PixelSize>, rates: Vec<FpsRange>, high: bool, highest: bool| FormatCandidate { video_size: video, photo_sizes: photos, frame_rates: rates, high_photo_quality: high, highest_photo_quality: highest, visible_short_span: None };
     let sd = candidate(size(640, 480), vec![size(640, 480)], vec![range(15, 30)], false, false);
     let hd = candidate(size(1280, 720), vec![size(4000, 2250)], vec![range(15, 30)], true, true);
     let tall = candidate(size(1080, 1920), vec![size(1080, 1920)], vec![range(24, 60)], true, false);

@@ -19,6 +19,9 @@ pub struct FormatCandidate {
     pub frame_rates: Vec<FpsRange>,
     pub high_photo_quality: bool,
     pub highest_photo_quality: bool,
+    /// The field the format sees on the short axis at the common zoom, in one unit across the formats of a lens; 0 or `None` = unknown. Only `Widest` reads it.
+    #[uniffi(default = None)]
+    pub visible_short_span: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
@@ -121,7 +124,7 @@ pub fn format_candidates(video_sizes: Vec<PixelSize>, jpeg_sizes: Vec<PixelSize>
         .map(|video| {
             let photos: Vec<PixelSize> = jpeg_sizes.iter().filter(|size| same_aspect(size, &video)).copied().collect();
             let best = photos.iter().map(area).max().unwrap_or(0);
-            FormatCandidate { video_size: video, photo_sizes: photos, frame_rates: rates.clone(), high_photo_quality: best >= HIGH_PHOTO_PIXELS, highest_photo_quality: best > 0 && best == largest }
+            FormatCandidate { video_size: video, photo_sizes: photos, frame_rates: rates.clone(), high_photo_quality: best >= HIGH_PHOTO_PIXELS, highest_photo_quality: best > 0 && best == largest, visible_short_span: None }
         })
         .collect()
 }
@@ -138,9 +141,14 @@ pub fn pick_format(candidates: Vec<FormatCandidate>, profile: CaptureProfile) ->
     let penalty = |candidate: &FormatCandidate| -> f64 { wishes.iter().enumerate().map(|(index, wish)| distance(candidate, wish) * (count - index) as f64).sum() };
     let aspect = requested_aspect(profile.capture_aspect);
     // An explicit aspect ranks, before the old penalty: a format that holds the frame rate, then the nearest aspect (within the tolerance = a match).
+    // `Widest` ranks by the measured visible span, only when an eligible format has one; no measure keeps the old ranking.
+    let eligible = |candidate: &FormatCandidate| (!needs_photo || !candidate.photo_sizes.is_empty()) && candidate.video_size.width > 0 && candidate.video_size.height > 0;
+    let widest = profile.capture_aspect == Some(CaptureAspect::Widest) && candidates.iter().any(|candidate| eligible(candidate) && candidate.visible_short_span.is_some_and(|span| span > 0));
     let rank = |candidate: &FormatCandidate| -> (bool, f64) {
+        let fps_missed = || fps_penalty(&candidate.frame_rates, profile.fps) > 0.0;
         match aspect {
-            Some(target) => (fps_penalty(&candidate.frame_rates, profile.fps) > 0.0, aspect_gap(&candidate.video_size, target)),
+            Some(target) => (fps_missed(), aspect_gap(&candidate.video_size, target)),
+            None if widest => (fps_missed(), -f64::from(candidate.visible_short_span.unwrap_or(0))),
             None => (false, 0.0),
         }
     };
@@ -148,10 +156,10 @@ pub fn pick_format(candidates: Vec<FormatCandidate>, profile: CaptureProfile) ->
         .iter()
         .enumerate()
         .filter(|(_, candidate)| !needs_photo || !candidate.photo_sizes.is_empty())
-        .filter(|(_, candidate)| aspect.is_none() || (candidate.video_size.width > 0 && candidate.video_size.height > 0))
+        .filter(|(_, candidate)| (aspect.is_none() && !widest) || (candidate.video_size.width > 0 && candidate.video_size.height > 0))
         .min_by(|(_, first), (_, second)| {
             let (first_rank, second_rank) = (rank(first), rank(second));
-            first_rank.0.cmp(&second_rank.0).then(first_rank.1.total_cmp(&second_rank.1)).then(penalty(first).total_cmp(&penalty(second)))
+            first_rank.0.cmp(&second_rank.0).then_with(|| first_rank.1.total_cmp(&second_rank.1)).then_with(|| penalty(first).total_cmp(&penalty(second)))
         })?;
     let photo_size = profile.photo_size.and_then(|target| chosen.photo_sizes.iter().min_by(|first, second| size_penalty(first, &target).total_cmp(&size_penalty(second, &target))).copied());
     Some(FormatChoice { index: index as u32, photo_size, frame_rate: nearest_range(&chosen.frame_rates, profile.fps) })

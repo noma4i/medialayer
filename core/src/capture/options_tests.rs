@@ -115,7 +115,7 @@ fn inv_capture_01_the_old_refusals_still_hold_with_options_set() {
 }
 
 fn format(video: PixelSize, photos: &[PixelSize], rates: &[(u32, u32)]) -> FormatCandidate {
-    FormatCandidate { video_size: video, photo_sizes: photos.to_vec(), frame_rates: rates.iter().map(|&(low, high)| FpsRange { low, high }).collect(), high_photo_quality: true, highest_photo_quality: false }
+    FormatCandidate { video_size: video, photo_sizes: photos.to_vec(), frame_rates: rates.iter().map(|&(low, high)| FpsRange { low, high }).collect(), high_photo_quality: true, highest_photo_quality: false, visible_short_span: None }
 }
 
 fn pick_with(list: &[FormatCandidate], kind: CaptureKind, aspect: Option<CaptureAspect>) -> Option<u32> {
@@ -199,4 +199,44 @@ fn inv_capture_02_a_format_with_a_zero_side_is_ignored_for_an_explicit_aspect() 
     let boxy = format(size(1440, 1080), &[], &[(30, 30)]);
     assert_eq!(pick_with(&[broken.clone(), boxy], CaptureKind::Moment, Some(CaptureAspect::FourThree)), Some(1), "the index stays the one of the list");
     assert_eq!(pick_with(&[broken], CaptureKind::Moment, Some(CaptureAspect::SixteenNine)), None);
+}
+
+fn span(video: PixelSize, rates: &[(u32, u32)], value: Option<u32>) -> FormatCandidate {
+    FormatCandidate { visible_short_span: value, ..format(video, &[size(1920, 1080)], rates) }
+}
+
+#[test]
+fn inv_capture_02_widest_follows_the_measured_field_not_the_resolution() {
+    let (full, cropped) = (span(size(1280, 960), &[(30, 30)], Some(3120)), span(size(1920, 1080), &[(30, 30)], Some(2367)));
+    assert_eq!(pick_with(&[full.clone(), cropped.clone()], CaptureKind::Circle, Some(CaptureAspect::Widest)), Some(0), "the lower resolution sees the wider field");
+    let (full, cropped) = (span(size(1280, 960), &[(30, 30)], Some(2367)), span(size(1920, 1080), &[(30, 30)], Some(3120)));
+    assert_eq!(pick_with(&[full, cropped], CaptureKind::Circle, Some(CaptureAspect::Widest)), Some(1), "the data decides, not the shape");
+    let square = span(size(1000, 1000), &[(30, 30)], Some(3120));
+    let narrow = span(size(1920, 1080), &[(30, 30)], Some(2367));
+    assert_eq!(pick_with(&[narrow, square], CaptureKind::Circle, Some(CaptureAspect::Widest)), Some(1));
+    let (a, b) = (span(size(1920, 1080), &[(30, 30)], Some(3120)), span(size(1280, 720), &[(30, 30)], Some(3120)));
+    assert_eq!(pick_with(&[a.clone(), b.clone()], CaptureKind::Moment, Some(CaptureAspect::Widest)), Some(1), "equal spans: the old penalty");
+    assert_eq!(pick_with(&[a.clone(), a], CaptureKind::Moment, Some(CaptureAspect::Widest)), Some(0), "then the first");
+}
+
+#[test]
+fn inv_capture_02_widest_ranks_the_rate_first_and_unknown_below_known() {
+    let slow_wide = span(size(1280, 960), &[(15, 24)], Some(3120));
+    let fast_narrow = span(size(1920, 1080), &[(30, 30)], Some(2367));
+    assert_eq!(pick_with(&[slow_wide.clone(), fast_narrow.clone()], CaptureKind::Circle, Some(CaptureAspect::Widest)), Some(1));
+    let unknown = span(size(1280, 720), &[(30, 30)], None);
+    assert_eq!(pick_with(&[unknown.clone(), fast_narrow], CaptureKind::Circle, Some(CaptureAspect::Widest)), Some(1));
+    assert_eq!(pick_with(&[unknown, span(size(1280, 960), &[(30, 30)], Some(0))], CaptureKind::Circle, Some(CaptureAspect::Widest)), Some(0), "no positive span keeps the legacy ranking");
+}
+
+#[test]
+fn inv_capture_02_widest_ignores_a_format_without_photos_or_with_a_zero_side_and_the_default_ignores_spans() {
+    let wide = span(size(1280, 720), &[(30, 30)], Some(2000));
+    let bare = FormatCandidate { photo_sizes: vec![], ..span(size(1280, 960), &[(30, 30)], Some(3120)) };
+    assert_eq!(pick_with(&[bare, wide.clone()], CaptureKind::Photo, Some(CaptureAspect::Widest)), Some(1), "no photo: excluded for a photo profile");
+    let broken = span(size(0, 960), &[(30, 30)], Some(3120));
+    assert_eq!(pick_with(&[broken, wide.clone()], CaptureKind::Moment, Some(CaptureAspect::Widest)), Some(1), "a zero side: excluded, the index stays");
+    let big = span(size(1440, 1080), &[(30, 30)], Some(3120));
+    assert_eq!(pick_with(&[big.clone(), wide.clone()], CaptureKind::Moment, None), Some(1), "no aspect: the spans are not read");
+    assert_eq!(pick_with(&[big, wide], CaptureKind::Moment, Some(CaptureAspect::Automatic)), Some(1));
 }
