@@ -50,6 +50,7 @@ import com.noma4i.medialayer.PhotoFlash
 import com.noma4i.medialayer.FaultKind
 import com.noma4i.medialayer.FpsRange
 import com.noma4i.medialayer.PixelSize
+import com.noma4i.medialayer.PreviewPoint
 import com.noma4i.medialayer.RecordEnd
 import com.noma4i.medialayer.VideoStabilization
 import com.noma4i.medialayer.captureFrontPreviewMirror

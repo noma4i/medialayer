@@ -20,6 +20,7 @@ import com.noma4i.medialayer.CaptureMode
 import com.noma4i.medialayer.CaptureProfile
 import com.noma4i.medialayer.CaptureRun
 import com.noma4i.medialayer.PhotoFlash
+import com.noma4i.medialayer.PreviewPoint
 import com.noma4i.medialayer.ImageSize
 import com.noma4i.medialayer.MediaException
 import com.noma4i.medialayer.MediaInfo
