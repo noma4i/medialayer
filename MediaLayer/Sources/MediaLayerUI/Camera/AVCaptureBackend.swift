@@ -29,7 +29,7 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
   private var pendingPreviews: [UUID: AVCaptureVideoPreviewLayer] = [:]
   private var previewLinks: [ObjectIdentifier: AVCaptureConnection] = [:]
   private var videoPort: AVCaptureInput.Port?
-  /// Same rule as the movie connection (front lens and profile.mirrorFrontVideo, or mirrorFrontPhoto for a photo profile), so the preview shows the picture of the file.
+  /// Front lens and the core rule `captureFrontPreviewMirror` (explicit mirrorFrontPreview, else the file flag of the mode). The movie and photo connections stay unmirrored.
   private var previewMirrored = false
   private var previewLens: CameraLens = .back
   private var previewMirrorFrontVideo = false
@@ -67,6 +67,13 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
   private func emit(_ event: CaptureEvent) {
     let sink = lock.withLock { self.sink }
     sink?(event)
+  }
+
+  /// The preview connection mirror of a bind: the front lens only, by the core rule.
+  /// One core call: `flag` is the rule of the profile, `mirrored` is the flag on the front lens only.
+  static func previewMirror(lens: CameraLens, profile: CaptureProfile) -> (flag: Bool, mirrored: Bool) {
+    let flag = captureFrontPreviewMirror(profile: profile)
+    return (flag, lens == .front && flag)
   }
 
   func bind(lens: CameraLens, profile: CaptureProfile) {
@@ -115,8 +122,9 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
     inputs.forEach(session.addInput)
     outputs.forEach(session.addOutput)
     videoPort = inputs.first?.ports(for: .video, sourceDeviceType: device.deviceType, sourceDevicePosition: device.position).first
-    let mirrorFront = profile.mode == .photo ? profile.mirrorFrontPhoto : profile.mirrorFrontVideo
-    previewMirrored = lens == .front && mirrorFront
+    let mirror = Self.previewMirror(lens: lens, profile: profile)
+    let mirrorFront = mirror.flag
+    previewMirrored = mirror.mirrored
     previewLens = lens
     previewMirrorFrontVideo = mirrorFront
     previews.keys.forEach(linkPreview)

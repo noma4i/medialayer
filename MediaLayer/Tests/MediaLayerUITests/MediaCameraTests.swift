@@ -325,6 +325,28 @@ private func files(_ rig: Rig) -> [String] {
 
 @Suite(.serialized, .timeLimit(.minutes(1)))
 struct MediaCameraTests {
+  @Test(arguments: [CaptureKind.photo, .moment, .circle])
+  func inv_capture_01_preview_mirror_binding_follows_explicit_override_then_the_file_flag(kind: CaptureKind) {
+    var profile = captureProfile(kind: kind)
+    let fileFlag = { (p: CaptureProfile) in p.mode == .photo ? p.mirrorFrontPhoto : p.mirrorFrontVideo }
+    for (video, photo) in [(false, true), (true, false)] {
+      profile.mirrorFrontVideo = video
+      profile.mirrorFrontPhoto = photo
+      profile.mirrorFrontPreview = nil
+      #expect(AVCaptureBackend.previewMirror(lens: .front, profile: profile).mirrored == fileFlag(profile))
+      profile.mirrorFrontPreview = true
+      #expect(AVCaptureBackend.previewMirror(lens: .front, profile: profile).mirrored)
+      profile.mirrorFrontPreview = false
+      #expect(!AVCaptureBackend.previewMirror(lens: .front, profile: profile).mirrored)
+      for override in [nil, true, false] as [Bool?] {
+        profile.mirrorFrontPreview = override
+        let back = AVCaptureBackend.previewMirror(lens: .back, profile: profile)
+        #expect(!back.mirrored, "the back lens is never mirrored")
+        #expect(back.flag == (override ?? fileFlag(profile)))
+      }
+    }
+  }
+
   @Test
   func inv_audio_87_a_recording_of_another_app_never_blocks_a_voice_start() async throws {
     let rig = try makeRig(.moment)

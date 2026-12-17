@@ -98,6 +98,12 @@ pub struct CaptureProfile {
     pub mirror_front_preview: Option<bool>,
 }
 
+/// Whether the front lens preview is mirrored: an explicit `mirror_front_preview` wins, otherwise the file flag of the mode (photo or video). The back lens is never mirrored, the platform checks the lens.
+#[uniffi::export]
+pub fn capture_front_preview_mirror(profile: CaptureProfile) -> bool {
+    profile.mirror_front_preview.unwrap_or(if profile.mode == CaptureMode::Photo { profile.mirror_front_photo } else { profile.mirror_front_video })
+}
+
 /// The three profiles of the app: `Photo` (target 1080x1920, JPEG 90), `Moment` (1280x720, 10 s, 500 ms least take, sound) and `Circle` (720x1280, 60 s, sound, cinematic stabilization).
 #[uniffi::export]
 pub fn capture_profile(kind: CaptureKind) -> CaptureProfile {

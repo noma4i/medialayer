@@ -75,6 +75,21 @@ fn inv_capture_01_preview_mirror_is_independent_of_the_file_mirror() {
 }
 
 #[test]
+fn inv_capture_01_preview_mirror_helper_explicit_wins_and_none_follows_the_file_flag() {
+    for kind in KINDS {
+        let base = capture_profile(kind);
+        let photo = base.mode == CaptureMode::Photo;
+        for (video, picture) in [(false, false), (true, false), (false, true), (true, true)] {
+            let file = CaptureProfile { mirror_front_video: video, mirror_front_photo: picture, ..base };
+            let followed = if photo { picture } else { video };
+            assert_eq!(capture_front_preview_mirror(CaptureProfile { mirror_front_preview: None, ..file }), followed, "{kind:?} {video} {picture}");
+            assert!(capture_front_preview_mirror(CaptureProfile { mirror_front_preview: Some(true), ..file }), "{kind:?} {video} {picture}");
+            assert!(!capture_front_preview_mirror(CaptureProfile { mirror_front_preview: Some(false), ..file }), "{kind:?} {video} {picture}");
+        }
+    }
+}
+
+#[test]
 fn inv_capture_01_a_bad_zoom_ratio_is_refused_and_a_good_one_is_not() {
     let moment = capture_profile(CaptureKind::Moment);
     for value in [0.0_f32, -1.0, -0.001, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {

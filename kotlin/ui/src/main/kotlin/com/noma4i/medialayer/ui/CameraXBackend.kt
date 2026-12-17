@@ -45,6 +45,7 @@ import com.noma4i.medialayer.FpsRange
 import com.noma4i.medialayer.PixelSize
 import com.noma4i.medialayer.RecordEnd
 import com.noma4i.medialayer.VideoStabilization
+import com.noma4i.medialayer.captureFrontPreviewMirror
 import com.noma4i.medialayer.formatCandidates
 import com.noma4i.medialayer.pickFormat
 import com.noma4i.medialayer.stabilizationMode
@@ -55,11 +56,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 
-/** The preview mirror mode is the one of the take: a front lens is mirrored exactly when mirrorFrontVideo (video profile) or mirrorFrontPhoto (photo profile) is set. */
+/** A front lens preview is mirrored exactly when the core rule `captureFrontPreviewMirror` says so (explicit mirrorFrontPreview, else the file flag of the mode). */
 internal fun previewMirrored(lens: CameraLens, mirror: Boolean): Boolean =
   lens == CameraLens.FRONT && mirror
 
-internal fun CaptureProfile.mirrorsFrontPreview(): Boolean = if (mode == CaptureMode.PHOTO) mirrorFrontPhoto else mirrorFrontVideo
+internal fun CaptureProfile.mirrorsFrontPreview(): Boolean = captureFrontPreviewMirror(this)
+
+/** The movie file mirror mode follows only mirrorFrontVideo, never the preview override. */
+internal fun CaptureProfile.videoMirrorMode(): Int = if (mirrorFrontVideo) MirrorMode.MIRROR_MODE_ON_FRONT_ONLY else MirrorMode.MIRROR_MODE_OFF
+
+/** The preview mirror mode of the flag that `mirrorsFrontPreview` computed once for the bind. */
+internal fun previewMirrorMode(flag: Boolean): Int = if (flag) MirrorMode.MIRROR_MODE_ON_FRONT_ONLY else MirrorMode.MIRROR_MODE_OFF
 
 /** The step of the plan the camera stopped at: each one is its own text in the failure, so a device report tells which one it was. */
 internal enum class PlanRefusal(val step: String) {
@@ -182,10 +189,10 @@ internal class CameraXBackend(private val context: Context) : CaptureBackend {
     val ready = if (profile.mode == CaptureMode.VIDEO) plan.getOrElse { return configureFailed(it, generation) } else plan.getOrNull()
     photoSize = ready?.photoSize
     host.scaleX = 1f
-    MediaTrace.emit("camera") { "preview lens=$lens mirrorFront=${profile.mirrorsFrontPreview()} previewMirrored=${previewMirrored(lens, profile.mirrorsFrontPreview())}" }
-    val mirrorMode = if (profile.mirrorsFrontPreview()) MirrorMode.MIRROR_MODE_ON_FRONT_ONLY else MirrorMode.MIRROR_MODE_OFF
+    val mirrorFront = profile.mirrorsFrontPreview()
+    MediaTrace.emit("camera") { "preview lens=$lens mirrorFront=$mirrorFront previewMirrored=${previewMirrored(lens, mirrorFront)}" }
     val made = Preview.Builder().setResolutionSelector(previewSelector(ready, profile))
-      .setMirrorMode(mirrorMode).build().apply { surfaceProvider = host.surfaceProvider }
+      .setMirrorMode(previewMirrorMode(mirrorFront)).build().apply { surfaceProvider = host.surfaceProvider }
     val cases = mutableListOf<UseCase>(made)
     preview = made
     if (profile.mode == CaptureMode.PHOTO) {
@@ -196,7 +203,7 @@ internal class CameraXBackend(private val context: Context) : CaptureBackend {
     } else {
       val quality = ready?.quality ?: Quality.HD
       val builder = VideoCapture.Builder(Recorder.Builder().setQualitySelector(QualitySelector.from(quality, FallbackStrategy.lowerQualityOrHigherThan(quality))).build())
-        .setMirrorMode(mirrorMode)
+        .setMirrorMode(profile.videoMirrorMode())
       ready?.let { builder.setTargetFrameRate(android.util.Range(it.frameRate.low.toInt(), it.frameRate.high.toInt())) }
       val offered = if (Recorder.getVideoCapabilities(provider.getCameraInfo(selector)).isStabilizationSupported) listOf(VideoStabilization.STANDARD, VideoStabilization.CINEMATIC) else emptyList()
       stabilizationMode(profile.stabilization, offered)?.let { builder.setVideoStabilizationEnabled(it != VideoStabilization.OFF) }
