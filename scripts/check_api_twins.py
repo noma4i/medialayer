@@ -160,7 +160,7 @@ def kotlin_symbols(dumps):
                 continue
             if handle and (base_member in {"close", "destroy", "getCleanable", "getHandle"} or any(entry in descriptor for entry in UNIFFI_HANDLE_TYPES)):
                 continue
-            if "$default" in base_member:
+            if "$default" in member:
                 continue
             if data_class and kind == "fun" and (re.fullmatch(r"component[1-9][0-9]*", base_member) or base_member in COMPILER_SHAPES):
                 continue
