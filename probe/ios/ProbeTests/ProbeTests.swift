@@ -287,27 +287,61 @@ final class ProbeTests: XCTestCase {
     profile.minTakeMs = 500
     let (camera, _) = try await open(profile, .front)
     do {
-      let started = Date()
-      while UIApplication.shared.applicationState != .active {
-        if Date().timeIntervalSince(started) > 30 { throw ReturnProbeError.notReady }
-        try await Task.sleep(nanoseconds: 20_000_000)
-      }
-      try await Task.sleep(nanoseconds: 200_000_000)
-      do {
-        try AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
-        probe("external_deactivate", [("status", "ok")])
-      } catch {
-        let nsError = error as NSError
-        probe("external_deactivate", [("status", "failed"), ("domain", nsError.domain), ("code", nsError.code)])
-        guard AVAudioSession.ErrorCode(rawValue: nsError.code) == .isBusy else { throw error }
-      }
-      try await Task.sleep(nanoseconds: 3_500_000_000)
+      try await externalDeactivationStimulus()
       try await returnTake("foreign_after", camera, requireAudio: true)
     } catch {
       try? await close(camera)
       throw error
     }
     try await close(camera)
+  }
+
+  /// Shared by G and H: waits for an active app, deactivates the shared audio session as an external caller, then waits 3.5 s.
+  @MainActor private func externalDeactivationStimulus() async throws {
+    let started = Date()
+    while UIApplication.shared.applicationState != .active {
+      if Date().timeIntervalSince(started) > 30 { throw ReturnProbeError.notReady }
+      try await Task.sleep(nanoseconds: 20_000_000)
+    }
+    try await Task.sleep(nanoseconds: 200_000_000)
+    do {
+      try AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+      probe("external_deactivate", [("status", "ok")])
+    } catch {
+      let nsError = error as NSError
+      probe("external_deactivate", [("status", "failed"), ("domain", nsError.domain), ("code", nsError.code)])
+      guard AVAudioSession.ErrorCode(rawValue: nsError.code) == .isBusy else { throw error }
+    }
+    try await Task.sleep(nanoseconds: 3_500_000_000)
+  }
+
+  /// Same stimulus and profile as G. The first take may be refused with `microphoneSilent` but must never deliver silence. A fresh camera then records with audio and no further deactivation.
+  @MainActor func testH_refuseSilentThenReopen() async throws {
+    try XCTSkipUnless(ProcessInfo.processInfo.environment["PROBE_REOPEN"] == "1")
+    var profile = CaptureProfile.circle
+    profile.mirrorFrontVideo = true
+    profile.minTakeMs = 500
+    let (camera, _) = try await open(profile, .front)
+    do {
+      try await externalDeactivationStimulus()
+      do {
+        try await returnTake("reopen_first", camera, requireAudio: true)
+      } catch MediaError.Camera(.microphoneSilent, _, _) {
+        probe("foreign_refused", [("reason", "microphoneSilent")])
+      }
+    } catch {
+      try? await close(camera)
+      throw error
+    }
+    try await close(camera)
+    let (fresh, _) = try await open(profile, .front)
+    do {
+      try await returnTake("reopened", fresh, requireAudio: true)
+    } catch {
+      try? await close(fresh)
+      throw error
+    }
+    try await close(fresh)
   }
 
   /// Activation before Home is ignored, repeats are ignored: exactly one background and one active, in that order.
