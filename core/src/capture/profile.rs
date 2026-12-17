@@ -23,6 +23,8 @@ pub enum CameraLens {
 pub enum CaptureMode {
     Photo,
     Video,
+    /// One preview and one bind for both: a photo while no movie runs, a movie while no photo runs.
+    PhotoVideo,
 }
 
 /// How much the video is steadied. `Cinematic` is the strongest, `Off` asks for none.
@@ -158,9 +160,12 @@ pub fn check_capture_profile(profile: CaptureProfile) -> Result<CaptureProfile, 
         return refuse("the photo quality is outside 1 to 100");
     }
     match profile.mode {
-        CaptureMode::Video => {
+        CaptureMode::Video | CaptureMode::PhotoVideo => {
             if profile.video_size.is_none() {
                 return refuse("a video has no size");
+            }
+            if profile.mode == CaptureMode::PhotoVideo && profile.photo_size.is_none() {
+                return refuse("a photo video has no photo size");
             }
             if !(VIDEO_LEAST_MS..=VIDEO_MOST_MS).contains(&profile.max_duration_ms) {
                 return refuse("the video limit is outside 1 second to 10 minutes");

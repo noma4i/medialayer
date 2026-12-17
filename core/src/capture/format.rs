@@ -167,6 +167,6 @@ pub fn pick_format(candidates: Vec<FormatCandidate>, profile: CaptureProfile) ->
 
 impl CaptureProfile {
     pub(crate) fn is_video(&self) -> bool {
-        self.mode == CaptureMode::Video
+        matches!(self.mode, CaptureMode::Video | CaptureMode::PhotoVideo)
     }
 }

@@ -279,7 +279,8 @@ impl CaptureRunInput {
     }
 
     fn photo(&mut self) {
-        if self.profile.mode == CaptureMode::Photo && !self.run.state.shooting {
+        let takes_photo = matches!(self.profile.mode, CaptureMode::Photo | CaptureMode::PhotoVideo);
+        if takes_photo && !self.run.state.shooting && !self.recording_in_progress() {
             self.run.state.shooting = true;
             self.actions.push(CaptureAction::TakePhoto);
         }

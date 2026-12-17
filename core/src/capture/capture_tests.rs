@@ -852,3 +852,92 @@ fn inv_capture_88_a_half_turn_keeps_the_sides_and_a_turn_with_mirror_keeps_both(
     let both = capture_upright_plan(1280, 720, 90, true, 5_000_000, 30.0).unwrap();
     assert_eq!((both.width, both.height, both.rotation_degrees), (720, 1280, 90));
 }
+
+fn photo_video() -> CaptureProfile {
+    CaptureProfile { mode: CaptureMode::PhotoVideo, photo_size: Some(size(1080, 1920)), video_size: Some(size(1280, 720)), max_duration_ms: 60_000, min_take_ms: 0, ..moment() }
+}
+
+#[test]
+fn inv_capture_94_a_photo_video_profile_needs_both_sizes_and_the_video_limits() {
+    let both = photo_video();
+    assert_eq!(check_capture_profile(both).unwrap(), both);
+    let broken: Vec<(&str, CaptureProfile)> = vec![
+        ("no photo size", CaptureProfile { photo_size: None, ..both }),
+        ("no video size", CaptureProfile { video_size: None, ..both }),
+        ("limit under 1 s", CaptureProfile { max_duration_ms: 999, ..both }),
+        ("limit over 10 min", CaptureProfile { max_duration_ms: 600_001, ..both }),
+        ("least take at the limit", CaptureProfile { min_take_ms: 60_000, ..both }),
+        ("photo side zero", CaptureProfile { photo_size: Some(size(0, 10)), ..both }),
+        ("quality 0", CaptureProfile { photo_quality: 0, ..both }),
+    ];
+    for (name, profile) in broken {
+        assert!(matches!(check_capture_profile(profile), Err(MediaError::InvalidSpec { .. })), "{name}");
+    }
+    assert!(both.is_video());
+}
+
+#[test]
+fn inv_capture_94_one_open_preview_gives_photo_then_movie_then_photo_without_a_rebind() {
+    let profile = photo_video();
+    let run = ready(profile);
+    let events = [
+        CaptureEvent::Photo,
+        CaptureEvent::PhotoDone { ok: true },
+        CaptureEvent::Start,
+        CaptureEvent::RecordStarted,
+        CaptureEvent::Stop,
+        CaptureEvent::RecordFinished { end: RecordEnd::Completed },
+        CaptureEvent::RecordSettled { duration_ms: Some(2_000) },
+        CaptureEvent::Photo,
+    ];
+    let (last, actions) = drive(profile, run, &events);
+    assert_eq!(
+        actions,
+        vec![CaptureAction::TakePhoto, CaptureAction::BeginRecording, CaptureAction::EndRecording { discard: false }, CaptureAction::ReadClip, CaptureAction::Deliver, CaptureAction::TakePhoto],
+        "no Bind or Unbind between the takes"
+    );
+    assert_eq!((phase(&last), last.state.shooting, last.state.outcome), (CameraPhase::Ready, true, Some(TakeOutcome::Captured { take: 1 })));
+}
+
+#[test]
+fn inv_capture_94_photo_and_movie_exclude_each_other_until_the_exclusion_is_released() {
+    let profile = photo_video();
+    let none = |run: CaptureRun, event: CaptureEvent, name: &str| {
+        let step = capture_step(run, event, profile);
+        assert_eq!((step.run, step.actions), (run, vec![]), "{name}");
+    };
+    let shot = drive(profile, ready(profile), &[CaptureEvent::Photo]).0;
+    none(shot, CaptureEvent::Start, "start during a photo");
+    let freed = drive(profile, shot, &[CaptureEvent::PhotoDone { ok: true }]);
+    assert_eq!(drive(profile, freed.0, &[CaptureEvent::Start]).1, vec![CaptureAction::BeginRecording], "start after the photo");
+
+    let starting = drive(profile, opened(profile), &[CaptureEvent::Start]).0;
+    none(starting, CaptureEvent::Photo, "photo while starting");
+    let awaiting = drive(profile, starting, &[CaptureEvent::RecordStarted]).0;
+    assert_eq!(phase(&awaiting), CameraPhase::Ready, "the take waits for its sound");
+    none(awaiting, CaptureEvent::Photo, "photo while awaiting audio");
+    let rolling = drive(profile, awaiting, &[CaptureEvent::AudioFlow { flowing: true }]).0;
+    none(rolling, CaptureEvent::Photo, "photo while recording");
+    let stopping = drive(profile, rolling, &[CaptureEvent::Stop]).0;
+    assert_eq!(phase(&stopping), CameraPhase::Stopping);
+    none(stopping, CaptureEvent::Photo, "photo while stopping");
+    let finished = drive(profile, stopping, &[CaptureEvent::RecordFinished { end: RecordEnd::Completed }]).0;
+    none(finished, CaptureEvent::Photo, "photo while settling");
+    let settled = drive(profile, finished, &[CaptureEvent::RecordSettled { duration_ms: Some(2_000) }]).0;
+    assert_eq!(drive(profile, settled, &[CaptureEvent::Photo]).1, vec![CaptureAction::TakePhoto], "photo after the settlement");
+}
+
+#[test]
+fn inv_capture_94_single_modes_keep_their_commands_and_a_photo_video_torch_follows_the_flash() {
+    let video = moment();
+    let still = photo_profile();
+    none_for(video, ready(video), CaptureEvent::Photo);
+    none_for(still, ready(still), CaptureEvent::Start);
+    let profile = photo_video();
+    assert_eq!(drive(profile, opened(profile), &[CaptureEvent::SetFlash { on: true }]).1, vec![CaptureAction::SetTorch { on: true }]);
+}
+
+fn none_for(profile: CaptureProfile, run: CaptureRun, event: CaptureEvent) {
+    let step = capture_step(run, event, profile);
+    assert_eq!((step.run, step.actions), (run, vec![]));
+}
