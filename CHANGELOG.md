@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.67.1 - 2026-12-17
+
+### Fixed
+
+- iOS rejects camera recordings with missing or entirely silent microphone audio.
+- iOS keeps the audio bitrate within encoder limits when rotating camera recordings.
+
 ## 3.67.0 - 2026-12-17
 
 ### Added
