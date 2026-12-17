@@ -33,8 +33,41 @@ pub enum VideoStabilization {
     Cinematic,
 }
 
+/// The aspect the camera format is chosen for. `Automatic` keeps the size penalty, `Widest` maximizes the visible field after the crop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum CaptureAspect {
+    Automatic,
+    SixteenNine,
+    FourThree,
+    Widest,
+}
+
+/// The crop of the file and the preview. `Square` centers the square on the full short side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum OutputCrop {
+    None,
+    Square,
+}
+
+/// The zoom set when the camera binds and when the lens changes, not at every take. The core clamps `Ratio` to the device range.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
+pub enum StartZoom {
+    One,
+    Minimum,
+    Ratio { value: f32 },
+}
+
+/// Center Stage of the device. `System` leaves the user setting alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum CenterStage {
+    System,
+    Off,
+    On,
+}
+
 /// What a camera place captures. A `Photo` profile has no video and no limit, a `Video` profile has a video size and a limit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+/// The six trailing options are independent, `None` means the default of the preset: `Automatic`, no crop, native size, zoom one, `System`, the preview follows the file.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
 pub struct CaptureProfile {
     pub mode: CaptureMode,
     pub video_size: Option<PixelSize>,
@@ -51,6 +84,18 @@ pub struct CaptureProfile {
     pub stabilization: VideoStabilization,
     pub photo_quality: u32,
     pub reduces_red_eye: bool,
+    #[uniffi(default = None)]
+    pub capture_aspect: Option<CaptureAspect>,
+    #[uniffi(default = None)]
+    pub output_crop: Option<OutputCrop>,
+    #[uniffi(default = None)]
+    pub output_size: Option<PixelSize>,
+    #[uniffi(default = None)]
+    pub start_zoom: Option<StartZoom>,
+    #[uniffi(default = None)]
+    pub center_stage: Option<CenterStage>,
+    #[uniffi(default = None)]
+    pub mirror_front_preview: Option<bool>,
 }
 
 /// The three profiles of the app: `Photo` (target 1080x1920, JPEG 90), `Moment` (1280x720, 10 s, 500 ms least take, sound) and `Circle` (720x1280, 60 s, sound, cinematic stabilization).
@@ -69,6 +114,12 @@ pub fn capture_profile(kind: CaptureKind) -> CaptureProfile {
         stabilization: VideoStabilization::Off,
         photo_quality: 90,
         reduces_red_eye: false,
+        capture_aspect: None,
+        output_crop: None,
+        output_size: None,
+        start_zoom: None,
+        center_stage: None,
+        mirror_front_preview: None,
     };
     match kind {
         CaptureKind::Photo => CaptureProfile { mode: CaptureMode::Photo, photo_size: Some(PixelSize { width: 1080, height: 1920 }), audio: false, ..base },
@@ -83,8 +134,16 @@ pub fn capture_profile(kind: CaptureKind) -> CaptureProfile {
 pub fn check_capture_profile(profile: CaptureProfile) -> Result<CaptureProfile, MediaError> {
     let refuse = |detail: &str| Err(MediaError::InvalidSpec { detail: format!("capture profile: {detail}") });
     let empty = |size: Option<PixelSize>| size.is_some_and(|size| size.width == 0 || size.height == 0);
-    if empty(profile.video_size) || empty(profile.photo_size) {
+    if empty(profile.video_size) || empty(profile.photo_size) || empty(profile.output_size) {
         return refuse("a side is zero");
+    }
+    if let Some(StartZoom::Ratio { value }) = profile.start_zoom {
+        if !value.is_finite() || value <= 0.0 {
+            return refuse("the start zoom ratio is not a positive number");
+        }
+    }
+    if profile.output_crop == Some(OutputCrop::Square) && profile.output_size.is_some_and(|size| size.width != size.height) {
+        return refuse("a square crop has an output size that is not square");
     }
     if !(FPS_LEAST..=FPS_MOST).contains(&profile.fps) {
         return refuse("the frame rate is outside 1 to 60");
