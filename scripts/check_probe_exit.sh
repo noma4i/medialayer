@@ -105,8 +105,8 @@ echo "case success"; reset; PROBE_ONLY="MediaLayerProbeTests/ProbeTests/test_ope
 expect "rc 0" '[ "$rc" -eq 0 ]'
 expect "build both before the phone" 'before "build-for-testing.*ProbeGrants" "test-without-building.*ProbeGrants" && before "build-for-testing.*-scheme MediaLayerProbe" "test-without-building.*ProbeGrants"'
 expect "grants before hosted" 'before "ProbeGrants.*testGrants" "test-without-building.*-scheme MediaLayerProbe"'
-expect "grants single test, parallel off, no PROBE_ONLY" 'grep -E "ProbeGrants.*-only-testing:GrantTests/GrantTests/testGrants.*-parallel-testing-enabled NO" "$log" | grep -vq "ProbeTests/ProbeTests"'
-expect "PROBE_ONLY reaches hosted only" 'grep -q "scheme MediaLayerProbe .*-only-testing:MediaLayerProbeTests/ProbeTests/test_open" "$log" && ! grep "ProbeGrants" "$log" | grep -q test_open'
+expect "grants single test, parallel off, no PROBE_ONLY" 'grep -E "ProbeGrants.*-only-testing:GrantTests/GrantTests/testGrants.*-parallel-testing-enabled NO" "$log" | grep -v "ProbeTests/ProbeTests" > /dev/null'
+expect "PROBE_ONLY reaches hosted only" 'grep -q "scheme MediaLayerProbe .*-only-testing:MediaLayerProbeTests/ProbeTests/test_open" "$log" && ! grep "ProbeGrants" "$log" | grep test_open > /dev/null'
 expect "no recovery on success" 'none "testDismissPending"'
 expect "uninstall probe and runner" 'grep -q "uninstall app --device UDID1 com.noma4i.medialayer.probe$" "$log" && grep -q "uninstall app --device UDID1 com.noma4i.medialayer.probe.granttests.xctrunner" "$log"'
 expect "final screenshot after the last uninstall" 'before "granttests.xctrunner" "capture screenshot.*final.png"'
@@ -114,7 +114,7 @@ expect "human check line" 'grep -q "HUMAN CHECK REQUIRED" <<< "$out" && grep -q 
 expect "phase markers" 'grep -q "PHASE grants" <<< "$out" && grep -q "PHASE hosted" <<< "$out" && grep -q "PHASE final-proof" <<< "$out"'
 
 echo "case default selection"; reset; run_case
-expect "hosted without only-testing" 'grep "scheme MediaLayerProbe" "$log" | grep "test-without-building" | grep -vq -- "-only-testing"'
+expect "hosted without only-testing" 'grep "scheme MediaLayerProbe" "$log" | grep "test-without-building" | grep -v -- "-only-testing" > /dev/null'
 
 echo "case grant stall, recovery ok"; reset; grants=stall run_case
 expect "rc nonzero, hosted not run" '[ "$rc" -ne 0 ] && none "test-without-building.*-scheme MediaLayerProbe"'

@@ -84,7 +84,7 @@ passed_cases() {
   sed -n -E "s/^[[:space:]]*Test [Cc]ase '([^']*)' passed.*/\\1/p" "$1" | sed -E -e 's/^-\[(.*) ([^ ]+)\]$/\1.\2/' -e 's/\(\)$//' -e 's/^(.*\.)?([^.]+\.[^.]+)$/\2/'
 }
 # Literal check: the exact Class.method passed, no prefix or pattern match.
-case_passed() { passed_cases "$1" | grep -Fxq -- "$2"; }
+case_passed() { grep -Fxq -- "$2" <<< "$(passed_cases "$1")"; }
 
 # Hosted proof: real passed test cases, and the exact class and method of every PROBE_ONLY name among them. rc 0 with 0 tests is no proof.
 hosted_proof() {
