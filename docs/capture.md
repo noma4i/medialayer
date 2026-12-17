@@ -40,6 +40,7 @@ struct MomentCamera: View {
 
 `camera.state` and `camera.states` give the phase (`idle`, `opening`, `ready`, `recording`, `stopping`, `failed`, `closed`), the length of the recording, torch, photo flash, zoom, the side, the last refusal, the number of the take and its outcome.
 `WithMediaCameraState(camera:)` follows it in a view. `takePhoto()` gives `CapturedPhoto`, `stopRecording()` gives `CapturedClip`, `cancelRecording()`, `setLens(_:)`, `setTorch(_:)`, `setPhotoFlash(_:)` and `zoom(by:)` complete the commands. The photo flash (`off`, `on`, `auto`) is read at the take.
+`flipWhileRecording` lets a lens change keep the take only when `facts.canFlipWhileRecording` is true. Both platforms report false today, so a lens change during a recording ends the take.
 A profile with `ultraWide` opens the iPhone ultra-wide back camera set, zoom stays in main-lens units, and 0.5 appears in `facts.zoomStops` when the device reaches it; Android follows the CameraX logical camera.
 
 On iOS and Android, a profile with `screenFlashEnabled` makes a front photo with the flash on publish `state.screenFlash`: the app shows a white screen at full brightness, calls `screenFlashReady(id)` once it is on screen and restores the screen when `state.screenFlash` is nil, and without the call the photo is taken after `screenFlashTimeoutMs` without the screen.

@@ -107,6 +107,9 @@ pub struct CaptureProfile {
     /// The back lens opens the ultra-wide camera set of the phone, so the zoom reaches 0.5 in main-lens units.
     #[uniffi(default = false)]
     pub ultra_wide: bool,
+    /// The app allows a lens change during a recording. It takes effect only when `CameraFacts.can_flip_while_recording` is true, otherwise a lens change ends the take as before.
+    #[uniffi(default = false)]
+    pub flip_while_recording: bool,
 }
 
 /// Whether the front lens preview is mirrored: an explicit `mirror_front_preview` wins, otherwise the file flag of the mode (photo or video). The back lens is never mirrored, the platform checks the lens.
@@ -140,6 +143,7 @@ pub fn capture_profile(kind: CaptureKind) -> CaptureProfile {
         screen_flash_enabled: false,
         screen_flash_timeout_ms: 1000,
         ultra_wide: false,
+        flip_while_recording: false,
     };
     match kind {
         CaptureKind::Photo => CaptureProfile { mode: CaptureMode::Photo, photo_size: Some(PixelSize { width: 1080, height: 1920 }), audio: false, ..base },
