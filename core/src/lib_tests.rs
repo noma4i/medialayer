@@ -2,5 +2,5 @@ use super::*;
 
 #[test]
 fn version_comes_from_the_crate() {
-    assert_eq!(version(), "3.66.1");
+    assert_eq!(version(), "3.67.0");
 }

@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.67.0 - 2026-12-17
+
+### Added
+
+- Audio traces show system state changes and recording refusal reasons.
+
+### Fixed
+
+- Foreground recording requests recheck microphone access after an interruption without an end notification.
+
 ## 3.66.1 - 2026-12-15
 
 ### Fixed
