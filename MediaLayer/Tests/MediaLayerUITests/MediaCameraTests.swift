@@ -174,7 +174,19 @@ private final class Counters: @unchecked Sendable {
   func gave() { lock.withLock { given += 1 }; TestSignal.shared.fire() }
   private var uprightTakes = 0
   var takeUprights: Int { lock.withLock { uprightTakes } }
-  func uprightTake() { lock.withLock { uprightTakes += 1 }; TestSignal.shared.fire() }
+  private var framings: [(square: Bool, size: PixelSize?)] = []
+  /// An error the take framing throws; nil lets it pass.
+  var frameError: Error?
+  var takeFramings: [(square: Bool, size: PixelSize?)] { lock.withLock { framings } }
+  /// A successful framing with an output size leaves a file of that size: the clip info reports it, the duration stays.
+  func uprightTake(square: Bool, size: PixelSize?) throws {
+    lock.withLock { uprightTakes += 1; framings.append((square, size)) }
+    TestSignal.shared.fire()
+    if let error = frameError { throw error }
+    lock.withLock {
+      if let size, let current = info { info = MediaInfo(durationMs: current.durationMs, frame: ImageSize(width: size.width, height: size.height)) }
+    }
+  }
   func upright(_ quality: Double) { lock.withLock { uprightQualities.append(quality) }; TestSignal.shared.fire() }
   func checkThread() { if Thread.isMainThread { lock.withLock { mainCalls += 1 } } }
 }
@@ -280,7 +292,7 @@ private func makeRig(_ profile: CaptureProfile = .photo, lens: CameraLens = .bac
       try image.write(to: made)
       return made
     },
-    uprightTake: { _, _ in counters.uprightTake() },
+    uprightTake: { _, _, square, size in try counters.uprightTake(square: square, size: size) },
     takeHeard: heard,
     directory: directory,
     center: center,
@@ -573,6 +585,41 @@ struct MediaCameraTests {
     let clip = try await rig.camera.stopRecording()
     #expect(clip.durationMs > 0)
     #expect(rig.camera.state.fault == nil)
+  }
+
+  @Test
+  func inv_capture_91_a_take_with_a_square_and_an_output_size_is_framed_before_its_clip_is_read() async throws {
+    var profile = CaptureProfile.moment
+    profile.outputCrop = .square
+    profile.outputSize = PixelSize(width: 480, height: 480)
+    let rig = try makeRig(profile)
+    await ready(rig)
+    try await rig.camera.startRecording()
+    let clip = try await rig.camera.stopRecording()
+    let framing = try #require(rig.counters.takeFramings.first)
+    #expect(framing.square && framing.size == PixelSize(width: 480, height: 480))
+    #expect(clip.frame?.width == 480 && clip.frame?.height == 480, "the clip reports the frame of the final file")
+  }
+
+  @Test
+  func inv_capture_91_a_failed_framing_delivers_no_clip_and_the_default_profile_keeps_the_file() async throws {
+    var profile = CaptureProfile.moment
+    profile.outputCrop = .square
+    profile.outputSize = PixelSize(width: 480, height: 480)
+    let failing = try makeRig(profile) { _, counters in counters.frameError = CocoaError(.fileWriteUnknown) }
+    await ready(failing)
+    try await failing.camera.startRecording()
+    await #expect(throws: Error.self) { _ = try await failing.camera.stopRecording() }
+    #expect(failing.camera.state.fault == .recordFailed)
+    #expect(files(failing).isEmpty)
+
+    let plain = try makeRig(.moment)
+    await ready(plain)
+    try await plain.camera.startRecording()
+    let clip = try await plain.camera.stopRecording()
+    let framing = try #require(plain.counters.takeFramings.first)
+    #expect(!framing.square && framing.size == nil)
+    #expect(clip.frame?.width == 720 && clip.frame?.height == 1280)
   }
 
   @Test

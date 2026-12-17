@@ -72,7 +72,7 @@ struct CameraServices {
   var clipInfo: @Sendable (URL) async throws -> MediaInfo?
   var upright: @Sendable (URL, Double) async throws -> URL
   var mirrorPhoto: @Sendable (URL, Double) async throws -> Void = { _, _ in }
-  var uprightTake: @Sendable (URL, Bool) async throws -> Void = { _, _ in }
+  var uprightTake: @Sendable (URL, Bool, Bool, PixelSize?) async throws -> Void = { _, _, _, _ in }
   var takeHeard: @Sendable (URL) async throws -> Bool = { _ in true }
   var directory: URL
   var center: NotificationCenter
@@ -110,7 +110,7 @@ struct CameraServices {
         return output
       },
       mirrorPhoto: { url, quality in try MirrorPhoto.run(url, quality: quality) },
-      uprightTake: { url, mirror in try await CaptureUpright.run(url, mirror: mirror) },
+      uprightTake: { url, mirror, square, outputSize in try await CaptureUpright.run(url, mirror: mirror, square: square, outputSize: outputSize) },
       takeHeard: { url in try await TakeAudio.hasSound(at: url) },
       directory: CaptureFiles.directory,
       center: .default,

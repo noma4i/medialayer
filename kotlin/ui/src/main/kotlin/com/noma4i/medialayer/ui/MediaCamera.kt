@@ -681,8 +681,18 @@ class MediaCamera internal constructor(
   private fun readClip() {
     val file = recordingFile ?: return
     reading?.cancel()
+    val square = profile.outputCrop == com.noma4i.medialayer.OutputCrop.SQUARE
+    val outputSize = profile.outputSize
     reading = scope.launch {
-      val info = services.clipInfo(file)
+      val info = try {
+        if (square || outputSize != null) services.frameTake(file, square, outputSize)
+        services.clipInfo(file)
+      } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+      } catch (error: Exception) {
+        Media.recordNativeFailure(com.noma4i.medialayer.FailureSource.CAMERA, error)
+        null
+      }
       enqueue {
         if (recordingFile != file) return@enqueue
         if (reading?.isCancelled == true) return@enqueue

@@ -669,6 +669,8 @@ public final class MediaCamera: @unchecked Sendable {
     guard let url = recordingURL else { return }
     reading?.cancel()
     let mirror = run.takeLens == .front && profile.mirrorFrontVideo
+    let square = profile.outputCrop == .square
+    let outputSize = profile.outputSize
     let checkSound = profile.audio
     reading = Task { [services] in
       let outcome: (silent: Bool, info: MediaInfo?)
@@ -676,7 +678,7 @@ public final class MediaCamera: @unchecked Sendable {
         if checkSound, !(try await services.takeHeard(url)) {
           outcome = (true, nil)
         } else {
-          try await services.uprightTake(url, mirror)
+          try await services.uprightTake(url, mirror, square, outputSize)
           outcome = (false, try await services.clipInfo(url))
         }
       } catch {

@@ -83,7 +83,8 @@ internal class CameraServices(
   val clipInfo: suspend (File) -> MediaInfo?,
   val upright: suspend (File, Double) -> File,
   val directory: () -> File,
-  val mirrorPhoto: suspend (File, Int) -> Unit = { _, _ -> }
+  val mirrorPhoto: suspend (File, Int) -> Unit = { _, _ -> },
+  val frameTake: suspend (File, Boolean, PixelSize?) -> Unit = { _, _, _ -> }
 ) {
   companion object {
     fun live(context: Context): CameraServices {
@@ -109,7 +110,8 @@ internal class CameraServices(
           }
         },
         directory = { directory },
-        mirrorPhoto = { file, quality -> mirrorJpeg(file, quality) }
+        mirrorPhoto = { file, quality -> mirrorJpeg(file, quality) },
+        frameTake = { file, square, outputSize -> frameCaptureTake(context, file, square, outputSize) }
       )
     }
   }

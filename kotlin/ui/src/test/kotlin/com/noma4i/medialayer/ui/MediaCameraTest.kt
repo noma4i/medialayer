@@ -239,6 +239,8 @@ private class Counters {
   val released = AtomicInteger()
   val qualities = CopyOnWriteArrayList<Double>()
   val mainCalls = AtomicInteger()
+  val framings = CopyOnWriteArrayList<Pair<Boolean, PixelSize?>>()
+  @Volatile var frameFailure: Exception? = null
   @Volatile var sessionFailure: Exception? = null
   @Volatile var shotFailure: Exception? = null
   @Volatile var focusAnswer = com.noma4i.medialayer.FocusAnswer.GRANTED
@@ -296,6 +298,11 @@ class MediaCameraTest {
       },
       audio = audio,
       clipInfo = { _ -> backend.durationUs?.let { com.noma4i.medialayer.MediaInfo((it / 1000).toULong(), backend.frame) } },
+      frameTake = { _, square, size ->
+        counters.framings.add(square to size)
+        counters.frameFailure?.let { throw it }
+        if (size != null) backend.frame = ImageSize(size.width, size.height)
+      },
       upright = { raw, quality ->
         counters.checkThread()
         counters.qualities.add(quality)
@@ -946,6 +953,34 @@ class MediaCameraTest {
       ), withTimeout(5_000) { failures.await() })
       assertEquals(false to 1f, rig.camera.state.value.flash to rig.camera.state.value.zoom)
     }
+  }
+
+  @Test
+  fun inv_capture_91_a_take_with_a_square_and_an_output_size_is_framed_before_its_clip_is_read() = runBlocking {
+    val profile = captureProfile(CaptureKind.MOMENT).copy(outputCrop = com.noma4i.medialayer.OutputCrop.SQUARE, outputSize = PixelSize(480u, 480u))
+    val rig = rig(profile)
+    ready(rig)
+    rig.camera.startRecording()
+    val clip = rig.camera.stopRecording()
+    assertEquals(listOf(true to PixelSize(480u, 480u)), rig.counters.framings.toList())
+    assertEquals(480u to 480u, clip.frame?.width to clip.frame?.height)
+  }
+
+  @Test
+  fun inv_capture_91_a_failed_framing_delivers_no_clip_and_the_default_profile_keeps_the_file() = runBlocking {
+    val failing = rig(captureProfile(CaptureKind.MOMENT).copy(outputCrop = com.noma4i.medialayer.OutputCrop.SQUARE, outputSize = PixelSize(480u, 480u))) { _, counters -> counters.frameFailure = java.io.IOException("frame") }
+    ready(failing)
+    failing.camera.startRecording()
+    assertThrows(MediaException.Camera::class.java) { runBlocking { failing.camera.stopRecording() } }
+    assertEquals(CameraRefusal.RECORD_FAILED, failing.camera.state.value.fault)
+    assertEquals(emptyList<String>(), failing.files())
+
+    val plain = rig(captureProfile(CaptureKind.MOMENT))
+    ready(plain)
+    plain.camera.startRecording()
+    val clip = plain.camera.stopRecording()
+    assertEquals(emptyList<Pair<Boolean, PixelSize?>>(), plain.counters.framings.toList())
+    assertEquals(720u to 1280u, clip.frame?.width to clip.frame?.height)
   }
 
   @Test
