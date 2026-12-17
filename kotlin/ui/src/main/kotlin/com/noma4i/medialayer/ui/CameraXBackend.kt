@@ -474,14 +474,19 @@ internal class CameraXBackend(private val context: Context) : CaptureBackend {
       val request = ++focusRequest
       val bound = camera
       val host = view
-      if (bound == null || host == null || host.width == 0 || host.height == 0) return@execute done(false)
+      if (bound == null || host == null || host.width == 0 || host.height == 0) {
+        MediaTrace.emit("camera") { "focus id=$id refused bound=${bound != null} view=${host?.width}x${host?.height}" }
+        return@execute done(false)
+      }
       val metering = host.meteringPointFactory.createPoint(point.x * host.width, point.y * host.height)
       val action = FocusMeteringAction.Builder(metering, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
       if (lock) action.disableAutoCancel()
       val future = bound.cameraControl.startFocusAndMetering(action.build())
       future.addListener({
         if (!live(generation, bound) || request != focusRequest) return@addListener
-        try { done(future.get().isFocusSuccessful) } catch (error: Exception) { done(false) }
+        val outcome = try { future.get().isFocusSuccessful.toString() } catch (error: Exception) { "error ${error.cause ?: error}" }
+        MediaTrace.emit("camera") { "focus id=$id lock=$lock result=$outcome" }
+        done(outcome == "true")
       }, main)
     }
   }
