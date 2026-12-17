@@ -113,3 +113,90 @@ fn inv_capture_01_the_old_refusals_still_hold_with_options_set() {
     assert!(refused(CaptureProfile { audio: true, ..photo }));
     assert!(refused(CaptureProfile { photo_quality: 101, ..photo }));
 }
+
+fn format(video: PixelSize, photos: &[PixelSize], rates: &[(u32, u32)]) -> FormatCandidate {
+    FormatCandidate { video_size: video, photo_sizes: photos.to_vec(), frame_rates: rates.iter().map(|&(low, high)| FpsRange { low, high }).collect(), high_photo_quality: true, highest_photo_quality: false }
+}
+
+fn pick_with(list: &[FormatCandidate], kind: CaptureKind, aspect: Option<CaptureAspect>) -> Option<u32> {
+    pick_format(list.to_vec(), CaptureProfile { capture_aspect: aspect, ..capture_profile(kind) }).map(|choice| choice.index)
+}
+
+#[test]
+fn inv_capture_02_an_absent_or_automatic_aspect_keeps_the_complete_choice_of_every_preset() {
+    let wide = FormatCandidate { highest_photo_quality: true, ..format(size(1280, 720), &[size(1920, 1080)], &[(30, 30)]) };
+    let boxy = format(size(1440, 1080), &[size(1440, 1080)], &[(30, 30)]);
+    let list = vec![boxy, wide];
+    let expected = [(CaptureKind::Photo, Some(size(1920, 1080))), (CaptureKind::Moment, None), (CaptureKind::Circle, None)];
+    for (kind, photo_size) in expected {
+        for aspect in [None, Some(CaptureAspect::Automatic), Some(CaptureAspect::Widest)] {
+            let choice = pick_format(list.clone(), CaptureProfile { capture_aspect: aspect, ..capture_profile(kind) });
+            assert_eq!(choice, Some(FormatChoice { index: 1, photo_size, frame_rate: FpsRange { low: 30, high: 30 } }), "{kind:?} {aspect:?}");
+        }
+    }
+}
+
+#[test]
+fn inv_capture_02_an_explicit_four_three_picks_the_boxy_format_the_default_does_not() {
+    let list = [format(size(1280, 720), &[], &[(30, 30)]), format(size(1440, 1080), &[], &[(30, 30)])];
+    assert_eq!(pick_with(&list, CaptureKind::Circle, None), Some(0));
+    assert_eq!(pick_with(&list, CaptureKind::Circle, Some(CaptureAspect::FourThree)), Some(1));
+    assert_eq!(pick_with(&list, CaptureKind::Circle, Some(CaptureAspect::SixteenNine)), Some(0));
+    assert_eq!(pick_with(&list, CaptureKind::Moment, Some(CaptureAspect::FourThree)), Some(1));
+    assert_eq!(pick_with(&list, CaptureKind::Photo, Some(CaptureAspect::FourThree)), None, "a photo profile still needs photo sizes");
+}
+
+#[test]
+fn inv_capture_02_rotated_formats_match_the_aspect_in_either_orientation() {
+    let list = [format(size(1080, 1920), &[], &[(30, 30)]), format(size(1080, 1440), &[], &[(30, 30)]), format(size(1440, 1080), &[], &[(30, 30)])];
+    assert_eq!(pick_with(&list, CaptureKind::Moment, Some(CaptureAspect::FourThree)), Some(1), "3:4 and 4:3 tie, the penalty then the first");
+    assert_eq!(pick_with(&list[1..], CaptureKind::Moment, Some(CaptureAspect::SixteenNine)), Some(0), "the nearest to 16:9 when none matches");
+    assert_eq!(pick_with(&list, CaptureKind::Moment, Some(CaptureAspect::SixteenNine)), Some(0));
+}
+
+#[test]
+fn inv_capture_02_the_requested_rate_ranks_before_the_aspect_and_ties_keep_the_first() {
+    let slow_boxy = format(size(1440, 1080), &[], &[(15, 24)]);
+    let fast_wide = format(size(1280, 720), &[], &[(30, 30)]);
+    assert_eq!(pick_with(&[slow_boxy.clone(), fast_wide.clone()], CaptureKind::Circle, Some(CaptureAspect::FourThree)), Some(1), "no 4:3 at the requested rate");
+    let fast_boxy = format(size(1440, 1080), &[], &[(24, 60)]);
+    assert_eq!(pick_with(&[fast_wide.clone(), fast_boxy.clone()], CaptureKind::Circle, Some(CaptureAspect::FourThree)), Some(1));
+    assert_eq!(pick_with(&[slow_boxy.clone(), format(size(1000, 1000), &[], &[(15, 24)])], CaptureKind::Circle, Some(CaptureAspect::FourThree)), Some(0), "no format holds the rate: the aspect decides");
+    assert_eq!(pick_with(&[fast_boxy.clone(), fast_boxy], CaptureKind::Circle, Some(CaptureAspect::FourThree)), Some(0));
+}
+
+#[test]
+fn inv_capture_02_without_a_match_the_nearest_aspect_wins() {
+    let square = format(size(1000, 1000), &[], &[(30, 30)]);
+    let wide = format(size(1920, 1080), &[], &[(30, 30)]);
+    let ultra = format(size(2560, 1080), &[], &[(30, 30)]);
+    assert_eq!(pick_with(&[wide.clone(), square.clone(), ultra.clone()], CaptureKind::Moment, Some(CaptureAspect::FourThree)), Some(1));
+    assert_eq!(pick_with(&[square, ultra, wide], CaptureKind::Moment, Some(CaptureAspect::SixteenNine)), Some(2));
+}
+
+#[test]
+fn inv_capture_02_a_photo_profile_skips_formats_without_photos_and_keeps_the_list_index() {
+    let boxy_bare = format(size(1440, 1080), &[], &[(30, 30)]);
+    let wide = format(size(1280, 720), &[size(1920, 1080)], &[(30, 30)]);
+    assert_eq!(pick_with(&[boxy_bare.clone(), wide.clone()], CaptureKind::Photo, Some(CaptureAspect::FourThree)), Some(1));
+    let boxy = format(size(1440, 1080), &[size(4000, 3000), size(1440, 1080)], &[(30, 30)]);
+    let choice = pick_format(vec![boxy_bare, wide, boxy], CaptureProfile { capture_aspect: Some(CaptureAspect::FourThree), ..capture_profile(CaptureKind::Photo) }).unwrap();
+    assert_eq!((choice.index, choice.photo_size), (2, Some(size(1440, 1080))));
+}
+
+#[test]
+fn inv_capture_02_an_explicit_aspect_beats_the_size_of_the_profile() {
+    let list = [format(size(1440, 1080), &[], &[(30, 30)]), format(size(1280, 720), &[], &[(30, 30)]), format(size(1920, 1080), &[], &[(30, 30)])];
+    let asking_boxy = CaptureProfile { video_size: Some(size(1440, 1080)), capture_aspect: Some(CaptureAspect::SixteenNine), ..capture_profile(CaptureKind::Moment) };
+    assert_eq!(pick_format(list.to_vec(), asking_boxy).map(|choice| choice.index), Some(2), "16:9 wins, the area nearest to the requested size decides");
+    let plain = CaptureProfile { capture_aspect: None, ..asking_boxy };
+    assert_eq!(pick_format(list.to_vec(), plain).map(|choice| choice.index), Some(0));
+}
+
+#[test]
+fn inv_capture_02_a_format_with_a_zero_side_is_ignored_for_an_explicit_aspect() {
+    let broken = format(size(0, 720), &[], &[(30, 30)]);
+    let boxy = format(size(1440, 1080), &[], &[(30, 30)]);
+    assert_eq!(pick_with(&[broken.clone(), boxy], CaptureKind::Moment, Some(CaptureAspect::FourThree)), Some(1), "the index stays the one of the list");
+    assert_eq!(pick_with(&[broken], CaptureKind::Moment, Some(CaptureAspect::SixteenNine)), None);
+}

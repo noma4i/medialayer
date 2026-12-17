@@ -1,4 +1,4 @@
-use super::profile::{CaptureMode, CaptureProfile};
+use super::profile::{CaptureAspect, CaptureMode, CaptureProfile};
 use crate::ffi::PixelSize;
 
 const HIGH_PHOTO_PIXELS: u64 = 1080 * 1920;
@@ -56,6 +56,25 @@ fn size_penalty(size: &PixelSize, target: &PixelSize) -> f64 {
     mismatch + (area(size) as f64 / area(target) as f64).ln().abs()
 }
 
+/// The long to short ratio an explicit aspect asks for. `Automatic`, `Widest` and no aspect keep the old penalty alone.
+fn requested_aspect(aspect: Option<CaptureAspect>) -> Option<f64> {
+    match aspect {
+        Some(CaptureAspect::FourThree) => Some(4.0 / 3.0),
+        Some(CaptureAspect::SixteenNine) => Some(16.0 / 9.0),
+        Some(CaptureAspect::Automatic | CaptureAspect::Widest) | None => None,
+    }
+}
+
+/// The relative gap of a size from the requested ratio, either orientation; 0 inside the tolerance.
+fn aspect_gap(size: &PixelSize, target: f64) -> f64 {
+    let gap = (ratio(size) - target).abs() / target;
+    if gap < ASPECT_TOLERANCE {
+        0.0
+    } else {
+        gap
+    }
+}
+
 fn fps_penalty(ranges: &[FpsRange], target: u32) -> f64 {
     let target = i64::from(target);
     ranges.iter().map(|range| (i64::from(range.low) - target).max(target - i64::from(range.high)).max(0)).min().unwrap_or(0) as f64
@@ -109,17 +128,31 @@ pub fn format_candidates(video_sizes: Vec<PixelSize>, jpeg_sizes: Vec<PixelSize>
 
 /// The one format for a profile, the same rule on both platforms. The penalty of a format is the sum of the distances to the wishes of the profile
 /// (frame rate, video size, photo size, then the two photo quality flags), the first wish weighs the most. A photo profile skips formats without photo sizes.
+/// An explicit `FourThree` or `SixteenNine` ranks first the formats that hold the frame rate, then the nearest aspect (either orientation), then the penalty, then the first format; formats with a zero side are ignored.
+/// The index is always the one in the given list.
 #[uniffi::export]
 pub fn pick_format(candidates: Vec<FormatCandidate>, profile: CaptureProfile) -> Option<FormatChoice> {
     let wishes = constraints(&profile);
     let needs_photo = profile.photo_size.is_some();
     let count = wishes.len();
     let penalty = |candidate: &FormatCandidate| -> f64 { wishes.iter().enumerate().map(|(index, wish)| distance(candidate, wish) * (count - index) as f64).sum() };
+    let aspect = requested_aspect(profile.capture_aspect);
+    // An explicit aspect ranks, before the old penalty: a format that holds the frame rate, then the nearest aspect (within the tolerance = a match).
+    let rank = |candidate: &FormatCandidate| -> (bool, f64) {
+        match aspect {
+            Some(target) => (fps_penalty(&candidate.frame_rates, profile.fps) > 0.0, aspect_gap(&candidate.video_size, target)),
+            None => (false, 0.0),
+        }
+    };
     let (index, chosen) = candidates
         .iter()
         .enumerate()
         .filter(|(_, candidate)| !needs_photo || !candidate.photo_sizes.is_empty())
-        .min_by(|(_, first), (_, second)| penalty(first).total_cmp(&penalty(second)))?;
+        .filter(|(_, candidate)| aspect.is_none() || (candidate.video_size.width > 0 && candidate.video_size.height > 0))
+        .min_by(|(_, first), (_, second)| {
+            let (first_rank, second_rank) = (rank(first), rank(second));
+            first_rank.0.cmp(&second_rank.0).then(first_rank.1.total_cmp(&second_rank.1)).then(penalty(first).total_cmp(&penalty(second)))
+        })?;
     let photo_size = profile.photo_size.and_then(|target| chosen.photo_sizes.iter().min_by(|first, second| size_penalty(first, &target).total_cmp(&size_penalty(second, &target))).copied());
     Some(FormatChoice { index: index as u32, photo_size, frame_rate: nearest_range(&chosen.frame_rates, profile.fps) })
 }
