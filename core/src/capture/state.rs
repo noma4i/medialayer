@@ -42,6 +42,19 @@ pub struct CameraFacts {
     pub stop_five: bool,
 }
 
+/// A point of the visible preview, normalized 0..=1, origin top left. The platform maps it through its preview layer.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct PreviewPoint { pub x: f32, pub y: f32 }
+
+/// The tap focus of the camera. `id` grows with every accepted focus and never repeats in a run. `locked` is true only when the lens can lock focus. `done` is true once the native focus settled.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct CameraFocus {
+    pub id: u64,
+    pub point: PreviewPoint,
+    pub locked: bool,
+    pub done: bool,
+}
+
 /// What the app sees of a camera. `shooting` is true while a photo is taken, `recorded_ms` grows only in `Recording`, `refused_ms` is the length of the recording a `TooShort` fault refused.
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
 pub struct CameraState {
@@ -61,6 +74,9 @@ pub struct CameraState {
     /// Present from `Opened` until the camera closes, rebinds, fails, goes off or the layer closes.
     #[uniffi(default = None)]
     pub facts: Option<CameraFacts>,
+    /// The tap focus. Cleared with the facts and on every lens change.
+    #[uniffi(default = None)]
+    pub focus: Option<CameraFocus>,
 }
 
 /// The state of a camera and what the machine remembers between steps. The platform keeps one run per camera and replaces it with the step result.
@@ -80,6 +96,9 @@ pub struct CaptureRun {
     pub pending_lens: Option<CameraLens>,
     /// The lens the running or last take was started on. A delivered clip carries this lens, not `state.lens`, which a lens change may already have moved on.
     pub take_lens: CameraLens,
+    /// The id of the last accepted focus. It stays monotonic across releases.
+    #[uniffi(default = 0)]
+    pub focus_seq: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
@@ -108,6 +127,9 @@ pub enum CaptureEvent {
     SetPhotoFlash { mode: PhotoFlash },
     ZoomBy { factor: f32 },
     ZoomTo { factor: f32, ramp_ms: u32 },
+    Focus { point: PreviewPoint, lock: bool },
+    ReleaseFocus,
+    FocusDone { id: u64, ok: bool },
 }
 
 /// A delivered clip belongs to its take: the platform keeps the clip of every `Captured { take }` until the app fetches it with `clip(take)` or the layer closes (`LayerClosed`).
@@ -127,6 +149,8 @@ pub enum CaptureAction {
     SetTorch { on: bool },
     SetZoom { ratio: f32 },
     RampZoom { ratio: f32, ramp_ms: u32 },
+    Focus { id: u64, point: PreviewPoint, lock: bool },
+    ReleaseFocus,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -139,7 +163,7 @@ pub struct CaptureStep {
 #[uniffi::export]
 pub fn capture_run(lens: CameraLens) -> CaptureRun {
     CaptureRun {
-        state: CameraState { phase: CameraPhase::Idle, lens, torch: false, photo_flash: PhotoFlash::Off, zoom: 1.0, zoom_min: 1.0, zoom_max: 1.0, recorded_ms: 0, shooting: false, fault: None, refused_ms: None, take: None, outcome: None, facts: None },
+        state: CameraState { phase: CameraPhase::Idle, lens, torch: false, photo_flash: PhotoFlash::Off, zoom: 1.0, zoom_min: 1.0, zoom_max: 1.0, recorded_ms: 0, shooting: false, fault: None, refused_ms: None, take: None, outcome: None, facts: None, focus: None },
         open: false,
         streaming: false,
         audio_flowing: None,
@@ -151,6 +175,7 @@ pub fn capture_run(lens: CameraLens) -> CaptureRun {
         recovery_spent: false,
         pending_lens: None,
         take_lens: lens,
+        focus_seq: 0,
     }
 }
 

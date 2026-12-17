@@ -1145,3 +1145,80 @@ fn inv_capture_95_every_end_of_the_open_camera_clears_the_facts() {
     let off = from_ready(&[CaptureEvent::DemandOff]);
     assert_eq!(drive(profile, off, &[CaptureEvent::DemandOn]).0.state.facts, None, "a new demand starts without facts");
 }
+
+fn focus_ready(can_lock_focus: bool) -> CaptureRun {
+    let facts = CameraFacts { can_lock_focus, ..measured() };
+    let open = [CaptureEvent::DemandOn, open_with(1.0, 8.0, facts), CaptureEvent::Streaming { on: true }, CaptureEvent::AudioFlow { flowing: true }];
+    drive(photo_video(), capture_run(CameraLens::Back), &open).0
+}
+
+fn point(x: f32, y: f32) -> PreviewPoint {
+    PreviewPoint { x, y }
+}
+
+fn tap(x: f32, y: f32, lock: bool) -> CaptureEvent {
+    CaptureEvent::Focus { point: point(x, y), lock }
+}
+
+#[test]
+fn inv_capture_97_focus_follows_the_point_and_the_lock_only_when_the_lens_can_lock() {
+    let profile = photo_video();
+    let (unlocked, actions) = drive(profile, focus_ready(false), &[tap(0.25, 0.75, true)]);
+    assert_eq!(unlocked.state.focus, Some(CameraFocus { id: 1, point: point(0.25, 0.75), locked: false, done: false }));
+    assert_eq!(actions, vec![CaptureAction::Focus { id: 1, point: point(0.25, 0.75), lock: false }]);
+    let (locked, actions) = drive(profile, focus_ready(true), &[tap(0.0, 1.0, true)]);
+    assert_eq!(locked.state.focus, Some(CameraFocus { id: 1, point: point(0.0, 1.0), locked: true, done: false }));
+    assert_eq!(actions, vec![CaptureAction::Focus { id: 1, point: point(0.0, 1.0), lock: true }]);
+    let (tapped, _) = drive(profile, focus_ready(true), &[tap(0.5, 0.5, false)]);
+    assert_eq!(tapped.state.focus.map(|focus| focus.locked), Some(false), "a tap without lock does not lock");
+    let idle = capture_run(CameraLens::Back);
+    let opening = drive(profile, idle, &[CaptureEvent::DemandOn]).0;
+    for (name, run) in [("idle", idle), ("opening", opening)] {
+        let step = capture_step(run, tap(0.5, 0.5, false), profile);
+        assert_eq!((step.run, step.actions), (run, vec![]), "{name} ignores Focus");
+    }
+    let ready = focus_ready(true);
+    for (name, event) in [("nan x", tap(f32::NAN, 0.5, false)), ("infinite y", tap(0.5, f32::INFINITY, false)), ("negative", tap(-0.01, 0.5, false)), ("above one", tap(0.5, 1.01, false))] {
+        let step = capture_step(ready, event, profile);
+        assert_eq!((step.run, step.actions), (ready, vec![]), "{name} is ignored");
+    }
+    let recording = drive(profile, ready, &[CaptureEvent::Start, CaptureEvent::RecordStarted]).0;
+    assert_eq!(drive(profile, recording, &[tap(0.5, 0.5, false)]).0.state.focus.map(|focus| focus.id), Some(1), "recording takes Focus");
+    let stopping = drive(profile, recording, &[CaptureEvent::Stop]).0;
+    assert_eq!(phase(&stopping), CameraPhase::Stopping);
+    assert_eq!(drive(profile, stopping, &[tap(0.5, 0.5, false)]).0.state.focus.map(|focus| focus.id), Some(1), "stopping takes Focus");
+}
+
+#[test]
+fn inv_capture_97_a_stale_focus_result_changes_nothing() {
+    let profile = photo_video();
+    let two = drive(profile, focus_ready(true), &[tap(0.1, 0.1, false), tap(0.9, 0.9, false)]).0;
+    assert_eq!(two.state.focus.map(|focus| (focus.id, focus.done)), Some((2, false)));
+    let stale = capture_step(two, CaptureEvent::FocusDone { id: 1, ok: true }, profile);
+    assert_eq!((stale.run, stale.actions), (two, vec![]), "focus A result after focus B changes nothing");
+    let done = drive(profile, two, &[CaptureEvent::FocusDone { id: 2, ok: true }]).0;
+    assert_eq!(done.state.focus.map(|focus| (focus.id, focus.done)), Some((2, true)));
+    let failed = drive(profile, two, &[CaptureEvent::FocusDone { id: 2, ok: false }]).0;
+    assert_eq!(failed.state.focus, None, "a failed focus clears the state");
+    let none = focus_ready(true);
+    let step = capture_step(none, CaptureEvent::FocusDone { id: 1, ok: true }, profile);
+    assert_eq!((step.run, step.actions), (none, vec![]), "a result without focus changes nothing");
+}
+
+#[test]
+fn inv_capture_97_lens_change_release_and_close_clear_the_focus() {
+    let profile = photo_video();
+    let focused = drive(profile, focus_ready(true), &[tap(0.5, 0.5, true)]).0;
+    let released = capture_step(focused, CaptureEvent::ReleaseFocus, profile);
+    assert_eq!((released.run.state.focus, released.actions), (None, vec![CaptureAction::ReleaseFocus]));
+    let again = capture_step(released.run, CaptureEvent::ReleaseFocus, profile);
+    assert_eq!((again.run, again.actions), (released.run, vec![]), "a release without focus does nothing");
+    let next = drive(profile, released.run, &[tap(0.5, 0.5, false)]).0;
+    assert_eq!(next.state.focus.map(|focus| focus.id), Some(2), "ids keep growing after a release");
+    for (name, event) in [("lens change", CaptureEvent::SetLens { lens: CameraLens::Front }), ("demand off", CaptureEvent::DemandOff), ("camera closed", CaptureEvent::CameraClosed), ("layer closed", CaptureEvent::LayerClosed)] {
+        assert_eq!(capture_step(focused, event, profile).run.state.focus, None, "{name}");
+    }
+    let off = drive(profile, focused, &[CaptureEvent::DemandOff]).0;
+    let reopened = drive(profile, off, &[CaptureEvent::DemandOn, open_with(1.0, 8.0, measured()), CaptureEvent::Streaming { on: true }, tap(0.5, 0.5, false)]).0;
+    assert_eq!(reopened.state.focus.map(|focus| focus.id), Some(2), "ids keep growing across a reopen");
+}

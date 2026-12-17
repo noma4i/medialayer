@@ -3,7 +3,7 @@ use statig::blocking::*;
 use super::profile::{CameraLens, CaptureMode, CaptureProfile, StartZoom};
 use super::refusal::CameraRefusal;
 use super::rules::{flash_plan, photo_flash_plan, recovery_step, record_verdict, zoom_target, FaultKind, RecordEnd, RecordVerdict, RecoveryAction};
-use super::state::{CameraFacts, CameraPhase, CaptureAction, CaptureEvent, CaptureRun, CaptureStep, PhotoFlash, TakeOutcome};
+use super::state::{CameraFacts, CameraFocus, CameraPhase, CaptureAction, CaptureEvent, CaptureRun, CaptureStep, PhotoFlash, PreviewPoint, TakeOutcome};
 
 /// The facts with the stop flags core derives: back 0.5 needs the ultra-wide, back 1, 2 and 5 and front 1 and 2 need the stop inside the bounds. Supplied stop flags are overwritten.
 fn zoom_stops(facts: CameraFacts, lens: CameraLens, zoom_min: f32, zoom_max: f32) -> CameraFacts {
@@ -41,7 +41,7 @@ pub(super) fn step(run: CaptureRun, event: CaptureEvent, profile: CaptureProfile
     if context.cancel {
         machine.handle_with_context(&CaptureRunEvent::Input(CaptureEvent::Cancel), &mut context);
     }
-    if !context.run.open { context.run.state.facts = None; }
+    if !context.run.open { context.run.state.facts = None; context.run.state.focus = None; }
     context.run.state.phase = match machine.state() {
         State::Idle {} => CameraPhase::Idle,
         State::Opening {} => CameraPhase::Opening,
@@ -111,6 +111,7 @@ impl Capture {
             }
             CaptureRunEvent::Input(CaptureEvent::ZoomBy { factor }) => { context.zoom_by(*factor); Handled }
             CaptureRunEvent::Input(CaptureEvent::ZoomTo { factor, ramp_ms }) => { context.zoom_to(*factor, *ramp_ms); Handled }
+            CaptureRunEvent::Input(CaptureEvent::Focus { point, lock }) => { context.focus(*point, *lock); Handled }
             _ => Super,
         }
     }
@@ -125,6 +126,7 @@ impl Capture {
             CaptureRunEvent::Input(CaptureEvent::SetLens { lens }) if *lens != context.run.state.lens => { context.run.pending_lens = Some(*lens); context.end_recording(true) }
             CaptureRunEvent::Input(CaptureEvent::ZoomBy { factor }) => { context.zoom_by(*factor); Handled }
             CaptureRunEvent::Input(CaptureEvent::ZoomTo { factor, ramp_ms }) => { context.zoom_to(*factor, *ramp_ms); Handled }
+            CaptureRunEvent::Input(CaptureEvent::Focus { point, lock }) => { context.focus(*point, *lock); Handled }
             _ => Super,
         }
     }
@@ -138,6 +140,7 @@ impl Capture {
             CaptureRunEvent::Input(CaptureEvent::SetLens { lens }) => { context.defer_lens(*lens); Handled }
             CaptureRunEvent::Input(CaptureEvent::ZoomBy { factor }) => { context.zoom_by(*factor); Handled }
             CaptureRunEvent::Input(CaptureEvent::ZoomTo { factor, ramp_ms }) => { context.zoom_to(*factor, *ramp_ms); Handled }
+            CaptureRunEvent::Input(CaptureEvent::Focus { point, lock }) => { context.focus(*point, *lock); Handled }
             _ => Super,
         }
     }
@@ -206,6 +209,8 @@ impl Capture {
             }
             CaptureRunEvent::Input(CaptureEvent::RecordFinished { end }) if context.recording_in_progress() => Transition(context.record_finished(*end)),
             CaptureRunEvent::Input(CaptureEvent::SetLens { lens }) if context.run.state.shooting => { context.defer_lens(*lens); Handled }
+            CaptureRunEvent::Input(CaptureEvent::ReleaseFocus) => { context.release_focus(); Handled }
+            CaptureRunEvent::Input(CaptureEvent::FocusDone { id, ok }) => { context.focus_done(*id, *ok); Handled }
             CaptureRunEvent::Input(CaptureEvent::SetTorch { on }) => { context.set_torch(*on); Handled }
             CaptureRunEvent::Input(CaptureEvent::SetPhotoFlash { mode }) => { context.set_photo_flash(*mode); Handled }
             _ => Handled,
@@ -407,6 +412,25 @@ impl CaptureRunInput {
         let state = &self.run.state;
         let ratio = zoom_target(state.zoom, factor, state.zoom_min, state.zoom_max);
         if ratio != state.zoom { self.run.state.zoom = ratio; self.actions.push(CaptureAction::SetZoom { ratio }); }
+    }
+
+    fn focus(&mut self, point: PreviewPoint, lock: bool) {
+        let inside = |value: f32| value.is_finite() && (0.0..=1.0).contains(&value);
+        if !self.run.open || !inside(point.x) || !inside(point.y) { return; }
+        let locked = lock && self.run.state.facts.is_some_and(|facts| facts.can_lock_focus);
+        self.run.focus_seq = self.run.focus_seq.saturating_add(1);
+        let id = self.run.focus_seq;
+        self.run.state.focus = Some(CameraFocus { id, point, locked, done: false });
+        self.actions.push(CaptureAction::Focus { id, point, lock: locked });
+    }
+
+    fn release_focus(&mut self) {
+        if self.run.state.focus.take().is_some() { self.actions.push(CaptureAction::ReleaseFocus); }
+    }
+
+    fn focus_done(&mut self, id: u64, ok: bool) {
+        let Some(focus) = self.run.state.focus.as_mut().filter(|focus| focus.id == id) else { return; };
+        if ok { focus.done = true; } else { self.run.state.focus = None; }
     }
 
     fn zoom_to(&mut self, factor: f32, ramp_ms: u32) {
