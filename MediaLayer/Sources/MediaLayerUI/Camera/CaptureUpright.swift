@@ -35,17 +35,41 @@ enum CaptureUpright {
     MediaTrace.emit("camera", "take upright pass ms=\(milliseconds) mirror=\(mirror) rotation=\(rotation)")
   }
 
-  /// The audio of the take as it was recorded: its own channels, rate and bitrate.
+  /// The audio of the take as it was recorded: its own channels and rate. The bitrate is the measured one clamped once into the range the AAC encoder accepts for them.
   private static func audioFacts(_ asset: AVURLAsset) async throws -> PrepareAudio {
     let fallback = PrepareAudio(bitrate: 128_000, channels: 2, sampleRate: 44_100)
     guard let track = try await asset.loadTracks(withMediaType: .audio).first else { return fallback }
     let (rate, formats) = try await track.load(.estimatedDataRate, .formatDescriptions)
     guard let format = formats.first, let description = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee else { return fallback }
-    return PrepareAudio(
-      bitrate: rate > 0 ? UInt32(rate) : fallback.bitrate,
-      channels: max(description.mChannelsPerFrame, 1),
-      sampleRate: description.mSampleRate > 0 ? UInt32(description.mSampleRate) : fallback.sampleRate
-    )
+    let channels = max(description.mChannelsPerFrame, 1)
+    let sampleRate = description.mSampleRate > 0 ? UInt32(description.mSampleRate) : fallback.sampleRate
+    return PrepareAudio(bitrate: try encodeBitrate(measured: Double(rate), sampleRate: sampleRate, channels: channels), channels: channels, sampleRate: sampleRate)
   }
+
+  /// The AAC encode bitrate for a measured rate: in range stays as measured, a missing or out of range one moves into the range of the platform encoder for this rate and channel count.
+  static func encodeBitrate(measured: Double, sampleRate: UInt32, channels: UInt32) throws -> UInt32 {
+    guard let pcm = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Double(sampleRate), channels: AVAudioChannelCount(channels), interleaved: true),
+      let aac = AVAudioFormat(settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: Double(sampleRate), AVNumberOfChannelsKey: Int(channels)]),
+      let converter = AVAudioConverter(from: pcm, to: aac)
+    else { throw CaptureAudioError.noEncodeBitrate(sampleRate: sampleRate, channels: channels) }
+    let rates = (converter.applicableEncodeBitRates ?? []).map(\.intValue).filter { $0 > 0 }
+    let preferred = converter.bitRate
+    let chosen: Int
+    if let low = rates.min(), let high = rates.max() {
+      let usable = measured.isFinite && measured >= 1 ? Int(min(measured, Double(Int32.max))) : (preferred > 0 ? preferred : low)
+      chosen = min(max(usable, low), high)
+    } else if preferred > 0 {
+      chosen = preferred
+    } else {
+      throw CaptureAudioError.noEncodeBitrate(sampleRate: sampleRate, channels: channels)
+    }
+    MediaTrace.emit("camera", "audio encode bitrate measured=\(measured) requested=\(chosen) rate=\(sampleRate) channels=\(channels) range=\(rates.min() ?? 0)...\(rates.max() ?? 0)")
+    return UInt32(chosen)
+  }
+}
+
+/// The platform AAC encoder offers no bitrate for the audio of a take, so no valid rate exists to request.
+enum CaptureAudioError: Error {
+  case noEncodeBitrate(sampleRate: UInt32, channels: UInt32)
 }
 #endif

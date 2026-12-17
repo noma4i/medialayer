@@ -17,6 +17,7 @@ struct FixtureClip {
   var metadata = false
   var hdr = false
   var frames = 30
+  var audioSampleRate = 44100
 }
 
 private func writeClip(_ url: URL, width: Int, height: Int, frames: Int) async throws {
@@ -58,12 +59,12 @@ private func writeClip(_ clip: FixtureClip, to url: URL) async throws {
   var audioFormat: CMAudioFormatDescription?
   if clip.audio {
     var description = AudioStreamBasicDescription(
-      mSampleRate: 44100, mFormatID: kAudioFormatLinearPCM, mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
+      mSampleRate: Double(clip.audioSampleRate), mFormatID: kAudioFormatLinearPCM, mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
       mBytesPerPacket: 2, mFramesPerPacket: 1, mBytesPerFrame: 2, mChannelsPerFrame: 1, mBitsPerChannel: 16, mReserved: 0
     )
     CMAudioFormatDescriptionCreate(allocator: nil, asbd: &description, layoutSize: 0, layout: nil, magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &audioFormat)
     let input = AVAssetWriterInput(
-      mediaType: .audio, outputSettings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVNumberOfChannelsKey: 1, AVSampleRateKey: 44100, AVEncoderBitRateKey: 64000]
+      mediaType: .audio, outputSettings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVNumberOfChannelsKey: 1, AVSampleRateKey: clip.audioSampleRate, AVEncoderBitRateKey: 64000]
     )
     writer.add(input)
     audio = input
@@ -464,6 +465,68 @@ struct MediaPreparerMatrixTests {
     let (left, right) = (try await luminance(output, left: true), try await luminance(output, left: false))
     #expect(left < 0.3 && right > 0.7)
   }
+
+  #if os(iOS)
+  /// The AAC encoder limits of the platform for one rate and channel count, read from a real converter.
+  private func converterLimits(sampleRate: UInt32, channels: UInt32) throws -> ClosedRange<UInt32> {
+    let pcm = try #require(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Double(sampleRate), channels: AVAudioChannelCount(channels), interleaved: true))
+    let aac = try #require(AVAudioFormat(settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: Double(sampleRate), AVNumberOfChannelsKey: Int(channels)]))
+    let converter = try #require(AVAudioConverter(from: pcm, to: aac))
+    let rates = (converter.applicableEncodeBitRates ?? []).map { $0.uint32Value }.filter { $0 > 0 }
+    let low = try #require(rates.min())
+    let high = try #require(rates.max())
+    return low...high
+  }
+
+  // The device take measured 1500 bit/s for a 48 kHz mono track: the encoder refused it (-11861/-12651), 89647 passed.
+  @Test(arguments: [
+    (measured: 1500.0, rate: UInt32(48_000), channels: UInt32(1)),
+    (measured: 89_647.0, rate: UInt32(48_000), channels: UInt32(1)),
+    (measured: 10_000_000.0, rate: UInt32(44_100), channels: UInt32(2)),
+    (measured: 1500.0, rate: UInt32(44_100), channels: UInt32(2)),
+    (measured: .nan, rate: UInt32(48_000), channels: UInt32(1)),
+    (measured: 0.0, rate: UInt32(48_000), channels: UInt32(1))
+  ])
+  func inv_capture_86_theAudioEncodeBitrateStaysInsideTheConverterRange(measured: Double, rate: UInt32, channels: UInt32) throws {
+    let limits = try converterLimits(sampleRate: rate, channels: channels)
+    let chosen = try CaptureUpright.encodeBitrate(measured: measured, sampleRate: rate, channels: channels)
+    #expect(limits.contains(chosen), "chosen \(chosen) outside \(limits)")
+    if measured.isFinite, measured > 0, limits.contains(UInt32(measured)) { #expect(chosen == UInt32(measured), "an in-range rate stays verbatim") }
+    if measured.isFinite, measured > 0, measured < Double(limits.lowerBound) { #expect(chosen == limits.lowerBound) }
+    if measured.isFinite, measured > Double(limits.upperBound) { #expect(chosen == limits.upperBound) }
+  }
+
+  // A mirrored 48 kHz mono take with a measured audio rate under the encoder range keeps decodable audio with its own channels and rate.
+  @Test(.timeLimit(.minutes(2)))
+  func inv_capture_91_aMirroredMonoTakeAt48kKeepsItsAudioAfterTheUprightPass() async throws {
+    let directory = try scratch()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appending(path: "take.mp4")
+    try await writeClip(FixtureClip(width: 128, height: 64, audio: true, audioSampleRate: 48_000), to: url)
+    let limits = try converterLimits(sampleRate: 48_000, channels: 1)
+    let before = try #require(try await AVURLAsset(url: url).loadTracks(withMediaType: .audio).first)
+    let observed = try await before.load(.estimatedDataRate)
+    #expect(Double(observed) < Double(limits.lowerBound), "the fixture observes \(observed) bit/s, range \(limits)")
+    try await CaptureUpright.run(url, mirror: true)
+    let asset = AVURLAsset(url: url)
+    let video = try #require(try await asset.loadTracks(withMediaType: .video).first)
+    let (size, transform) = try await video.load(.naturalSize, .preferredTransform)
+    #expect(transform == .identity && Int(size.width) == 128 && Int(size.height) == 64)
+    let (left, right) = (try await luminance(url, left: true), try await luminance(url, left: false))
+    #expect(left < 0.3 && right > 0.7, "the pixels are mirrored")
+    let audio = try #require(try await asset.loadTracks(withMediaType: .audio).first)
+    let formats = try await audio.load(.formatDescriptions)
+    let description = try #require(formats.first.flatMap { CMAudioFormatDescriptionGetStreamBasicDescription($0)?.pointee })
+    #expect(description.mFormatID == kAudioFormatMPEG4AAC && description.mChannelsPerFrame == 1 && description.mSampleRate == 48_000)
+    let reader = try AVAssetReader(asset: asset)
+    let output = AVAssetReaderTrackOutput(track: audio, outputSettings: [AVFormatIDKey: kAudioFormatLinearPCM])
+    reader.add(output)
+    try #require(reader.startReading())
+    var samples = 0
+    while let buffer = output.copyNextSampleBuffer() { samples += CMSampleBufferGetNumSamples(buffer) }
+    #expect(reader.status == .completed && samples > 0, "the AAC track decodes to nonempty PCM")
+  }
+  #endif
 
   @Test
   func aTurnedTakeWithoutMirrorKeepsItsRotationTag() {
