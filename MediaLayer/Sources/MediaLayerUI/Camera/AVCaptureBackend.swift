@@ -76,6 +76,13 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
     return (flag, lens == .front && flag)
   }
 
+  /// The short-axis field of a format for the widest ranking: only that aspect asks, and the field is the corrected one while distortion correction is on.
+  /// The field closures run only for `.widest`, so default and explicit ratios read no per-format field and make no core call.
+  static func visibleShortSpan(frame: PixelSize, aspect: CaptureAspect?, correction: Bool, field: () -> Float, correctedField: () -> Float) -> UInt32? {
+    guard aspect == .widest else { return nil }
+    return captureShortField(frame: frame, horizontalDegrees: Double(correction ? correctedField() : field()))
+  }
+
   func bind(lens: CameraLens, profile: CaptureProfile) {
     queue.async { self.configure(lens: lens, profile: profile) }
   }
@@ -171,14 +178,23 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
   }
 
   private func applyFormat(_ device: AVCaptureDevice, profile: CaptureProfile) throws -> FormatChoice? {
+    let corrected = profile.captureAspect == .widest && device.isGeometricDistortionCorrectionEnabled
     let candidates = device.formats.map { format in
       let video = format.formatDescription.dimensions
+      let videoSize = PixelSize(width: UInt32(video.width), height: UInt32(video.height))
       return FormatCandidate(
-        videoSize: PixelSize(width: UInt32(video.width), height: UInt32(video.height)),
+        videoSize: videoSize,
         photoSizes: format.supportedMaxPhotoDimensions.map { PixelSize(width: UInt32($0.width), height: UInt32($0.height)) },
         frameRates: format.videoSupportedFrameRateRanges.map { FpsRange(low: UInt32($0.minFrameRate), high: UInt32($0.maxFrameRate.rounded(.down))) },
         highPhotoQuality: format.isHighPhotoQualitySupported,
-        highestPhotoQuality: format.isHighestPhotoQualitySupported
+        highestPhotoQuality: format.isHighestPhotoQualitySupported,
+        visibleShortSpan: Self.visibleShortSpan(
+          frame: videoSize,
+          aspect: profile.captureAspect,
+          correction: corrected,
+          field: { format.videoFieldOfView },
+          correctedField: { format.geometricDistortionCorrectedVideoFieldOfView }
+        )
       )
     }
     guard let choice = pickFormat(candidates: candidates, profile: profile) else { return nil }

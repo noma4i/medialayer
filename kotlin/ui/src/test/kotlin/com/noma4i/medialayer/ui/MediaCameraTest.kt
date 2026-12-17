@@ -20,7 +20,11 @@ import androidx.test.core.app.ApplicationProvider
 import com.noma4i.medialayer.CameraLens
 import com.noma4i.medialayer.CameraPhase
 import com.noma4i.medialayer.CameraRefusal
+import com.noma4i.medialayer.CaptureAspect
 import com.noma4i.medialayer.CaptureEvent
+import com.noma4i.medialayer.FpsRange
+import com.noma4i.medialayer.formatCandidates
+import com.noma4i.medialayer.pickFormat
 import com.noma4i.medialayer.CaptureKind
 import com.noma4i.medialayer.CaptureProfile
 import com.noma4i.medialayer.FaultKind
@@ -1207,5 +1211,19 @@ class MediaCameraTest {
 
     val failure = withTimeout(5_000) { stopping.await() }.exceptionOrNull()
     assertEquals(CameraRefusal.INTERRUPTED, (failure as? MediaException.Camera)?.reason)
+  }
+
+  @Test
+  fun inv_capture_02_widest_keeps_unknown_quality_fields() {
+    val sizes = listOf(PixelSize(1280u, 720u), PixelSize(1920u, 1080u))
+    val jpeg = listOf(PixelSize(1920u, 1080u), PixelSize(4000u, 3000u))
+    val rates = listOf(FpsRange(15u, 30u))
+    val candidates = formatCandidates(sizes, jpeg, rates)
+    assertEquals(sizes.size, candidates.size)
+    assertTrue(candidates.all { it.visibleShortSpan == null })
+    val base = captureProfile(CaptureKind.MOMENT)
+    val widest = base.copy(captureAspect = CaptureAspect.WIDEST, fps = 30u)
+    val normal = base.copy(captureAspect = null, fps = 30u)
+    assertEquals(pickFormat(candidates, normal), pickFormat(candidates, widest))
   }
 }

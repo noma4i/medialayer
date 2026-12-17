@@ -350,6 +350,27 @@ struct MediaCameraTests {
   }
 
   @Test
+  func inv_capture_02_widest_uses_the_native_field() {
+    var reads = 0
+    let standard = { reads += 1; return Float(90) }
+    let corrected = { reads += 1; return Float(60) }
+    func span(_ width: UInt32, _ height: UInt32, _ aspect: CaptureAspect?, correction: Bool, field: () -> Float = { 90 }, correctedField: () -> Float = { 60 }) -> UInt32? {
+      AVCaptureBackend.visibleShortSpan(frame: PixelSize(width: width, height: height), aspect: aspect, correction: correction, field: field, correctedField: correctedField)
+    }
+    #expect(span(1440, 1080, .widest, correction: false) == 73_739_795)
+    #expect(span(1920, 1080, .widest, correction: false) == 58_715_507)
+    #expect(span(1440, 1080, .widest, correction: true) == captureShortField(frame: PixelSize(width: 1440, height: 1080), horizontalDegrees: 60))
+    #expect(span(1440, 1080, .widest, correction: true) != span(1440, 1080, .widest, correction: false))
+    #expect(span(1440, 1080, .widest, correction: false, field: { 0 }) == nil)
+    #expect(span(0, 1080, .widest, correction: false) == nil)
+    for aspect in [nil, .automatic, .sixteenNine, .fourThree] as [CaptureAspect?] {
+      #expect(span(1440, 1080, aspect, correction: false, field: standard, correctedField: corrected) == nil)
+      #expect(span(1440, 1080, aspect, correction: true, field: standard, correctedField: corrected) == nil)
+    }
+    #expect(reads == 0, "no field read on default or explicit ratios")
+  }
+
+  @Test
   func inv_audio_87_a_recording_of_another_app_never_blocks_a_voice_start() async throws {
     let rig = try makeRig(.moment)
     let seen = Collected(rig.audio.link.availability)
