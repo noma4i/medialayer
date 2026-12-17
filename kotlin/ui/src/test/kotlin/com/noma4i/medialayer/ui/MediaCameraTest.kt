@@ -26,6 +26,7 @@ import com.noma4i.medialayer.FpsRange
 import com.noma4i.medialayer.formatCandidates
 import com.noma4i.medialayer.pickFormat
 import com.noma4i.medialayer.CaptureKind
+import com.noma4i.medialayer.CaptureMode
 import com.noma4i.medialayer.CaptureProfile
 import com.noma4i.medialayer.FaultKind
 import com.noma4i.medialayer.ImageSize
@@ -389,6 +390,56 @@ class MediaCameraTest {
     assertEquals(listOf(0.9), rig.counters.qualities.toList())
     assertEquals(listOf(photo.file.name), rig.files())
     assertFalse(rig.camera.state.value.shooting)
+  }
+
+  private val photoMovie get() = moment.copy(mode = CaptureMode.PHOTO_VIDEO, photoSize = PixelSize(3000u, 4000u), maxDurationMs = 60_000UL)
+
+  @Test
+  fun inv_capture_94_photo_movie_photo_on_one_preview() = runBlocking {
+    val rig = rig(photoMovie)
+    try {
+      ready(rig)
+      val first = rig.camera.takePhoto()
+      rig.camera.startRecording()
+      val clip = rig.camera.stopRecording()
+      eventually("ready after the movie") { rig.camera.state.value.phase == CameraPhase.READY }
+      val second = rig.camera.takePhoto()
+      assertEquals("one bind serves the photos and the movie", 1, rig.backend.count("bind BACK"))
+      assertEquals(1, rig.backend.count("record BACK"))
+      assertEquals(2, rig.backend.count("photo flash=false"))
+      assertEquals(setOf(first.file.name, clip.file.name, second.file.name), rig.files().toSet())
+      assertFalse(rig.camera.state.value.shooting)
+    } finally {
+      removeRig(rig)
+    }
+    Unit
+  }
+
+  private fun removeRig(rig: Rig) {
+    rig.camera.close()
+    check(!rig.directory.exists() || rig.directory.deleteRecursively()) { "rig directory not removed" }
+  }
+
+  @Test
+  fun inv_capture_94_denied_movie_keeps_photos() = runBlocking {
+    AppPath(permission = TogglePermission(false)).use { app ->
+      val rig = rig(photoMovie, app = app)
+      try {
+        ready(rig)
+        rig.camera.takePhoto()
+        val refused = assertThrows(MediaException.Camera::class.java) { runBlocking { rig.camera.startRecording() } }
+        assertEquals(CameraRefusal.PERMISSION_DENIED, refused.reason)
+        assertEquals(CameraPhase.READY, rig.camera.state.value.phase)
+        val photo = rig.camera.takePhoto()
+        assertEquals("the refused movie does not rebind", 1, rig.backend.count("bind BACK"))
+        assertEquals(0, rig.backend.count("record BACK"))
+        assertTrue(rig.files().contains(photo.file.name))
+        assertEquals(2, rig.files().size)
+      } finally {
+        removeRig(rig)
+      }
+    }
+    Unit
   }
 
   @Test

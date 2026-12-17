@@ -15,6 +15,7 @@ import com.noma4i.medialayer.CameraState
 import com.noma4i.medialayer.CaptureAction
 import com.noma4i.medialayer.CaptureEvent
 import com.noma4i.medialayer.CaptureFileKind
+import com.noma4i.medialayer.CaptureMode
 import com.noma4i.medialayer.CaptureProfile
 import com.noma4i.medialayer.CaptureRun
 import com.noma4i.medialayer.ImageSize
@@ -173,7 +174,7 @@ class MediaCamera internal constructor(
         waiter.completeExceptionally(refusal(CameraRefusal.NOT_READY))
         return@enqueue
       }
-      ended = null
+      if (!(profile.mode == CaptureMode.PHOTO_VIDEO && run.state.shooting)) ended = null
       startFailure = null
       if (profile.audio && audioHold == null) {
         waiter.completeExceptionally(audioFailure?.let(::microphoneRefusal) ?: refusal(CameraRefusal.NOT_READY))
@@ -562,7 +563,7 @@ class MediaCamera internal constructor(
     epoch += 1
     val current = epoch
     val needsHold = sessionHold == null
-    val needsAudio = profile.audio && audioHold == null
+    val needsAudio = profile.audio && profile.mode != CaptureMode.PHOTO_VIDEO && audioHold == null
     binding?.cancel()
     binding = scope.launch {
       var hold: AutoCloseable? = null

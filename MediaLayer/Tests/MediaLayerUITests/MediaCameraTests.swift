@@ -570,6 +570,57 @@ struct MediaCameraTests {
     #expect(rig.camera.state.shooting == false)
   }
 
+  private func photoMovie() -> CaptureProfile {
+    var profile = CaptureProfile.moment
+    profile.mode = .photoVideo
+    profile.photoSize = PixelSize(width: 3000, height: 4000)
+    profile.maxDurationMs = 60_000
+    return profile
+  }
+
+  private func removeRig(_ rig: Rig) {
+    rig.camera.detachPreview()
+    guard FileManager.default.fileExists(atPath: rig.directory.path) else { return }
+    do { try FileManager.default.removeItem(at: rig.directory) } catch { Issue.record("rig directory not removed: \(error)") }
+  }
+
+  @Test
+  func inv_capture_94_photo_movie_photo_on_one_preview() async throws {
+    let rig = try makeRig(photoMovie())
+    defer { removeRig(rig) }
+    await ready(rig)
+    let first = try await rig.camera.takePhoto()
+    try await rig.camera.startRecording()
+    let clip = try await rig.camera.stopRecording()
+    await eventually("ready after the movie") { rig.camera.state.phase == .ready }
+    let second = try await rig.camera.takePhoto()
+    #expect(rig.backend.count("bind back") == 1, "one bind serves the photos and the movie")
+    #expect(rig.backend.count("record back") == 1)
+    #expect(rig.backend.count("photo flash=false") == 2)
+    #expect(Set(files(rig)) == [first.url.lastPathComponent, clip.url.lastPathComponent, second.url.lastPathComponent])
+    #expect(rig.camera.state.shooting == false)
+  }
+
+  @Test
+  func inv_capture_94_denied_movie_keeps_photos() async throws {
+    let rig = try makeRig(photoMovie(), permission: DeniedMicrophone())
+    defer { removeRig(rig) }
+    await ready(rig)
+    _ = try await rig.camera.takePhoto()
+    do {
+      try await rig.camera.startRecording()
+      Issue.record("a movie started without the microphone")
+    } catch let MediaError.Camera(reason, _, _) {
+      #expect(reason == .permissionDenied)
+    }
+    #expect(rig.camera.state.phase == .ready)
+    let photo = try await rig.camera.takePhoto()
+    #expect(rig.backend.count("bind back") == 1, "the refused movie does not rebind")
+    #expect(rig.backend.count("record back") == 0)
+    #expect(files(rig).contains(photo.url.lastPathComponent))
+    #expect(files(rig).count == 2)
+  }
+
   @Test
   func inv_api_63_a_camera_preview_on_screen_keeps_the_screen_on() async throws {
     let screen = ScreenSwitch()

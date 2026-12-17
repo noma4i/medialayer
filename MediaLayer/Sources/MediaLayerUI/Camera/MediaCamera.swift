@@ -202,7 +202,7 @@ public final class MediaCamera: @unchecked Sendable {
             if gate.cancelled { return continuation.resume(throwing: CancellationError()) }
             guard self.startWaiter == nil else { return continuation.resume(throwing: Self.refusal(.notReady)) }
             if self.profile.audio && self.audioHold == nil { return continuation.resume(throwing: Self.refusal(.notReady)) }
-            let wasReady = self.run.state.phase == .ready && self.profile.mode == .video
+            let wasReady = self.run.state.phase == .ready && (self.profile.mode == .video || (self.profile.mode == .photoVideo && !self.run.state.shooting))
             if wasReady { self.ended = nil }
             self.apply(.start)
             gate.take = self.run.state.take
@@ -552,7 +552,7 @@ public final class MediaCamera: @unchecked Sendable {
     epoch += 1
     let current = epoch
     let needsHold = sessionHold == nil
-    let needsAudio = profile.audio && audioHold == nil
+    let needsAudio = profile.audio && profile.mode != .photoVideo && audioHold == nil
     binding?.cancel()
     let holds = CameraBindHolds()
     binding = Task { [services, profile, holds] in
