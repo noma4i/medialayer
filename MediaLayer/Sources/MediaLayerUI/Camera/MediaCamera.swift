@@ -273,8 +273,12 @@ public final class MediaCamera: @unchecked Sendable {
     post(.setLens(lens: lens))
   }
 
-  public func setFlash(_ on: Bool) {
-    post(.setFlash(on: on))
+  public func setTorch(_ on: Bool) {
+    post(.setTorch(on: on))
+  }
+
+  public func setPhotoFlash(_ mode: PhotoFlash) {
+    post(.setPhotoFlash(mode: mode))
   }
 
   public func zoom(by factor: Double) {
@@ -485,7 +489,7 @@ public final class MediaCamera: @unchecked Sendable {
     case let .setTorch(on):
       do { try backend.setTorch(on) } catch {
         Media.recordNativeFailure(error, source: .camera)
-        run.state.flash = before.flash
+        run.state.torch = before.torch
       }
     case let .setZoom(ratio):
       do { try backend.setZoom(ratio) } catch {
@@ -618,7 +622,7 @@ public final class MediaCamera: @unchecked Sendable {
 
   private func shoot() {
     let current = epoch
-    let flash = run.state.flash
+    let flash = run.state.photoFlash
     let lens = run.state.lens
     let sizeBytes = backend.photoSize.flatMap { shotCost(width: $0.width, height: $0.height) } ?? captureCost(profile: profile)
     shooting = Task { [services, profile, backend] in

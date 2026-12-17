@@ -45,6 +45,7 @@ import com.noma4i.medialayer.CameraRefusal
 import com.noma4i.medialayer.CaptureEvent
 import com.noma4i.medialayer.CaptureMode
 import com.noma4i.medialayer.CaptureProfile
+import com.noma4i.medialayer.PhotoFlash
 import com.noma4i.medialayer.FaultKind
 import com.noma4i.medialayer.FpsRange
 import com.noma4i.medialayer.PixelSize
@@ -322,7 +323,7 @@ internal class CameraXBackend(private val context: Context) : CaptureBackend {
       stopTwo = false,
       stopFive = false
     )
-    sink(CaptureEvent.Opened(torch, zoom?.minZoomRatio ?: 1f, zoom?.maxZoomRatio ?: 1f, facts))
+    sink(CaptureEvent.Opened(zoom?.minZoomRatio ?: 1f, zoom?.maxZoomRatio ?: 1f, facts))
   }
 
   private fun release(provider: ProcessCameraProvider) {
@@ -356,10 +357,16 @@ internal class CameraXBackend(private val context: Context) : CaptureBackend {
     calculations.shutdown()
   }
 
-  override suspend fun takePhoto(file: File, flash: Boolean, profile: CaptureProfile) {
+  override suspend fun takePhoto(file: File, flash: PhotoFlash, profile: CaptureProfile) {
     val capture = photo ?: throw IllegalStateException("no photo use case is bound")
     withContext(Dispatchers.Main.immediate) {
-      capture.flashMode = if (flash && camera?.cameraInfo?.hasFlashUnit() == true) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
+      val unit = camera?.cameraInfo?.hasFlashUnit() == true
+      capture.flashMode = when {
+        !unit -> ImageCapture.FLASH_MODE_OFF
+        flash == PhotoFlash.ON -> ImageCapture.FLASH_MODE_ON
+        flash == PhotoFlash.AUTO -> ImageCapture.FLASH_MODE_AUTO
+        else -> ImageCapture.FLASH_MODE_OFF
+      }
       suspendCancellableCoroutine<Unit> { continuation ->
         capture.takePicture(ImageCapture.OutputFileOptions.Builder(file).build(), main, object : ImageCapture.OnImageSavedCallback {
           override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) = continuation.resume(Unit)

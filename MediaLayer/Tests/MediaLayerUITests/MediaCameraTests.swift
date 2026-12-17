@@ -61,7 +61,10 @@ private final class FakeBackend: CaptureBackend, @unchecked Sendable {
     note("bind \(lens)")
     switch answer {
     case .opens:
-      emit(.opened(hasFlash: hasFlash, zoomMin: zoomMinimum, zoomMax: 20, facts: facts))
+      var opened = facts
+      opened.hasTorch = hasFlash
+      opened.hasPhotoFlash = hasFlash
+      emit(.opened(zoomMin: zoomMinimum, zoomMax: 20, facts: opened))
       emit(.streaming(on: true))
       if profile.audio && lock.withLock({ soundOnBind }) { emit(.microphoneFlow(true)) }
     case let .refuses(reason): emit(.refuse(reason: reason))
@@ -91,7 +94,7 @@ private final class FakeBackend: CaptureBackend, @unchecked Sendable {
   }
   func detachPreviewLayer(_ layer: AVCaptureVideoPreviewLayer) { note("detachPreview") }
 
-  func takePhoto(flash: Bool, profile: CaptureProfile) async throws -> Data {
+  func takePhoto(flash: PhotoFlash, profile: CaptureProfile) async throws -> Data {
     note("photo flash=\(flash)")
     if photoFails { throw MediaError.Camera(reason: .photoFailed, detail: "fake", recordedMs: nil) }
     return Data([0xFF, 0xD8, 0xFF])
@@ -605,7 +608,7 @@ struct MediaCameraTests {
     let second = try await rig.camera.takePhoto()
     #expect(rig.backend.count("bind back") == 1, "one bind serves the photos and the movie")
     #expect(rig.backend.count("record back") == 1)
-    #expect(rig.backend.count("photo flash=false") == 2)
+    #expect(rig.backend.count("photo flash=off") == 2)
     #expect(Set(files(rig)) == [first.url.lastPathComponent, clip.url.lastPathComponent, second.url.lastPathComponent])
     #expect(rig.camera.state.shooting == false)
   }
@@ -910,7 +913,7 @@ struct MediaCameraTests {
     await MainActor.run { rig.camera.attachPreview() }
     await eventually("ready") { rig.camera.state.phase == .ready }
     await MainActor.run {
-      rig.camera.setFlash(true)
+      rig.camera.setTorch(true)
       rig.camera.zoom(by: 2)
       rig.camera.setLens(.front)
     }
@@ -927,13 +930,39 @@ struct MediaCameraTests {
   func inv_capture_42_a_lens_switch_with_the_flash_on_reaches_ready_and_lights_the_torch_on_the_new_lens() async throws {
     let rig = try makeRig(.moment)
     await ready(rig)
-    rig.camera.setFlash(true)
-    await eventually("flash on") { rig.camera.state.flash }
+    rig.camera.setTorch(true)
+    await eventually("flash on") { rig.camera.state.torch }
 
     rig.camera.setLens(.front)
 
     await eventually("front ready") { rig.camera.state.lens == .front && rig.camera.state.phase == .ready }
-    #expect(rig.camera.state.flash == true && rig.backend.count("torch true") == 2)
+    #expect(rig.camera.state.torch == true && rig.backend.count("torch true") == 2)
+  }
+
+  // CAPTURE-96: the photo flash mode reaches the take, and the torch is a separate command.
+  @Test
+  func inv_capture_96_photo_flash_mode_reaches_the_take_and_torch_is_separate() async throws {
+    let rig = try makeRig(photoMovie()) { backend, _ in backend.hasFlash = true }
+    defer { removeRig(rig) }
+    await ready(rig)
+    rig.camera.setPhotoFlash(.auto)
+    await eventually("photo flash auto") { rig.camera.state.photoFlash == .auto }
+    _ = try await rig.camera.takePhoto()
+    #expect(rig.backend.count("photo flash=auto") == 1)
+    #expect(rig.backend.count("torch true") == 0)
+
+    rig.camera.setTorch(true)
+    await eventually("torch on") { rig.backend.count("torch true") == 1 }
+    #expect(rig.camera.state.torch == true)
+
+    rig.camera.setPhotoFlash(.on)
+    await eventually("photo flash on") { rig.camera.state.photoFlash == .on }
+    rig.backend.hasFlash = false
+    rig.camera.setLens(.front)
+    await eventually("front ready") { rig.camera.state.lens == .front && rig.camera.state.phase == .ready }
+    #expect(rig.camera.state.photoFlash == .off)
+    _ = try await rig.camera.takePhoto()
+    #expect(rig.backend.count("photo flash=off") == 1)
   }
 
   @Test
@@ -954,7 +983,7 @@ struct MediaCameraTests {
     await eventually("front bound") { rig.backend.count("bind front") == 1 }
     #expect(rig.camera.state.facts == nil)
 
-    rig.backend.emit(.opened(hasFlash: true, zoomMin: 0.5, zoomMax: 20, facts: rig.backend.facts))
+    rig.backend.emit(.opened(zoomMin: 0.5, zoomMax: 20, facts: rig.backend.facts))
     rig.backend.emit(.streaming(on: true))
     await eventually("front ready") { rig.camera.state.lens == .front && rig.camera.state.phase == .ready }
     #expect(rig.camera.state.facts?.zoomStops == [1, 2])
@@ -1419,9 +1448,9 @@ struct MediaCameraTests {
     let rig = try makeRig(.moment) { backend, _ in
       backend.commandFailure = NSError(domain: AVFoundationErrorDomain, code: -11852, userInfo: [NSLocalizedDescriptionKey: "lock failed"])
     }
-    rig.camera.setFlash(true)
+    rig.camera.setTorch(true)
     await ready(rig)
-    #expect(rig.camera.state.flash == false)
+    #expect(rig.camera.state.torch == false)
     try await rig.camera.startRecording()
     #expect(rig.camera.state.phase == .recording)
   }
@@ -1466,12 +1495,12 @@ struct MediaCameraTests {
     let failures = Collected(Media.failures)
     rig.backend.commandFailure = NSError(domain: AVFoundationErrorDomain, code: -11852, userInfo: [NSLocalizedDescriptionKey: "lock failed"])
 
-    if command == "flash" { rig.camera.setFlash(true) } else { rig.camera.zoom(by: 2) }
+    if command == "flash" { rig.camera.setTorch(true) } else { rig.camera.zoom(by: 2) }
 
     await eventually("\(command): the failure reached the app") { failures.values.contains { $0.source == .camera } }
     let failure = try #require(failures.values.first { $0.source == .camera })
     #expect((failure.domain, failure.code) == (AVFoundationErrorDomain, -11852))
-    #expect((rig.camera.state.flash, rig.camera.state.zoom) == (false, 1), "\(command)")
+    #expect((rig.camera.state.torch, rig.camera.state.zoom) == (false, 1), "\(command)")
   }
 
   @Test

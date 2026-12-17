@@ -388,9 +388,8 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
     installFrameOutput()
     if !session.isRunning { session.startRunning() }
     _ = takeAngle()
-    let hasFlash = profile.mode == .photo ? device.isFlashAvailable : device.hasTorch
     let facts = Self.facts(device: device, lens: lens, photo: photo, movie: movie)
-    emit(.opened(hasFlash: hasFlash, zoomMin: Float(device.minAvailableVideoZoomFactor), zoomMax: Float(device.maxAvailableVideoZoomFactor), facts: facts))
+    emit(.opened(zoomMin: Float(device.minAvailableVideoZoomFactor), zoomMax: Float(device.maxAvailableVideoZoomFactor), facts: facts))
     emit(.streaming(on: session.isRunning))
   }
 
@@ -526,7 +525,7 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
     }
   }
 
-  func takePhoto(flash: Bool, profile: CaptureProfile) async throws -> Data {
+  func takePhoto(flash: PhotoFlash, profile: CaptureProfile) async throws -> Data {
     try await withCheckedThrowingContinuation { continuation in
       queue.async {
         guard let output = self.photoOutput, self.session.isRunning else {
@@ -537,7 +536,13 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
           AVVideoCompressionPropertiesKey: [AVVideoQualityKey: Double(profile.photoQuality) / 100]
         ])
         settings.maxPhotoDimensions = output.maxPhotoDimensions
-        settings.flashMode = flash && output.supportedFlashModes.contains(.on) ? .on : .off
+        let wanted: AVCaptureDevice.FlashMode
+        switch flash {
+        case .off: wanted = .off
+        case .on: wanted = .on
+        case .auto: wanted = .auto
+        }
+        settings.flashMode = output.supportedFlashModes.contains(wanted) ? wanted : .off
         if profile.reducesRedEye, output.isAutoRedEyeReductionSupported { settings.isAutoRedEyeReductionEnabled = true }
         let id = UUID()
         let delegate = PhotoDelegate { result in

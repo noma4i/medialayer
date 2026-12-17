@@ -32,6 +32,7 @@ import com.noma4i.medialayer.CaptureProfile
 import com.noma4i.medialayer.FaultKind
 import com.noma4i.medialayer.ImageSize
 import com.noma4i.medialayer.MediaException
+import com.noma4i.medialayer.PhotoFlash
 import com.noma4i.medialayer.PixelSize
 import com.noma4i.medialayer.RecordEnd
 import com.noma4i.medialayer.VideoStabilization
@@ -167,14 +168,14 @@ private class FakeBackend : CaptureBackend {
   override fun bind(lens: CameraLens, profile: CaptureProfile) {
     note("bind $lens")
     if (!opensOnBind) return
-    emit(CaptureEvent.Opened(hasFlash, zoomMinimum, 20f, facts))
+    emit(CaptureEvent.Opened(zoomMinimum, 20f, facts.copy(hasTorch = hasFlash, hasPhotoFlash = hasFlash)))
     emit(CaptureEvent.Streaming(true))
   }
 
   override fun unbind() { note("unbind") }
 
-  override suspend fun takePhoto(file: File, flash: Boolean, profile: CaptureProfile) {
-    note("photo flash=$flash")
+  override suspend fun takePhoto(file: File, flash: PhotoFlash, profile: CaptureProfile) {
+    note("photo flash=${flash.name.lowercase()}")
     photoGate?.await()
     if (photoFails) throw IllegalStateException("fake")
     file.writeBytes(byteArrayOf(1, 2, 3))
@@ -417,7 +418,7 @@ class MediaCameraTest {
       val second = rig.camera.takePhoto()
       assertEquals("one bind serves the photos and the movie", 1, rig.backend.count("bind BACK"))
       assertEquals(1, rig.backend.count("record BACK"))
-      assertEquals(2, rig.backend.count("photo flash=false"))
+      assertEquals(2, rig.backend.count("photo flash=off"))
       assertEquals(setOf(first.file.name, clip.file.name, second.file.name), rig.files().toSet())
       assertFalse(rig.camera.state.value.shooting)
     } finally {
@@ -635,7 +636,7 @@ class MediaCameraTest {
     val rig = rig(moment)
     rig.attach()
     eventually("ready") { rig.camera.state.value.phase == CameraPhase.READY }
-    rig.camera.setFlash(true)
+    rig.camera.setTorch(true)
     rig.camera.zoomBy(2.0)
     rig.camera.setLens(CameraLens.FRONT)
     eventually("front ready") { rig.camera.state.value.lens == CameraLens.FRONT && rig.camera.state.value.phase == CameraPhase.READY }
@@ -1026,7 +1027,7 @@ class MediaCameraTest {
       rig.backend.torchFailure = IllegalStateException("torch busy")
       rig.backend.zoomFailure = IllegalArgumentException("zoom out of range")
 
-      rig.camera.setFlash(true)
+      rig.camera.setTorch(true)
       eventually("torch tried") { rig.backend.count("torch true") == 1 }
       rig.camera.zoomBy(2.0)
 
@@ -1034,7 +1035,7 @@ class MediaCameraTest {
         NativeFailure(FailureSource.CAMERA, "java.lang.IllegalStateException", 0L, "torch busy"),
         NativeFailure(FailureSource.CAMERA, "java.lang.IllegalArgumentException", 0L, "zoom out of range")
       ), withTimeout(5_000) { failures.await() })
-      assertEquals(false to 1f, rig.camera.state.value.flash to rig.camera.state.value.zoom)
+      assertEquals(false to 1f, rig.camera.state.value.torch to rig.camera.state.value.zoom)
     }
   }
 
@@ -1202,20 +1203,20 @@ class MediaCameraTest {
       assertEquals(listOf<Any>(2f, 3f), held.map { it.first })
       held[0].second(superseded)
       held[1].second(null)
-      rig.camera.setFlash(true)
+      rig.camera.setTorch(true)
       eventually("torch on held") { held.size == 3 }
-      rig.camera.setFlash(false)
+      rig.camera.setTorch(false)
       eventually("torch off held") { held.size == 4 }
       held[2].second(superseded)
       held[3].second(null)
-      eventually("the state shows the newer values") { rig.camera.state.value.zoom == 3f && !rig.camera.state.value.flash }
+      eventually("the state shows the newer values") { rig.camera.state.value.zoom == 3f && !rig.camera.state.value.torch }
 
       rig.backend.holdControls = false
       rig.backend.zoomFailure = IllegalArgumentException("zoom out of range")
       rig.camera.zoomBy(2.0)
 
       assertEquals(listOf(NativeFailure(FailureSource.CAMERA, "java.lang.IllegalArgumentException", 0L, "zoom out of range")), withTimeout(5_000) { failures.await() })
-      assertEquals(false to 3f, rig.camera.state.value.flash to rig.camera.state.value.zoom)
+      assertEquals(false to 3f, rig.camera.state.value.torch to rig.camera.state.value.zoom)
     }
   }
 
@@ -1223,13 +1224,44 @@ class MediaCameraTest {
   fun inv_capture_42_a_lens_switch_with_the_flash_on_reaches_ready_and_lights_the_torch_on_the_new_lens() = runBlocking {
     val rig = rig(moment)
     ready(rig)
-    rig.camera.setFlash(true)
-    eventually("flash on") { rig.camera.state.value.flash }
+    rig.camera.setTorch(true)
+    eventually("flash on") { rig.camera.state.value.torch }
 
     rig.camera.setLens(CameraLens.FRONT)
 
     eventually("front ready") { rig.camera.state.value.lens == CameraLens.FRONT && rig.camera.state.value.phase == CameraPhase.READY }
-    assertEquals(true to 2, rig.camera.state.value.flash to rig.backend.count("torch true"))
+    assertEquals(true to 2, rig.camera.state.value.torch to rig.backend.count("torch true"))
+  }
+
+  // CAPTURE-96: the photo flash mode reaches the take, and the torch is a separate command.
+  @Test
+  fun inv_capture_96_photo_flash_mode_reaches_the_take_and_torch_is_separate() = runBlocking {
+    val rig = rig(photoMovie)
+    try {
+      rig.backend.hasFlash = true
+      ready(rig)
+      rig.camera.setPhotoFlash(PhotoFlash.AUTO)
+      eventually("photo flash auto") { rig.camera.state.value.photoFlash == PhotoFlash.AUTO }
+      rig.camera.takePhoto()
+      assertEquals(1, rig.backend.count("photo flash=auto"))
+      assertEquals(0, rig.backend.count("torch true"))
+
+      rig.camera.setTorch(true)
+      eventually("torch on") { rig.backend.count("torch true") == 1 }
+      assertTrue(rig.camera.state.value.torch)
+
+      rig.camera.setPhotoFlash(PhotoFlash.ON)
+      eventually("photo flash on") { rig.camera.state.value.photoFlash == PhotoFlash.ON }
+      rig.backend.hasFlash = false
+      rig.camera.setLens(CameraLens.FRONT)
+      eventually("front ready") { rig.camera.state.value.lens == CameraLens.FRONT && rig.camera.state.value.phase == CameraPhase.READY }
+      assertEquals(PhotoFlash.OFF, rig.camera.state.value.photoFlash)
+      rig.camera.takePhoto()
+      assertEquals(1, rig.backend.count("photo flash=off"))
+    } finally {
+      removeRig(rig)
+    }
+    Unit
   }
 
   @Test
@@ -1248,7 +1280,7 @@ class MediaCameraTest {
     eventually("front bound") { rig.backend.count("bind FRONT") == 1 }
     assertNull(rig.camera.state.value.facts)
 
-    rig.backend.emit(CaptureEvent.Opened(true, 0.5f, 20f, rig.backend.facts))
+    rig.backend.emit(CaptureEvent.Opened(0.5f, 20f, rig.backend.facts))
     rig.backend.emit(CaptureEvent.Streaming(true))
     eventually("front ready") { rig.camera.state.value.lens == CameraLens.FRONT && rig.camera.state.value.phase == CameraPhase.READY }
     assertEquals(listOf(1f, 2f), rig.camera.state.value.facts?.zoomStops)

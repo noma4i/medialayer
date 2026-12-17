@@ -38,8 +38,8 @@ struct MomentCamera: View {
 }
 ```
 
-`camera.state` and `camera.states` give the phase (`idle`, `opening`, `ready`, `recording`, `stopping`, `failed`, `closed`), the length of the recording, flash, zoom, the side, the last refusal, the number of the take and its outcome.
-`WithMediaCameraState(camera:)` follows it in a view. `takePhoto()` gives `CapturedPhoto`, `stopRecording()` gives `CapturedClip`, `cancelRecording()`, `setLens(_:)`, `setFlash(_:)` and `zoom(by:)` complete the commands.
+`camera.state` and `camera.states` give the phase (`idle`, `opening`, `ready`, `recording`, `stopping`, `failed`, `closed`), the length of the recording, torch, photo flash, zoom, the side, the last refusal, the number of the take and its outcome.
+`WithMediaCameraState(camera:)` follows it in a view. `takePhoto()` gives `CapturedPhoto`, `stopRecording()` gives `CapturedClip`, `cancelRecording()`, `setLens(_:)`, `setTorch(_:)`, `setPhotoFlash(_:)` and `zoom(by:)` complete the commands. The photo flash (`off`, `on`, `auto`) is read at the take.
 A command that does not fit the phase is ignored and `state` shows it.
 
 ## Kotlin
@@ -71,7 +71,7 @@ Android `MediaCameraPreview` defaults to `CameraPreviewMode.Composited`, a Textu
   | `refused(reason)` | A call, an interruption, a silent microphone, a take whose sound track is broken (`audioTrackBroken`), a take that is too short, an unrecoverable fault, closing MediaLayer | Shows the reason, the file is deleted |
   | `lost(reason)` | A recoverable fault of the camera during the take | The take is gone, the camera opens again by itself |
 
-  A take with sound starts only after the microphone gave sound: `phase` stays out of `recording` until then. A flash or zoom command that the system refused is a `camera` event of `Media.failures`, and `state` keeps the old flash and zoom.
+  A take with sound starts only after the microphone gave sound: `phase` stays out of `recording` until then. A torch or zoom command that the system refused is a `camera` event of `Media.failures`, and `state` keeps the old torch and zoom.
 - Closing MediaLayer ends a running take with `refused(interrupted)`, releases the camera and sets `phase` to `closed`. A closed camera takes no command. Swift `states` ends.
 - The files of a capture live in `<cache>/capture` as `capture-<id>.jpg` and `capture-<id>.mp4`. A delivered file belongs to the app, files that nobody took are removed when `open` runs.
 

@@ -19,6 +19,7 @@ import com.noma4i.medialayer.CaptureFileKind
 import com.noma4i.medialayer.CaptureMode
 import com.noma4i.medialayer.CaptureProfile
 import com.noma4i.medialayer.CaptureRun
+import com.noma4i.medialayer.PhotoFlash
 import com.noma4i.medialayer.ImageSize
 import com.noma4i.medialayer.MediaException
 import com.noma4i.medialayer.MediaInfo
@@ -232,7 +233,9 @@ class MediaCamera internal constructor(
 
   fun setLens(lens: CameraLens) = post(CaptureEvent.SetLens(lens))
 
-  fun setFlash(on: Boolean) = post(CaptureEvent.SetFlash(on))
+  fun setTorch(on: Boolean) = post(CaptureEvent.SetTorch(on))
+
+  fun setPhotoFlash(mode: PhotoFlash) = post(CaptureEvent.SetPhotoFlash(mode))
 
   fun zoomBy(factor: Double) = post(CaptureEvent.ZoomBy(factor.toFloat()))
 
@@ -520,7 +523,7 @@ class MediaCamera internal constructor(
       CaptureAction.Discard -> discard()
       is CaptureAction.SetTorch -> {
         val generation = ++torchGeneration
-        backend.setTorch(action.on) { failure -> refused("torch", failure, { generation == torchGeneration }) { run = run.copy(state = run.state.copy(flash = before.flash)) } }
+        backend.setTorch(action.on) { failure -> refused("torch", failure, { generation == torchGeneration }) { run = run.copy(state = run.state.copy(torch = before.torch)) } }
       }
       is CaptureAction.SetZoom -> {
         val generation = ++zoomGeneration
@@ -644,7 +647,7 @@ class MediaCamera internal constructor(
 
   private fun shoot() {
     val current = epoch
-    val flash = run.state.flash
+    val flash = run.state.photoFlash
     val lens = run.state.lens
     val bytes = backend.photoSize?.let { shotCost(it.width, it.height) } ?: captureCost(profile)
     shooting = scope.launch {

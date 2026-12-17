@@ -10,6 +10,7 @@ import com.noma4i.medialayer.CaptureFileKind
 import com.noma4i.medialayer.CaptureProfile
 import com.noma4i.medialayer.ImageFormat
 import com.noma4i.medialayer.MediaInfo
+import com.noma4i.medialayer.PhotoFlash
 import com.noma4i.medialayer.PixelSize
 import com.noma4i.medialayer.captureFileName
 import com.noma4i.medialayer.isCaptureOrphan
@@ -47,7 +48,7 @@ internal interface CaptureBackend {
   fun unbind()
 
   /** Writes the JPEG of a photo into [file]. */
-  suspend fun takePhoto(file: File, flash: Boolean, profile: CaptureProfile)
+  suspend fun takePhoto(file: File, flash: PhotoFlash, profile: CaptureProfile)
 
   fun beginRecording(file: File, profile: CaptureProfile, lens: CameraLens)
   fun beginRecording(file: File, profile: CaptureProfile, lens: CameraLens, start: (() -> Unit) -> Unit) {
