@@ -104,6 +104,9 @@ pub struct CaptureProfile {
     /// How long the machine waits for the screen to be lit before it takes the photo anyway, 100 to 10000 ms.
     #[uniffi(default = 1000)]
     pub screen_flash_timeout_ms: u32,
+    /// The back lens opens the ultra-wide camera set of the phone, so the zoom reaches 0.5 in main-lens units.
+    #[uniffi(default = false)]
+    pub ultra_wide: bool,
 }
 
 /// Whether the front lens preview is mirrored: an explicit `mirror_front_preview` wins, otherwise the file flag of the mode (photo or video). The back lens is never mirrored, the platform checks the lens.
@@ -136,6 +139,7 @@ pub fn capture_profile(kind: CaptureKind) -> CaptureProfile {
         mirror_front_preview: None,
         screen_flash_enabled: false,
         screen_flash_timeout_ms: 1000,
+        ultra_wide: false,
     };
     match kind {
         CaptureKind::Photo => CaptureProfile { mode: CaptureMode::Photo, photo_size: Some(PixelSize { width: 1080, height: 1920 }), audio: false, ..base },

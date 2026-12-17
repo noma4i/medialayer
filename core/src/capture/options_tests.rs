@@ -35,6 +35,7 @@ fn inv_capture_01_all_preset_fields() {
         mirror_front_preview: None,
         screen_flash_enabled: false,
         screen_flash_timeout_ms: 1000,
+        ultra_wide: false,
     };
     assert_eq!(capture_profile(CaptureKind::Photo), literal(CaptureMode::Photo, None, Some(size(1080, 1920)), 0, 0, false, VideoStabilization::Off));
     assert_eq!(capture_profile(CaptureKind::Moment), literal(CaptureMode::Video, Some(size(1280, 720)), None, 10_000, 500, true, VideoStabilization::Off));

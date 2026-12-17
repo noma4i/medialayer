@@ -165,6 +165,8 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
   private let lock = NSLock()
   private var sink: (@Sendable (CaptureEvent) -> Void)?
   private var camera: AVCaptureDevice?
+  /// Native zoom factors per main-lens unit of the bound device; session queue only.
+  private var zoomScale: CGFloat = 1
   /// The device with a zoom ramp of this backend running; session queue only.
   private var rampingCamera: AVCaptureDevice?
   private var photoOutput: AVCapturePhotoOutput?
@@ -264,7 +266,7 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
       canFlipWhileRecording: false,
       canLockFocus: device.isFocusModeSupported(.locked) && device.isFocusPointOfInterestSupported,
       centerStageSupported: format.isCenterStageSupported,
-      hasUltraWide: lens == .back && AVCaptureDevice.default(.builtInUltraWideCamera, for: .video, position: .back) != nil,
+      hasUltraWide: lens == .back && device.isVirtualDevice && device.constituentDevices.contains { $0.deviceType == .builtInUltraWideCamera },
       centerStageActive: device.isCenterStageActive,
       stabilization: stabilization,
       videoSize: movie != nil ? videoSize : nil,
@@ -297,9 +299,15 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
     releaseCenterStage()
     let plan = CaptureOutputPlan(profile: profile)
     guard authorized(.video), !plan.microphoneAtBind || authorized(.audio) else { return emit(.refuse(reason: .permissionDenied)) }
-    guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: lens == .front ? .front : .back) else {
+    let wide = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: lens == .front ? .front : .back)
+    let picked = lens == .back && profile.ultraWide
+      ? AVCaptureDevice.default(.builtInTripleCamera, for: .video, position: .back) ?? AVCaptureDevice.default(.builtInDualWideCamera, for: .video, position: .back) ?? wide
+      : wide
+    guard let device = picked else {
       return emit(.refuse(reason: .noCamera))
     }
+    let scale = Self.zoomScale(device)
+    zoomScale = scale
     let inputs: [AVCaptureDeviceInput]
     do {
       var made = [try AVCaptureDeviceInput(device: device)]
@@ -393,7 +401,7 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
     if !session.isRunning { session.startRunning() }
     _ = takeAngle()
     let facts = Self.facts(device: device, lens: lens, photo: photo, movie: movie)
-    emit(.opened(zoomMin: Float(device.minAvailableVideoZoomFactor), zoomMax: Float(device.maxAvailableVideoZoomFactor), facts: facts))
+    emit(.opened(zoomMin: Float(device.minAvailableVideoZoomFactor * scale), zoomMax: Float(device.maxAvailableVideoZoomFactor * scale), facts: facts))
     emit(.streaming(on: session.isRunning))
   }
 
@@ -426,7 +434,7 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
       device.activeVideoMinFrameDuration = duration
       device.activeVideoMaxFrameDuration = duration
     }
-    device.videoZoomFactor = 1
+    device.videoZoomFactor = min(max(1 / zoomScale, device.minAvailableVideoZoomFactor), device.maxAvailableVideoZoomFactor)
     device.unlockForConfiguration()
     return choice
   }
@@ -665,7 +673,7 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
       guard let camera = self.camera else { throw NSError(domain: AVFoundationErrorDomain, code: -1) }
       try camera.lockForConfiguration()
       defer { camera.unlockForConfiguration() }
-      camera.videoZoomFactor = try Self.zoomTarget(camera, ratio)
+      camera.videoZoomFactor = try Self.zoomTarget(camera, ratio, scale: zoomScale)
       rampingCamera = nil
     }
   }
@@ -675,8 +683,8 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
       guard let camera = self.camera else { throw NSError(domain: AVFoundationErrorDomain, code: -1) }
       try camera.lockForConfiguration()
       defer { camera.unlockForConfiguration() }
-      let target = try Self.zoomTarget(camera, ratio)
-      let rate = ZoomRamp.rate(from: Float(camera.videoZoomFactor), to: ratio, rampMs: rampMs)
+      let target = try Self.zoomTarget(camera, ratio, scale: zoomScale)
+      let rate = ZoomRamp.rate(from: Float(camera.videoZoomFactor * zoomScale), to: ratio, rampMs: rampMs)
       if rate > 0 {
         camera.ramp(toVideoZoomFactor: target, withRate: rate)
         rampingCamera = camera
@@ -688,11 +696,25 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
   }
 
   /// The ratio inside the zoom range the device offers now, read under the configuration lock; a value outside it is refused before any native write.
-  private static func zoomTarget(_ camera: AVCaptureDevice, _ ratio: Float) throws -> CGFloat {
-    guard ratio.isFinite, ratio >= Float(camera.minAvailableVideoZoomFactor), ratio <= Float(camera.maxAvailableVideoZoomFactor) else {
+  private static func zoomTarget(_ camera: AVCaptureDevice, _ ratio: Float, scale: CGFloat) throws -> CGFloat {
+    let native = CGFloat(ratio) / scale
+    guard ratio.isFinite, native >= camera.minAvailableVideoZoomFactor, native <= camera.maxAvailableVideoZoomFactor else {
       throw NSError(domain: AVFoundationErrorDomain, code: -1)
     }
-    return min(max(CGFloat(ratio), camera.minAvailableVideoZoomFactor), camera.maxAvailableVideoZoomFactor)
+    return min(max(native, camera.minAvailableVideoZoomFactor), camera.maxAvailableVideoZoomFactor)
+  }
+
+  /// Main-lens units of a native zoom factor: the system multiplier when it gives one, else a virtual device starts on its wide lens at the first switch-over, else 1.
+  static func zoomScale(multiplier: CGFloat?, switchOver: [NSNumber], isVirtual: Bool) -> CGFloat {
+    if let multiplier, multiplier > 0 { return multiplier }
+    if isVirtual, let first = switchOver.first?.doubleValue, first > 1 { return CGFloat(1 / first) }
+    return 1
+  }
+
+  private static func zoomScale(_ device: AVCaptureDevice) -> CGFloat {
+    var multiplier: CGFloat?
+    if #available(iOS 18.0, *) { multiplier = device.displayVideoZoomFactorMultiplier }
+    return zoomScale(multiplier: multiplier, switchOver: device.virtualDeviceSwitchOverVideoZoomFactors, isVirtual: device.isVirtualDevice)
   }
 
   /// Ends the ramp this backend started, on the session queue and under the configuration lock; a device with no ramp of ours is not touched.

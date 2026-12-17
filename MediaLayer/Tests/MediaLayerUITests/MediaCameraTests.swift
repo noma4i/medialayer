@@ -1627,6 +1627,15 @@ struct MediaCameraTests {
   }
 
   @Test
+  func inv_capture_99_zoom_scale_maps_virtual_devices_to_main_lens_units() {
+    #expect(AVCaptureBackend.zoomScale(multiplier: 0.5, switchOver: [], isVirtual: true) == 0.5)
+    #expect(AVCaptureBackend.zoomScale(multiplier: nil, switchOver: [2, 6], isVirtual: true) == 0.5)
+    #expect(AVCaptureBackend.zoomScale(multiplier: nil, switchOver: [], isVirtual: true) == 1)
+    #expect(AVCaptureBackend.zoomScale(multiplier: nil, switchOver: [2, 6], isVirtual: false) == 1)
+    #expect(AVCaptureBackend.zoomScale(multiplier: 1, switchOver: [], isVirtual: false) == 1)
+  }
+
+  @Test
   func inv_capture_05_the_ramp_rate_covers_the_log_distance_in_the_requested_time() {
     #expect(ZoomRamp.rate(from: 1, to: 4, rampMs: 200) == 10)
     #expect(ZoomRamp.rate(from: 4, to: 1, rampMs: 200) == 10)
