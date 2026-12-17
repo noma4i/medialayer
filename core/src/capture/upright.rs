@@ -1,3 +1,7 @@
+use super::framing::{capture_framing, CaptureFraming};
+use crate::api::MediaError;
+use crate::ffi::PixelSize;
+use crate::media_info::display_frame_size;
 use crate::send_prep::VideoPlan;
 
 /// What the platform read from a finished take: the stored pixel size, the turn its matrix asks for (a multiple of 90), and the bitrate and frame rate it was recorded at.
@@ -11,5 +15,39 @@ pub fn capture_upright_plan(width: u32, height: u32, rotation_degrees: i32, mirr
         return None;
     }
     let (width, height) = if rotation % 180 == 90 { (height, width) } else { (width, height) };
-    Some(VideoPlan { reencode: true, width, height, bitrate, frame_rate: frame_rate.round().max(1.0) as u32, rotation_degrees: rotation })
+    Some(encode_plan(width, height, rotation, bitrate, frame_rate))
+}
+
+fn encode_plan(width: u32, height: u32, rotation: u32, bitrate: u32, frame_rate: f32) -> VideoPlan {
+    VideoPlan { reencode: true, width, height, bitrate, frame_rate: frame_rate.round().max(1.0) as u32, rotation_degrees: rotation }
+}
+
+/// The framing of a take and the one encode it needs.
+/// `encode` is `None` when the take is delivered as it is: no mirror, the crop is the whole upright frame and the output keeps its size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct CaptureVideoPlan {
+    pub framing: CaptureFraming,
+    pub encode: Option<VideoPlan>,
+}
+
+/// Plan for a take of stored size `source` that the viewer sees turned by `rotation_degrees` (a multiple of 90).
+/// The framing is computed on the upright size. One encode writes `framing.output` with the turn to bake and the mirror.
+/// Zero sides, a turn that is not a multiple of 90, a wrong ratio and a larger output give `InvalidSpec`.
+#[uniffi::export]
+pub fn capture_video_plan(source: PixelSize, rotation_degrees: i32, mirror: bool, bitrate: u32, frame_rate: f32, square: bool, output_size: Option<PixelSize>) -> Result<CaptureVideoPlan, MediaError> {
+    if rotation_degrees.rem_euclid(90) != 0 {
+        return Err(MediaError::InvalidSpec { detail: "the turn is not a multiple of 90".to_string() });
+    }
+    let Some(upright) = display_frame_size(source.width, source.height, rotation_degrees) else {
+        return Err(MediaError::InvalidSpec { detail: "the source has a zero side".to_string() });
+    };
+    let framing = capture_framing(PixelSize { width: upright.width, height: upright.height }, square, output_size)?;
+    let whole = framing.crop.width == upright.width && framing.crop.height == upright.height;
+    let scaled = framing.output.width != framing.crop.width || framing.output.height != framing.crop.height;
+    let encode = if mirror || !whole || scaled {
+        Some(encode_plan(framing.output.width, framing.output.height, rotation_degrees.rem_euclid(360) as u32, bitrate, frame_rate))
+    } else {
+        None
+    };
+    Ok(CaptureVideoPlan { framing, encode })
 }

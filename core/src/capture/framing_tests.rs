@@ -1,4 +1,4 @@
-use super::{capture_framing, capture_short_field, CaptureFraming};
+use super::{capture_framing, capture_short_field, capture_upright_plan, capture_video_plan, CaptureFraming};
 use crate::api::MediaError;
 use crate::ffi::PixelSize;
 use crate::send_prep::PixelRect;
@@ -113,4 +113,45 @@ fn inv_capture_02_field_invalid_inputs_are_none() {
     assert_eq!(capture_short_field(size(0, 1080), 90.0), None);
     assert_eq!(capture_short_field(size(1440, 0), 90.0), None);
     assert_eq!(capture_short_field(size(u32::MAX, 1), 1e-9), None);
+}
+
+#[test]
+fn inv_capture_87_framed_square_of_a_turned_take() {
+    let plan = capture_video_plan(size(1280, 720), -90, false, 4_000_000, 29.97, true, None).unwrap();
+    assert_eq!(plan.framing.crop, rect(0, 280, 720, 720));
+    let encode = plan.encode.unwrap();
+    assert_eq!((encode.width, encode.height, encode.rotation_degrees), (720, 720, 270));
+    assert_eq!((encode.bitrate, encode.frame_rate, encode.reencode), (4_000_000, 30, true));
+    let scaled = capture_video_plan(size(1280, 720), -90, false, 4_000_000, 30.0, true, Some(size(480, 480))).unwrap();
+    assert_eq!(scaled.framing.output, size(480, 480));
+    let encode = scaled.encode.unwrap();
+    assert_eq!((encode.width, encode.height, encode.rotation_degrees), (480, 480, 270));
+}
+
+#[test]
+fn inv_capture_87_framed_whole_frame_matches_the_upright_plan() {
+    for rotation in [0, 90, 180, 270] {
+        for mirror in [false, true] {
+            let plan = capture_video_plan(size(1280, 720), rotation, mirror, 3_000_000, 24.4, false, None).unwrap();
+            assert_eq!(plan.encode, capture_upright_plan(1280, 720, rotation, mirror, 3_000_000, 24.4));
+        }
+    }
+    let square_source = capture_video_plan(size(720, 720), 0, false, 1, 30.0, true, None).unwrap();
+    assert_eq!(square_source.encode, None);
+}
+
+#[test]
+fn inv_capture_87_framed_scale_alone_needs_an_encode() {
+    let plan = capture_video_plan(size(1280, 720), 0, false, 2_000_000, 30.0, false, Some(size(640, 360))).unwrap();
+    let encode = plan.encode.unwrap();
+    assert_eq!((encode.width, encode.height, encode.rotation_degrees), (640, 360, 0));
+}
+
+#[test]
+fn inv_capture_87_framed_invalid_input_is_refused() {
+    let refused = |source, rotation, output| matches!(capture_video_plan(source, rotation, false, 1, 30.0, false, output), Err(MediaError::InvalidSpec { .. }));
+    assert!(refused(size(0, 720), 0, None));
+    assert!(refused(size(1280, 720), 45, None));
+    assert!(refused(size(1280, 720), 0, Some(size(640, 361))));
+    assert!(refused(size(1280, 720), 0, Some(size(2560, 1440))));
 }
