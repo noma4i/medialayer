@@ -53,6 +53,8 @@ protocol CaptureBackend: AnyObject, Sendable {
   func focus(id: UInt64, point: PreviewPoint, lock: Bool, done: @escaping @Sendable (Bool) -> Void)
   /// Returns focus and exposure to the continuous mode at the center.
   func releaseFocus()
+  /// `handler` runs when the scene changed under an unlocked focus, so the focus point no longer holds.
+  func setFocusReleased(_ handler: @escaping @Sendable () -> Void)
   func setFrameTap(_ tap: (@Sendable (CVPixelBuffer, UInt64) -> Void)?)
 }
 

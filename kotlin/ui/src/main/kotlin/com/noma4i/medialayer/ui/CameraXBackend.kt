@@ -484,9 +484,9 @@ internal class CameraXBackend(private val context: Context) : CaptureBackend {
       val future = bound.cameraControl.startFocusAndMetering(action.build())
       future.addListener({
         if (!live(generation, bound) || request != focusRequest) return@addListener
-        val outcome = try { future.get().isFocusSuccessful.toString() } catch (error: Exception) { "error ${error.cause ?: error}" }
-        MediaTrace.emit("camera") { "focus id=$id lock=$lock result=$outcome" }
-        done(outcome == "true")
+        val result = try { future.get() } catch (error: Exception) { null }
+        MediaTrace.emit("camera") { "focus id=$id lock=$lock result=${result?.isFocusSuccessful ?: "error"}" }
+        done(result != null)
       }, main)
     }
   }

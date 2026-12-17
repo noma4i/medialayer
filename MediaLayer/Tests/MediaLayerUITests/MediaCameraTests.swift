@@ -144,6 +144,10 @@ private final class FakeBackend: CaptureBackend, @unchecked Sendable {
     note("focus \(id) lock=\(lock)")
   }
   func releaseFocus() { note("release focus") }
+  private var focusReleased: (@Sendable () -> Void)?
+  func setFocusReleased(_ handler: @escaping @Sendable () -> Void) { lock.withLock { focusReleased = handler } }
+  /// The scene changed under an unlocked focus.
+  func releaseFocusBySceneChange() { lock.withLock { focusReleased }?() }
   /// The hardware settles the focus of the `index`th request now.
   func finishFocus(_ index: Int, ok: Bool) {
     let held = lock.withLock { heldFocus[index] }
@@ -1613,6 +1617,20 @@ struct MediaCameraTests {
     #expect((stillSecond.id, stillSecond.done) == (2, false))
     rig.camera.releaseFocus()
     await eventually("the focus is released") { rig.camera.state.focus == nil }
+    #expect(rig.backend.count("release focus") == 1)
+  }
+
+  @Test
+  func inv_capture_97_scene_change_releases_an_unlocked_focus() async throws {
+    let rig = try makeRig(.moment) { backend, _ in backend.facts.canLockFocus = true }
+    defer { rig.camera.detachPreview() }
+    await ready(rig)
+    rig.camera.focus(at: PreviewPoint(x: 0.5, y: 0.5))
+    await eventually("focus 1 reached the backend") { rig.backend.count("focus 1 lock=false") == 1 }
+    rig.backend.finishFocus(0, ok: true)
+    await eventually("focus 1 is done") { rig.camera.state.focus?.done == true }
+    rig.backend.releaseFocusBySceneChange()
+    await eventually("the focus is cleared") { rig.camera.state.focus == nil }
     #expect(rig.backend.count("release focus") == 1)
   }
 

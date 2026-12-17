@@ -142,6 +142,7 @@ public final class MediaCamera: @unchecked Sendable {
     run = captureRun(lens: lens)
     published = run.state
     backend.setSink { [weak self] event in self?.post(event) }
+    backend.setFocusReleased { [weak self] in self?.post(.releaseFocus) }
     signalTokens = [
       services.center.addObserver(forName: services.signals.background, object: nil, queue: nil) { [weak self] _ in self?.setForeground(false) },
       services.center.addObserver(forName: services.signals.foreground, object: nil, queue: nil) { [weak self] _ in self?.setForeground(true) }
@@ -153,6 +154,7 @@ public final class MediaCamera: @unchecked Sendable {
     signalTokens.forEach(services.center.removeObserver)
     let backend = backend
     backend.setSink { _ in }
+    backend.setFocusReleased {}
     backend.setFrameTap(nil)
     let hold = sessionHold
     let ticket = audioHold

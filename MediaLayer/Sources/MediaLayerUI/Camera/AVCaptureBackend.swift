@@ -196,6 +196,9 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
   /// The one observation of the focus in flight and the number of the latest focus request; session queue only.
   private var focusWatch: NSKeyValueObservation?
   private var focusRequest: UInt64 = 0
+  /// The one observer of the scene change under an unlocked focus; session queue only.
+  private var sceneWatch: NSObjectProtocol?
+  private var focusReleased: (@Sendable () -> Void)?
 
   private let centerStage: CenterStageControl
   /// The request of the current bind, touched only on the session queue.
@@ -230,6 +233,10 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
 
   func setSink(_ sink: @escaping @Sendable (CaptureEvent) -> Void) {
     lock.withLock { self.sink = sink }
+  }
+
+  func setFocusReleased(_ handler: @escaping @Sendable () -> Void) {
+    lock.withLock { focusReleased = handler }
   }
 
   private func emit(_ event: CaptureEvent) {
@@ -426,6 +433,13 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
       )
     }
     guard let choice = pickFormat(candidates: candidates, profile: profile) else { return nil }
+    let chosen = candidates[Int(choice.index)]
+    let area: (PixelSize) -> UInt64 = { UInt64($0.width) * UInt64($0.height) }
+    let wanted = profile.photoSize.map(area) ?? 0
+    let larger = candidates.filter { $0.videoSize == chosen.videoSize && $0.photoSizes.contains { area($0) >= wanted } }.count
+    let sizes = chosen.photoSizes.map { "\($0.width)x\($0.height)" }.joined(separator: ",")
+    let photo = choice.photoSize.map { "\($0.width)x\($0.height)" } ?? "none"
+    MediaTrace.emit("camera", "format chosen=\(choice.index) video=\(chosen.videoSize.width)x\(chosen.videoSize.height) photo=\(photo) photos=[\(sizes)] larger=\(larger)")
     try device.lockForConfiguration()
     device.activeFormat = device.formats[Int(choice.index)]
     let duration = CMTime(value: 1, timescale: CMTimeScale(profile.fps))
@@ -731,6 +745,8 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
   private func supersedeFocus() -> UInt64 {
     focusWatch?.invalidate()
     focusWatch = nil
+    if let sceneWatch { NotificationCenter.default.removeObserver(sceneWatch) }
+    sceneWatch = nil
     focusRequest &+= 1
     return focusRequest
   }
@@ -751,9 +767,13 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
 
   private func applyFocus(_ camera: AVCaptureDevice, at point: CGPoint, lock: Bool, request: UInt64, done: @escaping @Sendable (Bool) -> Void) {
     guard self.camera === camera, request == focusRequest else { return }
-    guard camera.isFocusPointOfInterestSupported else { return done(false) }
+    guard camera.isFocusPointOfInterestSupported else {
+      MediaTrace.emit("camera", "focus id=\(request) lock=\(lock) result=refused")
+      return done(false)
+    }
     do { try camera.lockForConfiguration() } catch {
       Media.recordNativeFailure(error, source: .camera)
+      MediaTrace.emit("camera", "focus id=\(request) lock=\(lock) result=refused")
       return done(false)
     }
     focusWatch = camera.observe(\.isAdjustingFocus, options: [.new]) { [weak self] _, change in
@@ -762,12 +782,22 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
         guard let self, request == self.focusRequest, self.focusWatch != nil else { return }
         self.focusWatch?.invalidate()
         self.focusWatch = nil
+        MediaTrace.emit("camera", "focus id=\(request) lock=\(lock) result=done")
         done(true)
       }
     }
     camera.focusPointOfInterest = point
-    let mode: AVCaptureDevice.FocusMode = lock ? .autoFocus : .continuousAutoFocus
-    if camera.isFocusModeSupported(mode) { camera.focusMode = mode }
+    if camera.isFocusModeSupported(.autoFocus) { camera.focusMode = .autoFocus }
+    camera.isSubjectAreaChangeMonitoringEnabled = !lock
+    if !lock {
+      sceneWatch = NotificationCenter.default.addObserver(forName: AVCaptureDevice.subjectAreaDidChangeNotification, object: camera, queue: nil) { [weak self] _ in
+        self?.queue.async {
+          guard let self, request == self.focusRequest else { return }
+          MediaTrace.emit("camera", "focus id=\(request) lock=\(lock) result=released")
+          self.lock.withLock { self.focusReleased }?()
+        }
+      }
+    }
     if camera.isExposurePointOfInterestSupported {
       camera.exposurePointOfInterest = point
       if camera.isExposureModeSupported(.continuousAutoExposure) { camera.exposureMode = .continuousAutoExposure }
@@ -785,6 +815,7 @@ final class AVCaptureBackend: NSObject, CaptureBackend, @unchecked Sendable {
       if camera.isFocusPointOfInterestSupported { camera.focusPointOfInterest = center }
       if camera.isExposurePointOfInterestSupported { camera.exposurePointOfInterest = center }
       if camera.isFocusModeSupported(.continuousAutoFocus) { camera.focusMode = .continuousAutoFocus }
+      camera.isSubjectAreaChangeMonitoringEnabled = false
     }
   }
 
