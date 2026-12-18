@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
@@ -287,15 +286,6 @@ internal suspend fun writePreparedImage(source: File, destination: File, prepare
     if (turned !== decoded) turned.recycle()
     decoded.recycle()
   }
-}
-
-private fun onWhite(source: Bitmap): Bitmap {
-  val result = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
-  Canvas(result).apply {
-    drawColor(Color.WHITE)
-    drawBitmap(source, 0f, 0f, null)
-  }
-  return result
 }
 
 internal class VideoFacts(

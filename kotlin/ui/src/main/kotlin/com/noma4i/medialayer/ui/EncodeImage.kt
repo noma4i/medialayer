@@ -99,7 +99,7 @@ private suspend fun encodeOwn(source: Bitmap, tag: Int, format: ImageFormat, qua
   }
 }
 
-private fun onWhite(source: Bitmap): Bitmap {
+internal fun onWhite(source: Bitmap): Bitmap {
   val result = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
   Canvas(result).apply {
     drawColor(Color.WHITE)
