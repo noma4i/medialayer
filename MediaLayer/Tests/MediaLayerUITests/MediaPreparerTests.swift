@@ -320,6 +320,8 @@ private struct VideoFacts {
   var audioCodec: FourCharCode?
   var primaries: String?
   var metadata: [String]
+  /// Readable measurements of the video track, for the failure text of a frame count.
+  var timeline = ""
 }
 
 private func videoFacts(_ url: URL) async throws -> VideoFacts {
@@ -330,8 +332,29 @@ private func videoFacts(_ url: URL) async throws -> VideoFacts {
   let reader = try AVAssetReader(asset: asset)
   let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
   reader.add(output)
-  reader.startReading()
-  let frames = sequence(state: output) { $0.copyNextSampleBuffer() }.reduce(0) { $0 + CMSampleBufferGetNumSamples($1) }
+  let started = reader.startReading()
+  try #require(started, "startReading failed, status \(reader.status.rawValue), error \(String(describing: reader.error))")
+  var buffers = 0
+  var frames = 0
+  var first: CMTime?
+  var last: CMTime?
+  while let sample = output.copyNextSampleBuffer() {
+    buffers += 1
+    frames += CMSampleBufferGetNumSamples(sample)
+    let time = CMSampleBufferGetPresentationTimeStamp(sample)
+    if CMSampleBufferGetNumSamples(sample) > 0, time.isNumeric {
+      first = first.map { min($0, time) } ?? time
+      last = last.map { max($0, time) } ?? time
+    }
+  }
+  try #require(
+    reader.status == .completed,
+    "the reader did not complete after \(buffers) buffers and \(frames) samples, status \(reader.status.rawValue), error \(String(describing: reader.error))"
+  )
+  let (range, fps) = try await track.load(.timeRange, .nominalFrameRate)
+  let duration = try await asset.load(.duration)
+  let timeline = "buffers \(buffers), samples \(frames), pts \(first?.seconds ?? -1)...\(last?.seconds ?? -1), "
+    + "track range \(range.start.seconds)+\(range.duration.seconds), nominal fps \(fps), asset duration \(duration.seconds), reader status \(reader.status.rawValue)"
   let extensions = formats.first.flatMap { CMFormatDescriptionGetExtensions($0) as? [String: Any] }
   let audioTrack = try await asset.loadTracks(withMediaType: .audio).first
   let audioFormats = try await audioTrack?.load(.formatDescriptions) ?? []
@@ -343,7 +366,8 @@ private func videoFacts(_ url: URL) async throws -> VideoFacts {
     codec: CMFormatDescriptionGetMediaSubType(try #require(formats.first)), frames: frames,
     audio: audioTrack != nil, audioCodec: audioFormats.first.map { CMFormatDescriptionGetMediaSubType($0) },
     primaries: extensions?[kCMFormatDescriptionExtension_ColorPrimaries as String] as? String,
-    metadata: items.compactMap { $0.identifier?.rawValue ?? $0.commonKey?.rawValue }
+    metadata: items.compactMap { $0.identifier?.rawValue ?? $0.commonKey?.rawValue },
+    timeline: timeline
   )
 }
 
@@ -451,12 +475,18 @@ struct MediaPreparerMatrixTests {
     try await writeClip(FixtureClip(width: 640, height: 360, audio: true), to: source)
     let destination = directory.appending(path: "result.mp4")
     let outcome = await MediaPreparer().run(job: makeJob(11, source, destination, try videoDescriptor(limits: recodeLimits()))) { _ in }
+    // The source is read after the recode and the result, so the extra read cannot warm or delay either.
     guard case .done = outcome else {
       Issue.record("the clip is above the limit, got \(outcome)")
       return
     }
     let facts = try await videoFacts(destination)
-    #expect(facts.width == 320 && facts.height == 180 && facts.codec == kCMVideoCodecType_H264 && facts.frames == 30)
+    let before = try await videoFacts(source)
+    Attachment.record("source frames \(before.frames): \(before.timeline)", named: "source-timeline.txt")
+    Attachment.record("result frames \(facts.frames): \(facts.timeline)", named: "result-timeline.txt")
+    #expect(before.frames == 30, "the fixture has \(before.frames) frames: \(before.timeline)")
+    #expect(facts.width == 320 && facts.height == 180 && facts.codec == kCMVideoCodecType_H264)
+    #expect(facts.frames == 30, "result \(facts.frames) frames: \(facts.timeline); source \(before.frames) frames: \(before.timeline)")
     #expect(facts.audio && facts.audioCodec == kAudioFormatMPEG4AAC)
   }
 
