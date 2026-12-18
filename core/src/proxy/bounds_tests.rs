@@ -56,8 +56,8 @@ async fn inv_proxy_32_segments_of_a_registered_plan_keep_the_inherited_headers_u
 async fn inv_proxy_33_totals_and_range_flags_evict_the_oldest_entry_and_keep_the_rest() {
     let proxy = proxy_with(MemoryStore::new()).await;
     for number in 0..1025 {
-        proxy.inner.remember_total(&other(number), 7);
-        proxy.inner.mark_ignores_range(&other(number));
+        proxy.inner.remember_total(&other(number), 7, proxy.inner.epoch());
+        proxy.inner.mark_ignores_range(&other(number), proxy.inner.epoch());
     }
 
     assert_eq!(proxy.inner.known_total(&other(0)), None);

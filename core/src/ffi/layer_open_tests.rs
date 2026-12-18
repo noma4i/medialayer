@@ -210,3 +210,152 @@ fn inv_pool_09_background_unloads_every_platform_slot_including_the_playing_one_
     let drops = || releaser.0.load(std::sync::atomic::Ordering::SeqCst);
     caller.block_on(eventually(|| drops() == 1 && urls.iter().all(|url| factory.slot_holding(url).is_none())));
 }
+
+struct RangedOrigin {
+    length: std::sync::atomic::AtomicUsize,
+    gate: Mutex<Option<Arc<tokio::sync::Notify>>>,
+    seen: Mutex<Vec<String>>,
+}
+
+impl RangedOrigin {
+    fn with_length(length: usize) -> Arc<RangedOrigin> {
+        Arc::new(RangedOrigin { length: length.into(), gate: Mutex::new(None), seen: Mutex::new(Vec::new()) })
+    }
+}
+
+#[async_trait]
+impl Fetcher for RangedOrigin {
+    async fn fetch(&self, request: super::FetchRequest) -> Result<super::FetchResponse, crate::api::MediaError> {
+        use std::sync::atomic::Ordering;
+        self.seen.lock().unwrap().push(request.url.clone());
+        let held = self.gate.lock().unwrap().clone();
+        let length = self.length.load(Ordering::SeqCst);
+        if let Some(gate) = held {
+            gate.notified().await;
+        }
+        let whole: Vec<u8> = (0..length).map(|index| (index % 251) as u8).collect();
+        let mut headers = HashMap::from([("Content-Type".to_string(), "video/mp4".to_string())]);
+        let (status, body) = match request.range_start {
+            None => (200, whole),
+            Some(start) if start as usize >= length => {
+                headers.insert("Content-Range".to_string(), format!("bytes */{length}"));
+                (416, Vec::new())
+            }
+            Some(start) => {
+                let end = request.range_end.map_or(length - 1, |end| (end as usize).min(length - 1));
+                headers.insert("Content-Range".to_string(), format!("bytes {start}-{end}/{length}"));
+                (206, whole[start as usize..=end].to_vec())
+            }
+        };
+        headers.insert("Content-Length".to_string(), body.len().to_string());
+        Ok(super::FetchResponse { status, headers, body: Arc::new(Served(Mutex::new(Some(body)))) })
+    }
+}
+
+fn range_of(caller: &tokio::runtime::Runtime, route: &crate::api::PlaybackRoute, range: &'static str) -> test_client::Reply {
+    let parsed = Url::parse(&route.url).unwrap();
+    let target = format!("{}?{}", parsed.path(), parsed.query().unwrap_or_default());
+    caller.block_on(test_client::request(parsed.port().unwrap(), "GET", &target, &[("Range", range)]))
+}
+
+fn assert_new_tail(reply: &test_client::Reply, label: &str) {
+    assert_eq!(reply.status, 206, "{label}");
+    assert_eq!(reply.header("Content-Range"), Some("bytes 3000-3499/4000"), "{label}");
+    assert_eq!(reply.body, (3000..3500).map(|index| (index % 251) as u8).collect::<Vec<u8>>(), "{label}");
+}
+
+#[test]
+fn inv_ffi_02_reset_controls_drop_the_cached_length_and_the_old_tone() {
+    const VIDEO: &str = "https://o.test/clip.mp4";
+    const IMAGE: &str = "https://o.test/p.jpg";
+    const HASH: &str = "LEHV6nWB2yk8pyo0adR*.7kCMdnj";
+    for arm in ["purge", "clear_none", "reset_user_data"] {
+        let dir = tempfile::tempdir().unwrap();
+        let origin = RangedOrigin::with_length(2000);
+        let layer = MediaLayer::open(config(dir.path(), origin.clone(), shared::<FakeSettings>(), None)).unwrap();
+        let caller = caller();
+        let hashed = MediaItem { blur_hash: Some(HASH.to_string()), ..MediaItem::bare(IMAGE, crate::api::Kind::Image) };
+        let plain = MediaItem::bare(IMAGE, crate::api::Kind::Image);
+
+        let route = caller.block_on(layer.read_route(MediaItem::bare_video(VIDEO))).unwrap();
+        let first = range_of(&caller, &route, "bytes=1000-1999");
+        assert_eq!((first.status, first.body.len()), (206, 1000), "{arm} initial");
+        caller.block_on(eventually_async(|| async { layer.stats().await.unwrap().file_count > 0 }));
+        assert!(caller.block_on(layer.tone(hashed, 0.15)).unwrap().is_some(), "{arm} primed tone");
+
+        match arm {
+            "purge" => caller.block_on(async {
+                layer.purge(VIDEO.to_string()).await.unwrap();
+                layer.purge(IMAGE.to_string()).await.unwrap();
+            }),
+            "clear_none" => caller.block_on(layer.clear(None)).unwrap(),
+            _ => caller.block_on(layer.reset_user_data()).unwrap(),
+        }
+        origin.length.store(4000, std::sync::atomic::Ordering::SeqCst);
+
+        let route = caller.block_on(layer.refresh_route(MediaItem::bare_video(VIDEO), route)).unwrap();
+        assert_new_tail(&range_of(&caller, &route, "bytes=3000-3499"), arm);
+        let fresh = caller.block_on(layer.read_route(MediaItem::bare_video("https://o.test/fresh.mp4"))).unwrap();
+        assert_new_tail(&range_of(&caller, &fresh, "bytes=3000-3499"), "fresh url");
+        assert!(caller.block_on(layer.tone(plain, 0.15)).unwrap().is_none(), "{arm} old tone");
+    }
+}
+
+#[test]
+fn inv_ffi_02_reset_purge_drops_the_url_and_its_namespace_variants_but_not_a_neighbor() {
+    const VIDEO: &str = "https://o.test/clip.mp4";
+    const NEIGHBOR: &str = "https://o.test/clip.mp42";
+    let dir = tempfile::tempdir().unwrap();
+    let origin = RangedOrigin::with_length(2000);
+    let mut open = config(dir.path(), origin.clone(), shared::<FakeSettings>(), None);
+    open.namespace_headers = vec!["X-Tenant".to_string()];
+    let layer = MediaLayer::open(open).unwrap();
+    let caller = caller();
+    let tenant = |name: &str| MediaItem { headers: HashMap::from([("X-Tenant".to_string(), name.to_string())]), ..MediaItem::bare_video(VIDEO) };
+    let items = [tenant("a"), tenant("b"), MediaItem::bare_video(NEIGHBOR)];
+
+    let mut routes = Vec::new();
+    for item in &items {
+        let route = caller.block_on(layer.read_route(item.clone())).unwrap();
+        assert_eq!(range_of(&caller, &route, "bytes=1000-1999").status, 206);
+        routes.push(route);
+    }
+    caller.block_on(layer.purge(VIDEO.to_string())).unwrap();
+    origin.length.store(4000, std::sync::atomic::Ordering::SeqCst);
+
+    for index in 0..2 {
+        let route = caller.block_on(layer.refresh_route(items[index].clone(), routes[index].clone())).unwrap();
+        assert_new_tail(&range_of(&caller, &route, "bytes=3000-3499"), &format!("variant {index}"));
+    }
+    let neighbor = caller.block_on(layer.refresh_route(items[2].clone(), routes[2].clone())).unwrap();
+    assert_eq!(range_of(&caller, &neighbor, "bytes=3000-3499").status, 416, "the neighbor keeps its own length");
+}
+
+#[test]
+fn inv_ffi_02_reset_a_load_that_began_before_a_purge_does_not_restore_the_old_length() {
+    const VIDEO: &str = "https://o.test/clip.mp4";
+    let dir = tempfile::tempdir().unwrap();
+    let origin = RangedOrigin::with_length(2000);
+    let layer = MediaLayer::open(config(dir.path(), origin.clone(), shared::<FakeSettings>(), None)).unwrap();
+    let caller = caller();
+    let route = caller.block_on(layer.read_route(MediaItem::bare_video(VIDEO))).unwrap();
+    let gate = Arc::new(tokio::sync::Notify::new());
+    *origin.gate.lock().unwrap() = Some(gate.clone());
+
+    let started = route.clone();
+    let late = std::thread::spawn(move || {
+        let parsed = Url::parse(&started.url).unwrap();
+        let target = format!("{}?{}", parsed.path(), parsed.query().unwrap_or_default());
+        tokio::runtime::Runtime::new().unwrap().block_on(test_client::request(parsed.port().unwrap(), "GET", &target, &[("Range", "bytes=1000-1999")]))
+    });
+    caller.block_on(eventually(|| !origin.seen.lock().unwrap().is_empty()));
+    caller.block_on(layer.purge(VIDEO.to_string())).unwrap();
+    origin.length.store(4000, std::sync::atomic::Ordering::SeqCst);
+    *origin.gate.lock().unwrap() = None;
+    gate.notify_waiters();
+    gate.notify_one();
+    late.join().unwrap();
+
+    let route = caller.block_on(layer.refresh_route(MediaItem::bare_video(VIDEO), route)).unwrap();
+    assert_new_tail(&range_of(&caller, &route, "bytes=3000-3499"), "after the late load");
+}

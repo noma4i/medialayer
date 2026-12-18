@@ -54,6 +54,11 @@ pub(super) struct ParkedWriter {
     pub written: u64,
 }
 
+/// A cache key belongs to `url` when it is the url itself or one of its `#` variants.
+fn covers(url: &str, key: &str) -> bool {
+    key == url || key.strip_prefix(url).is_some_and(|suffix| suffix.starts_with('#'))
+}
+
 pub(super) struct ProxyShared {
     pub fetcher: Arc<dyn Fetcher>,
     pub store: Arc<dyn ByteStore>,
@@ -70,6 +75,7 @@ pub(super) struct ProxyShared {
     pub totals: Mutex<Recent<u64>>,
     delivered: Mutex<Recent<u64>>,
     whole_only: Mutex<Recent<()>>,
+    meta_epoch: AtomicU64,
     parked: Mutex<Recent<ParkedWriter>>,
     probe_locks: Mutex<HashMap<String, ProbeEntry>>,
     pub listener: tokio::sync::Mutex<Option<Listener>>,
@@ -171,6 +177,7 @@ impl ProxyShared {
             totals: Mutex::new(Recent::new(MAX_TOTALS)),
             delivered: Mutex::new(Recent::new(MAX_TOTALS)),
             whole_only: Mutex::new(Recent::new(MAX_TOTALS)),
+            meta_epoch: AtomicU64::new(0),
             parked: Mutex::new(Recent::new(MAX_PARKED)),
             probe_locks: Mutex::new(HashMap::new()),
             listener: tokio::sync::Mutex::new(None),
@@ -289,7 +296,7 @@ impl ProxyShared {
                     (existing.clone(), existing.subscribe(), false)
                 }
                 None => {
-                    let flight = Flight::new(url, &key, &base_key, range, priority);
+                    let flight = Flight::new(url, &key, &base_key, range, priority, self.epoch());
                     flights.insert(key.clone(), flight.clone());
                     #[cfg(test)]
                     crate::test_signal::fire();
@@ -344,8 +351,33 @@ impl ProxyShared {
         self.playlists.forget(Some(key));
     }
 
-    pub fn remember_total(&self, key: &str, total: u64) {
-        locked(&self.totals).insert(key, total, |_, _| false);
+    pub fn epoch(&self) -> u64 {
+        self.meta_epoch.load(Ordering::SeqCst)
+    }
+
+    /// Stores the total only when no invalidation ran since `epoch` was read.
+    pub fn remember_total(&self, key: &str, total: u64, epoch: u64) {
+        let mut totals = locked(&self.totals);
+        if self.epoch() == epoch {
+            totals.insert(key, total, |_, _| false);
+        }
+    }
+
+    /// Drops the cached object lengths and whole-file flags of `url` (all when `None`) and retires every write begun before.
+    pub fn forget_metadata(&self, url: Option<&str>) {
+        self.meta_epoch.fetch_add(1, Ordering::SeqCst);
+        let mut totals = locked(&self.totals);
+        let mut whole_only = locked(&self.whole_only);
+        match url {
+            None => {
+                totals.clear();
+                whole_only.clear();
+            }
+            Some(url) => {
+                totals.retain(|key, _| !covers(url, key));
+                whole_only.retain(|key, _| !covers(url, key));
+            }
+        }
     }
 
     pub fn park(&self, key: &str, parked: ParkedWriter) {
@@ -363,14 +395,17 @@ impl ProxyShared {
     pub fn forget_parked(&self, url: Option<&str>) {
         let dropped: Vec<ParkedWriter> = {
             let mut parked = locked(&self.parked);
-            let keys: Vec<String> = parked.keys().filter(|key| url.is_none_or(|url| *key == url || key.strip_prefix(url).is_some_and(|suffix| suffix.starts_with('#')))).cloned().collect();
+            let keys: Vec<String> = parked.keys().filter(|key| url.is_none_or(|url| covers(url, key))).cloned().collect();
             keys.iter().filter_map(|key| parked.remove(key)).collect()
         };
         drop(dropped);
     }
 
-    pub fn mark_ignores_range(&self, key: &str) {
-        locked(&self.whole_only).insert(key, (), |_, _| false);
+    pub fn mark_ignores_range(&self, key: &str, epoch: u64) {
+        let mut whole_only = locked(&self.whole_only);
+        if self.epoch() == epoch {
+            whole_only.insert(key, (), |_, _| false);
+        }
     }
 
     pub fn ignores_range(&self, key: &str) -> bool {

@@ -67,10 +67,11 @@ pub(super) async fn known_total(
     if let Some(total) = inner.known_total(key) {
         return Ok(Some(total));
     }
+    let epoch = inner.epoch();
     if let Some(ByteRange::From { start, .. }) = range {
         let first = block_key(key, start / inner.config.chunk_size);
         if let Some(total) = inner.store.meta(&first).await.and_then(|meta| meta.total_length) {
-            inner.remember_total(key, total);
+            inner.remember_total(key, total, epoch);
             return Ok(Some(total));
         }
     }
@@ -92,10 +93,11 @@ pub(super) async fn probe_once(
     if let Some(total) = inner.known_total(key) {
         return Ok(Some(total));
     }
+    let epoch = inner.epoch();
     let probe = probe_total(inner, target, headers.clone()).await?;
     if probe.ignored_range {
-        inner.mark_ignores_range(key);
+        inner.mark_ignores_range(key, epoch);
         return Ok(None);
     }
-    Ok(probe.total.inspect(|total| inner.remember_total(key, *total)))
+    Ok(probe.total.inspect(|total| inner.remember_total(key, *total, epoch)))
 }

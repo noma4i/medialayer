@@ -309,6 +309,7 @@ impl Proxy {
     }
 
     pub fn forget_downloads(&self, url: Option<&str>) {
+        self.inner.forget_metadata(url);
         self.inner.playlists.forget(url);
         self.inner.forget_parked(url);
     }

@@ -110,6 +110,7 @@ pub struct Tones {
     active: AtomicUsize,
     idle: Notify,
     demand_seq: AtomicU64,
+    reset_epoch: AtomicU64,
     #[cfg(test)]
     delivered_changes: Arc<AtomicU64>,
 }
@@ -150,6 +151,7 @@ impl Tones {
             active: AtomicUsize::new(0),
             idle: Notify::new(),
             demand_seq: AtomicU64::new(0),
+            reset_epoch: AtomicU64::new(0),
             #[cfg(test)]
             delivered_changes: Arc::new(AtomicU64::new(0)),
         })
@@ -284,6 +286,28 @@ impl Tones {
         memo.order.retain(|key| !matches(key));
     }
 
+    /// Full reset: forgets every memo tone and read demand and retires running preparations. Subscribed keys keep their demand and restart fresh.
+    pub fn reset(&self) {
+        self.reset_epoch.fetch_add(1, Ordering::SeqCst);
+        {
+            let hubs = locked(&self.hubs);
+            locked(&self.demands).retain(|key, demand| {
+                demand.queried = false;
+                hubs.get(key).is_some_and(|hub| hub.listener_count() > 0)
+            });
+        }
+        for abort in locked(&self.running).values() { abort.abort(); }
+        let mut memo = locked(&self.memo);
+        memo.tones.clear();
+        memo.order.clear();
+    }
+
+    /// Tells every subscriber to read again after the store was cleared.
+    pub fn republish(&self) {
+        let keys: Vec<_> = locked(&self.hubs).keys().cloned().collect();
+        for key in keys { self.publish(&key); }
+    }
+
     fn request(self: &Arc<Self>, key: &str) {
         if self.suspended.load(Ordering::SeqCst) || self.closed.load(Ordering::SeqCst) { return; }
         let Some(source) = locked(&self.demands).get(key).map(|demand| demand.source.clone()) else { return };
@@ -300,12 +324,13 @@ impl Tones {
         self.handle.spawn(async move {
             let retry = tones.clone();
             let key = guard.key.clone();
+            let epoch = tones.reset_epoch.load(Ordering::SeqCst);
             let cancelled = Abortable::new(async move {
                 if !tones.pixels_needed(&source).await { return; }
                 let Some(pixels) = preparation.prepare(source.clone()).await else { return };
                 if tones.closed.load(Ordering::SeqCst) { return; }
                 if pixels.width > 64 || pixels.height > 64 || !tones.pixels_needed(&source).await { return; }
-                tones.analyze_pixels(source, pixels.width, pixels.height, pixels.rgba).await;
+                tones.analyze_pixels(source, pixels.width, pixels.height, pixels.rgba, epoch).await;
             }, registration).await.is_err();
             if !cancelled {
                 if let Some(demand) = locked(&retry.demands).get_mut(&key) { demand.queried = false; }
@@ -333,7 +358,7 @@ impl Tones {
         Some(tone)
     }
 
-    async fn analyze_pixels(self: Arc<Self>, source: MediaItem, width: u32, height: u32, rgba: Vec<u8>) {
+    async fn analyze_pixels(self: Arc<Self>, source: MediaItem, width: u32, height: u32, rgba: Vec<u8>, epoch: u64) {
         let key = self.store.key_for(&source.url, &source.headers);
         if self.known(&key).await.is_some_and(|known| known.source == ToneSource::Pixels) {
             return;
@@ -345,6 +370,7 @@ impl Tones {
             Ok(Err(error)) => return crate::trace!("tone", "{} rejected: {error}", crate::trace::tail(&key)),
             Err(_) => return,
         };
+        if self.reset_epoch.load(Ordering::SeqCst) != epoch { return; }
         if self.store.set_tone(&key, tone.clone()).await {
             locked(&self.memo).remove(&key);
         } else {

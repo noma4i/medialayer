@@ -116,7 +116,14 @@ impl Controls {
 
     pub async fn clear(&self, kind: Option<Kind>) -> Result<(), MediaError> {
         self.ports.prefetch.forget_loaded(None);
+        let everything = kind.is_none();
+        if everything {
+            self.ports.tones.reset();
+        }
         let result = self.ports.cache.clear(kind.map(Into::into)).await;
+        if everything {
+            self.ports.tones.republish();
+        }
         self.ports.transport.forget_downloads(None);
         self.revision.fetch_add(1, Ordering::SeqCst);
         if matches!(kind, None | Some(Kind::Image)) {

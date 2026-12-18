@@ -60,6 +60,7 @@ pub(super) struct Flight {
     pub key: String,
     pub base_key: String,
     pub range: Option<(u64, u64)>,
+    pub epoch: u64,
     progress: watch::Sender<FlightProgress>,
     subscribers: AtomicUsize,
     cancel: Notify,
@@ -69,13 +70,14 @@ pub(super) struct Flight {
 }
 
 impl Flight {
-    pub fn new(url: &str, key: &str, base_key: &str, range: Option<(u64, u64)>, priority: Priority) -> Arc<Flight> {
+    pub fn new(url: &str, key: &str, base_key: &str, range: Option<(u64, u64)>, priority: Priority, epoch: u64) -> Arc<Flight> {
         let (progress, _) = watch::channel(FlightProgress { head: None, written: 0, outcome: FlightOutcome::Running });
         Arc::new(Flight {
             url: url.to_string(),
             key: key.to_string(),
             base_key: base_key.to_string(),
             range,
+            epoch,
             progress,
             subscribers: AtomicUsize::new(0),
             cancel: Notify::new(),
@@ -286,7 +288,7 @@ pub(super) async fn download(inner: &ProxyShared, flight: &Arc<Flight>, headers:
     let expected = if range.is_some() { 206 } else { 200 };
     if range.is_some() && fetched.status == 200 {
         drop(inner.take_parked(&flight.key));
-        inner.mark_ignores_range(&flight.base_key);
+        inner.mark_ignores_range(&flight.base_key, flight.epoch);
         range = None;
         key = &flight.base_key;
         whole_body = true;
@@ -305,7 +307,7 @@ pub(super) async fn download(inner: &ProxyShared, flight: &Arc<Flight>, headers:
         None => total,
     };
     if let Some(length) = object_length.filter(|_| range.is_some()) {
-        inner.remember_total(&flight.base_key, length);
+        inner.remember_total(&flight.base_key, length, flight.epoch);
     }
     let parked = if range.is_some() { parked } else { 0 };
     let expected = match range {
