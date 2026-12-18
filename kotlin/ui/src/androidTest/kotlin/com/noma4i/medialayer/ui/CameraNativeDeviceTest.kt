@@ -256,8 +256,9 @@ class CameraNativeDeviceTest {
 
   private enum class Disturbance { LENS, PREVIEW }
 
-  private fun record(audio: Boolean, lens: CameraLens = CameraLens.BACK, kind: CaptureKind = CaptureKind.MOMENT, mirrored: Boolean = false, disturb: Disturbance? = null, holdMs: Long = 0, firstFrame: Boolean = false, framing: Boolean = false, square480: Boolean = false) = runBlocking {
+  private fun record(audio: Boolean, lens: CameraLens = CameraLens.BACK, kind: CaptureKind = CaptureKind.MOMENT, mirrored: Boolean = false, disturb: Disturbance? = null, holdMs: Long = 0, firstFrame: Boolean = false, framing: Boolean = false, square480: Boolean = false, fourThree: Boolean = false) = runBlocking {
     val profile = captureProfile(kind).copy(audio = audio).let { if (mirrored) it.copy(mirrorFrontVideo = true) else it }
+      .let { if (fourThree) it.copy(minTakeMs = 500uL, videoSize = com.noma4i.medialayer.PixelSize(960u, 1280u), captureAspect = com.noma4i.medialayer.CaptureAspect.FOUR_THREE, startZoom = com.noma4i.medialayer.StartZoom.Minimum, centerStage = com.noma4i.medialayer.CenterStage.OFF) else it }
       .let { if (square480) it.copy(outputCrop = com.noma4i.medialayer.OutputCrop.SQUARE, outputSize = com.noma4i.medialayer.PixelSize(480u, 480u)) else it }
     val failures = async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) { Media.failures.collect { reported.add(it) } }
     val hearing = async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) { checkNotNull(layer).microphoneAvailability.collect { heard.value += it } }
@@ -283,6 +284,7 @@ class CameraNativeDeviceTest {
     assertNotNull("the layer is connected to the audio link", Media.link)
     val ready = withTimeout(TIMEOUT_MS) { made.state.first { it.isReady || it.phase == CameraPhase.FAILED } }
     assertEquals("the camera is ready, fault ${ready.fault}, native failures=${reported.toList()}", CameraPhase.READY, ready.phase)
+    if (fourThree) android.util.Log.i("MediaLayerProbe", "PROBE circle43 ready.facts.videoSize=${checkNotNull(ready.facts).videoSize} requested=${profile.videoSize}")
     if (audio) {
       // The preview microphone starts silently: noSound comes only from a silence the platform reports (INV-AUDIO-86), the take below starts on its first live sound.
       kotlinx.coroutines.delay(500)
@@ -338,7 +340,11 @@ class CameraNativeDeviceTest {
           frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
           assertNotNull("the first frame of ${clip.file} decodes", frame)
           android.util.Log.i("MediaLayerProbe", "PROBE take first frame lens=$lens width=${frame!!.width} height=${frame.height}")
-          if (square480) {
+          if (fourThree) {
+            android.util.Log.i("MediaLayerProbe", "PROBE circle43 decoded=${frame.width}x${frame.height} clip.frame=${clip.frame} requested=${profile.videoSize} source=${checkNotNull(ready.facts).videoSize}")
+            assertEquals("the decoded first frame is 960x1280, ${frame.width}x${frame.height}", 960 to 1280, frame.width to frame.height)
+            assertEquals("clip.frame is 960x1280, ${clip.frame}", 960u to 1280u, clip.frame?.let { it.width to it.height })
+          } else if (square480) {
             assertEquals("the decoded first frame is 480x480, ${frame.width}x${frame.height}", 480 to 480, frame.width to frame.height)
             assertEquals("clip.frame is 480x480, ${clip.frame}", 480u to 480u, clip.frame?.let { it.width to it.height })
           } else {
@@ -355,6 +361,10 @@ class CameraNativeDeviceTest {
   /** Diagnostic only: logs where the square circle preview sits on the sensor and how its picture compares to the recorded frame; it claims no similarity. */
   @Test
   fun circle_front_framing() = record(audio = false, lens = CameraLens.FRONT, kind = CaptureKind.CIRCLE, mirrored = true, framing = true)
+
+  /** Diagnostic only: the owner profile of the circle at 960x1280 four-three, logs the CameraX source size, the requested size and the decoded size. */
+  @Test
+  fun circle_front_four_three() = record(audio = true, lens = CameraLens.FRONT, kind = CaptureKind.CIRCLE, mirrored = true, firstFrame = true, framing = true, fourThree = true)
 
   @Test
   fun portrait_first_frame_with_sound_on_back() = record(audio = true, lens = CameraLens.BACK, kind = CaptureKind.MOMENT, firstFrame = true)
