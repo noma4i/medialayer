@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Outgoing image covers and remote checks respect the memory budget and report refusals.
 - Android restores the outgoing image cover when a replacement loads or fails.
 - Seeking after cache removal uses the updated media length.
 - Clearing all media removes cached image tones.
