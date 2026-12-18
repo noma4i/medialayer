@@ -8,6 +8,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -323,6 +325,89 @@ class OutgoingMediaTest {
     rule.onNodeWithContentDescription("cover").assertExists()
     drawn.complete(Unit)
     waitFor { rule.onAllNodes(hasContentDescription("cover")).fetchSemanticsNodes().isEmpty() }
+  }
+
+  private class ReplacementScene(
+    val key: String,
+    val item: OutgoingMedia,
+    val covers: () -> Int,
+    val a: String,
+    val b: String,
+    val gateA2: CompletableDeferred<Unit>,
+    val gateB: CompletableDeferred<Unit>,
+    val aEntries: java.util.concurrent.atomic.AtomicInteger,
+    val loader: coil3.ImageLoader
+  )
+
+  /** Controls shared by the replacement tests: cover 1 before A, 1 while A decodes, 0 once A is drawn, 1 while B is held. */
+  private fun replacementScene(key: String): ReplacementScene {
+    val gateA = CompletableDeferred<Unit>()
+    val gateA2 = CompletableDeferred<Unit>()
+    val gateB = CompletableDeferred<Unit>()
+    val entries = java.util.concurrent.atomic.AtomicInteger()
+    val a = "https://cdn/$key-a.png"
+    val b = "https://cdn/$key-b.png"
+    val slow = mediaImageLoader(context, ImageBytes { url, _ ->
+      (if (url == b) gateB else if (entries.incrementAndGet() == 1) gateA else gateA2).await()
+      com.noma4i.medialayer.ImageFetchResult(pngBytes(), com.noma4i.medialayer.ImageOrigin.CACHE)
+    }, stats = layer.imageStats()).newBuilder().allowHardware(false).build()
+    val tag = "$key-cover"
+    val covers = { rule.onAllNodesWithTag(tag).fetchSemanticsNodes().size }
+    val item = declare(key)
+    waitFor { item.cover.value != null }
+    rule.setContent { MediaLayerProvider(CompletableDeferred(layer), slow, slots.players) { OutgoingMediaView(item, Modifier.size(50.dp), cover = OutgoingCover.Custom { Text("cover", Modifier.testTag(tag)) }) } }
+    rule.waitForIdle()
+    assertEquals("initial cover", 1, covers())
+
+    remote.answer(a, RemoteResult.Complete)
+    item.remote = a
+    waitFor { described(key) == "ready" }
+    rule.waitForIdle()
+    assertEquals("cover while A decodes", 1, covers())
+    gateA.complete(Unit)
+    waitFor { covers() == 0 }
+    assertEquals("cover after A drawn", 0, covers())
+
+    remote.hold(b)
+    item.remote = b
+    waitFor { remote.requestCount(b) == 1 && described(key) == "fetchingRemote" }
+    rule.waitForIdle()
+    assertEquals("cover count while B is pending", 1, covers())
+    return ReplacementScene(key, item, covers, a, b, gateA2, gateB, entries, slow)
+  }
+
+  @Test
+  fun inv_outgoing_12_remote_replacement_cover() {
+    val s = replacementScene("m12r")
+    remote.complete(s.b, RemoteResult.Failed(500u, "boom"))
+    waitFor { described(s.key) == "failed.remote" }
+    rule.waitForIdle()
+    assertEquals("cover count after B failed", 1, s.covers())
+
+    remote.answer(s.b, RemoteResult.Complete)
+    s.item.retry()
+    waitFor { described(s.key) == "ready" }
+    rule.waitForIdle()
+    assertEquals("cover count while retried B decodes", 1, s.covers())
+    s.gateB.complete(Unit)
+    waitFor { s.covers() == 0 }
+    assertEquals(0, s.covers())
+  }
+
+  @Test
+  fun inv_outgoing_12_remote_return_cover() {
+    val s = replacementScene("m12t")
+    s.loader.memoryCache?.clear()
+    remote.answer(s.a, RemoteResult.Complete)
+    s.item.remote = s.a
+    waitFor { described(s.key) == "ready" && s.aEntries.get() == 2 }
+    rule.waitForIdle()
+    val blocked = s.covers()
+    assertEquals(2, s.aEntries.get())
+    assertEquals("cover count while the second A decodes", 1, blocked)
+    s.gateA2.complete(Unit)
+    waitFor { s.covers() == 0 }
+    assertEquals(0, s.covers())
   }
 
   @Test

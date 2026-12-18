@@ -71,15 +71,19 @@ fun OutgoingMediaView(
       if (seen) item.onScreen(false)
     }
   }
-  var remoteShown by remember(item) { mutableStateOf(false) }
+  val url = item.remote
+  // A video draws its cover only: its remote is never fetched or decoded as a picture.
+  val readyUrl = url?.takeIf { phase == OutgoingPhase.Ready && item.kind == Kind.IMAGE }
+  // Drawn for this item and url: a new remote url, or a return to an earlier one, has drawn nothing yet, so its cover stays until it does.
+  var remoteShown by remember(item, url) { mutableStateOf(false) }
   Box(
     modifier.then(screen.modifier).clipToBounds().testTag("outgoing-${item.key}").semantics { stateDescription = phase.name }
   ) {
-    if (!remoteShown) Cover(item, cover, contentScale)
-    val url = item.remote
-    // A video draws its cover only: its remote is never fetched or decoded as a picture.
-    if (phase == OutgoingPhase.Ready && url != null && item.kind == Kind.IMAGE) {
-      MediaImage(OutgoingRemoteSource(url), Modifier.fillMaxSize(), contentScale) { state -> if (state == MediaState.Ready) remoteShown = true }
+    if (readyUrl == null || !remoteShown) Cover(item, cover, contentScale)
+    if (readyUrl != null) {
+      key(readyUrl) {
+        MediaImage(OutgoingRemoteSource(readyUrl), Modifier.fillMaxSize(), contentScale) { state -> if (state == MediaState.Ready) remoteShown = true }
+      }
     }
     if (phase.isBusy) loader(phase, item.hasLocal)
     (phase as? OutgoingPhase.Failed)?.let { failure(it.reason) }
