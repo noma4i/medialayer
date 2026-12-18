@@ -72,11 +72,20 @@ internal class OutgoingEntry(
   /** The store folder of a held original, `null` without custody and from `ready` on: a repeated declaration only moves its time. */
   @Volatile private var custodied: File?
 
+  /** A real original and the store folder holding it, `null` folder when it is the declared file itself. */
+  private class Original(val file: File, val folder: File?)
+
+  /** The kept copy of [declared] or the one already held for the key; else [declared] when it is a regular file; else `null`. Never a missing source. */
+  private fun original(declared: File?): Original? {
+    val kept = runCatching { if (declared != null) store?.adopt(key, declared) else store?.recover(key) }.getOrNull()
+    if (kept != null) return Original(kept, kept.parentFile)
+    return declared?.takeIf { it.isFile }?.let { Original(it, null) }
+  }
+
   init {
-    val adopted = local?.let { source -> runCatching { store?.adopt(key, source) }.getOrNull() }
-    val recovered = if (local == null) runCatching { store?.recover(key) }.getOrNull() else null
-    custodied = (adopted ?: recovered)?.parentFile
-    this.local = adopted ?: local ?: recovered
+    val original = original(local)
+    custodied = original?.folder
+    this.local = original?.file
   }
 
   private val lock = Any()
@@ -135,11 +144,10 @@ internal class OutgoingEntry(
       val kept = local
       if (kept != null) { custodied = runCatching { store?.adopt(key, kept) }.getOrNull()?.parentFile; return }
       if (declared == null) return
-      val adopted = runCatching { store?.adopt(key, declared) }.getOrNull()
-      custodied = adopted?.parentFile
-      val taken = adopted ?: declared
-      local = taken
-      startCover(taken)
+      val taken = original(declared) ?: return
+      custodied = taken.folder
+      local = taken.file
+      startCover(taken.file)
       fold(OutgoingEvent.Local(true))
     }
   }

@@ -27,10 +27,13 @@ internal class OutgoingStore(root: File, private val now: () -> Long = System::c
     var draining = false
   }
 
-  /** The kept original of [key]: the one already held, or a link/copy of [source]. Declaring the same key again keeps the same file. */
-  fun adopt(key: String, source: File): File {
+  /**
+   * The kept original of [key]: the one already held (it wins over any [source]), or a link/copy of [source] when that is a regular file.
+   * A source that is not a regular file leaves nothing on disk and gives `null`.
+   */
+  fun adopt(key: String, source: File): File? {
     return synchronized(custody.files) {
-      recover(key) ?: run {
+      recover(key) ?: if (!source.isFile) null else {
         val directory = directory(key).apply { mkdirs() }
         val kept = File(directory, ORIGINAL)
         kept.delete()
@@ -73,7 +76,7 @@ internal class OutgoingStore(root: File, private val now: () -> Long = System::c
   /** Writes a declaration time into a held folder, never an older one; creates nothing. Call under [Custody.files]. */
   private fun stamp(directory: File, at: Long): Boolean {
     val meta = File(directory, META)
-    if (!File(directory, ORIGINAL).exists() || !meta.exists()) return false
+    if (!File(directory, ORIGINAL).isFile || !meta.isFile) return false
     val times = meta.readText().lines().map { it.trim().toLongOrNull() }
     meta.writeText("${times.getOrNull(0) ?: at}\n${maxOf(at, times.getOrNull(1) ?: at)}")
     return true

@@ -114,6 +114,59 @@ class OutgoingMediaTest {
   }
 
   @Test
+  fun inv_outgoing_19_missing_then_valid() {
+    val gone = File(context.cacheDir, "gone.png")
+    fun listing() = store.walkTopDown().filter { it != store }.map { "${it.relativeTo(store).path}${if (it.isDirectory) "/" else ":${it.length()}"}" }.toList()
+    val first = declare("m19-first", local = gone)
+    val missingListing = listing()
+    val folder = File(context.cacheDir, "m19-dir-src").apply { deleteRecursively(); mkdirs(); File(this, "dummy").writeText("other key") }
+    val directoryItem = declare("m19-dir", local = folder)
+    val directoryListing = listing()
+    assertEquals(emptyList<String>(), missingListing)
+    assertFalse(directoryItem.hasLocal)
+    assertEquals(null, directoryItem.local)
+    assertEquals(emptyList<String>(), directoryListing)
+    assertTrue(File(folder, "dummy").exists())
+    assertFalse(first.hasLocal)
+    assertEquals(null, first.local)
+    runBlocking { first.prepareCover() }
+    assertEquals(null, first.cover.value)
+    val firstFile = File(context.cacheDir, "m19-first.png").apply { writeBytes(pngBytes()) }
+    declare("m19-first", local = firstFile)
+    assertTrue(first.hasLocal)
+    runBlocking { first.prepareCover() }
+    assertTrue(first.cover.value != null)
+    firstFile.delete()
+    assertTrue(first.local!!.exists())
+
+    val late = declare("m19-late", local = null)
+    declare("m19-late", local = gone)
+    assertFalse(late.hasLocal)
+    assertEquals(null, late.local)
+    val lateFile = File(context.cacheDir, "m19-late.png").apply { writeBytes(pngBytes()) }
+    declare("m19-late", local = lateFile)
+    assertTrue(late.hasLocal)
+    runBlocking { late.prepareCover() }
+    assertTrue(late.cover.value != null)
+    lateFile.delete()
+    val kept = late.local!!
+    assertTrue(kept.exists())
+    declare("m19-late", local = gone)
+    assertEquals(kept, late.local)
+    assertTrue(late.hasLocal)
+
+    Outgoing.install(remote, clock, store)
+    val rebuilt = declare("m19-late", local = gone)
+    assertTrue(rebuilt.hasLocal)
+    assertEquals(kept, rebuilt.local)
+    assertTrue(kept.isFile)
+    assertEquals(2, store.listFiles()!!.count { it.isDirectory })
+    assertTrue(first.local!!.isFile)
+    assertEquals(pngBytes().size.toLong(), first.local!!.length())
+    assertEquals(pngBytes().size.toLong(), kept.length())
+  }
+
+  @Test
   fun inv_outgoing_13_the_blurred_cover_is_only_before_ready() {
     val item = declare("m13")
     remote.hold("https://cdn/m13.png")
@@ -290,7 +343,7 @@ class OutgoingMediaTest {
     val root = File(store, "sweep")
     var time = 1_000_000L
     val custody = OutgoingStore(root) { time }
-    val kept = custody.adopt("m17s", original)
+    val kept = custody.adopt("m17s", original)!!
     val meta = File(kept.parentFile, "meta")
     time += 25 * 60 * 60 * 1000L
     val newest = time
