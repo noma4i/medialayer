@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Android restores the outgoing image cover when a replacement loads or fails.
 - Seeking after cache removal uses the updated media length.
 - Clearing all media removes cached image tones.
 - Android outgoing items share state across list recycling and ignore superseded downloads.
