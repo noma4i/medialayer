@@ -16,6 +16,10 @@ if [ -z "$specs" ]; then
     specs="$(cd -- "$root" && cd -- "$common/.." && pwd -P)/specs"
   fi
 fi
+if [ -n "${MEDIALAYER_SPECS:-}" ] && [ ! -f "$specs/invariants.md" ]; then
+  echo "check_invariants: MEDIALAYER_SPECS=$specs has no invariants.md"
+  exit 1
+fi
 if [ -z "$specs" ] || [ ! -f "$specs/invariants.md" ]; then
   echo "check_invariants: skipped, no specs folder (set MEDIALAYER_SPECS or keep specs/ next to the repository)"
   exit 0
@@ -31,28 +35,85 @@ from pathlib import Path
 root, specs = Path(sys.argv[1]), Path(sys.argv[2])
 sources = [("core/**/*.rs", "Rust"), ("gen/**/*.rs", "Rust"), ("MediaLayer/**/*.swift", "Swift"),
            ("kotlin/**/*.kt", "Kotlin"), ("scripts/*.sh", "Shell")]
-test_pattern = re.compile(r"(?<![a-z0-9])inv_([a-z]+)_(\d{1,3})(?![0-9])")
+# A test is a declaration (fn, fun, func, shell function), not a mention in a comment or a call. A combined name
+# inv_<area>_NN_MM_* counts every number.
+declaration = re.compile(r"^\s*(?:(?:(?:pub(?:\([a-z]+\))?|async|private|internal|public|override|static|@Test)\s+)*"
+                         r"(?:fn|fun|func)\s+`?|function\s+)(inv_[a-z]+_\d\w*)|^\s*(inv_[a-z]+_\d\w*)\s*\(\)")
+numbered = re.compile(r"inv_([a-z]+)((?:_\d{1,3}(?![0-9]))+)")
+
+
+def declared(text, platform):
+    found = set()
+    for line in text.split("\n"):
+        if line.lstrip().startswith(("//", "#", "*", "/*")):
+            continue
+        match = declaration.match(line)
+        if not match or (match.group(2) and platform != "Shell"):
+            continue
+        for area, numbers in numbered.findall(match.group(1) or match.group(2)):
+            for number in numbers.split("_")[1:]:
+                found.add((area.upper(), int(number)))
+    return found
+
+
+statuses = {"REQUIRED", "UNBUILT", "OPEN", "REPLACED"}
+row_pattern = re.compile(r"^\| INV-([A-Z0-9]+)-(\d+) \|")
+
+
+def registry_row(line):
+    """('skip', None) for a line that is no registry row, ('row', cells), or ('short', cells) for a malformed one."""
+    if not row_pattern.match(line):
+        return "skip", None
+    cells = [cell.strip() for cell in re.split(r"(?<!\\)\|", line)[1:-1]]
+    if len(cells) >= 8:
+        return "row", cells
+    if len(cells) > 1 and cells[1] in statuses:
+        return "short", cells
+    return "skip", None  # a row of the mutation table or of the old rule table
+
+
+def self_test():
+    cases = [
+        (declared("// fn inv_api_40_comment_only\n/// inv_api_41_doc mention\n", "Rust"), set()),
+        (declared("    fn inv_api_40_valid() {}\n    async fn inv_api_41_x() {}\n", "Rust"), {("API", 40), ("API", 41)}),
+        (declared("    fun `inv_api_42_x`() {}\n  @Test func inv_api_43_y() {}\n", "Kotlin"), {("API", 42), ("API", 43)}),
+        (declared("fn inv_source_02_03_combined() {}\n", "Rust"), {("SOURCE", 2), ("SOURCE", 3)}),
+        (declared("inv_build_01_x() {\n}\ninv_build_02_x\nrun inv_build_03_x\n", "Shell"), {("BUILD", 1)}),
+        (declared("function inv_build_04_x {\n", "Shell"), {("BUILD", 4)}),
+        (declared("fn inv_pool_01_inv_call_09_x() {}\n", "Rust"), {("POOL", 1), ("CALL", 9)}),
+        (declared("inv_build_05_x() {\n", "Rust"), set()),
+        (registry_row("| INV-API-40 | REQUIRED | a | b | Rust `inv_api_40_*` | I |")[0], "short"),
+        (registry_row("| INV-API-40 | REQUIRED | a | b | c | I | d | e |")[0], "row"),
+        (registry_row("| INV-CACHE-01 | Check broke | `cache/x.rs` | test |")[0], "skip"),
+        (registry_row("| INV-API-40, 41 | REQUIRED | a |")[0], "skip"),
+    ]
+    bad = [index for index, (got, want) in enumerate(cases) if got != want]
+    if bad:
+        print(f"check_invariants: self test failed, case(s) {bad}")
+        sys.exit(1)
+
+
+self_test()
 tests = collections.defaultdict(set)
 for pattern, platform in sources:
     for path in glob.glob(str(root / pattern), recursive=True):
         if "/build/" in path or "/target" in path or path.endswith("check_invariants.sh"):
             continue
-        for match in test_pattern.finditer(Path(path).read_text(errors="ignore")):
-            tests[(match.group(1).upper(), int(match.group(2)))].add(platform)
+        for key in declared(Path(path).read_text(errors="ignore"), platform):
+            tests[key].add(platform)
 
-statuses = {"REQUIRED", "UNBUILT", "OPEN", "REPLACED"}
-row_pattern = re.compile(r"^\| INV-([A-Z0-9]+)-(\d+) \|")
 rows = collections.defaultdict(list)
 problems = []
 for path in sorted(specs.glob("*.md")):
     for number, line in enumerate(path.read_text().split("\n"), 1):
-        match = row_pattern.match(line)
-        if not match:
+        kind, cells = registry_row(line)
+        if kind == "skip":
             continue
-        cells = [cell.strip() for cell in re.split(r"(?<!\\)\|", line)[1:-1]]
-        if len(cells) < 8:
-            continue  # a row of the mutation table or of the old rule table: not a registry row
+        match = row_pattern.match(line)
         key = (match.group(1), int(match.group(2)))
+        if kind == "short":
+            problems.append(f"{path}:{number}: INV-{key[0]}-{key[1]:02d} has {len(cells)} columns, a registry row needs 8")
+            continue
         rows[key].append((path.name, number, cells))
         if cells[1] not in statuses:
             problems.append(f"{path.name}:{number}: INV-{key[0]}-{key[1]:02d} has no status in the second column")
