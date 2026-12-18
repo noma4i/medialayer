@@ -198,6 +198,55 @@ extension GlobalMedia {
     }
 
     @Test
+    func inv_outgoing_19_missing_then_valid() async {
+      let rig = Rig()
+      defer { rig.finish() }
+      let missing = rig.directory.appendingPathComponent("never-\(UUID().uuidString).png")
+      let source = try? Data(contentsOf: rig.local)
+
+      let first = OutgoingMedia(key: "k19-mv", kind: .image, local: missing)
+      #expect(first.local == nil && !first.hasLocal, "a missing file at the first declaration is no local")
+      let late = OutgoingMedia(key: "k19-mv-late", kind: .image)
+      _ = OutgoingMedia(key: "k19-mv-late", kind: .image, local: missing)
+      #expect(late.local == nil && !late.hasLocal, "a missing file at a late declaration is no local")
+      #expect(rig.store.stored(for: "k19-mv") == nil && rig.store.stored(for: "k19-mv-late") == nil)
+      let manager = FileManager.default
+      let missingFolder = rig.store.folder(for: "k19-mv")
+      #expect(!manager.fileExists(atPath: missingFolder.path), "a missing file leaves no key folder")
+      #expect(!manager.fileExists(atPath: missingFolder.appendingPathComponent("meta.json").path), "a missing file leaves no meta.json")
+
+      #expect(!OutgoingStore.isFile(URL(fileURLWithPath: "/dev/null")), "a device is not a regular file")
+      #expect(!OutgoingStore.isFile(missing) && OutgoingStore.isFile(rig.local))
+      let sourceDirectory = rig.directory.appendingPathComponent("dummy-source", isDirectory: true)
+      try? manager.createDirectory(at: sourceDirectory, withIntermediateDirectories: true)
+      let child = sourceDirectory.appendingPathComponent("child.txt")
+      try? Data("dummy".utf8).write(to: child)
+      let dirItem = OutgoingMedia(key: "k19-dir", kind: .image, local: sourceDirectory)
+      let dirFolder = rig.store.folder(for: "k19-dir")
+      #expect(!dirItem.hasLocal && dirItem.local == nil, "a directory is no local")
+      #expect(!manager.fileExists(atPath: dirFolder.path), "a directory leaves no key folder")
+      #expect(manager.fileExists(atPath: child.path), "the dummy child stays in the source")
+
+      let valid = OutgoingMedia(key: "k19-mv", kind: .image, local: rig.local)
+      await valid.prepareCover()
+      #expect(first.hasLocal && valid.hasLocal, "the original handle sees the valid file")
+      #expect(OutgoingRuntime.shared.entry(for: "k19-mv")?.coverImage != nil, "the cover of the valid file is decoded")
+      try? FileManager.default.removeItem(at: rig.local)
+      let held = rig.store.stored(for: "k19-mv")
+      #expect(held != nil && first.local == held, "the original handle points at the kept file")
+      #expect(held.flatMap { try? Data(contentsOf: $0) } == source, "the kept file is usable after the source is deleted")
+
+      _ = OutgoingMedia(key: "k19-mv", kind: .image, local: missing)
+      #expect(first.local == held && rig.store.stored(for: "k19-mv") == held, "a missing redeclaration cannot replace the valid file")
+
+      OutgoingRuntime.shared.forgetAll()
+      let rebuilt = OutgoingMedia(key: "k19-mv", kind: .image, local: missing)
+      #expect(rebuilt.hasLocal && rebuilt.local == held, "a kept valid file survives an invalid path on a registry rebuild")
+      let rebuiltDirectory = OutgoingMedia(key: "k19-mv", kind: .image, local: sourceDirectory)
+      #expect(rebuiltDirectory.local == held, "a kept valid file survives a directory path")
+    }
+
+    @Test
     func inv_outgoing_13_the_blurred_local_is_blurred_only_before_ready_and_the_remote_is_sharp() async {
       let rig = Rig()
       defer { rig.finish() }

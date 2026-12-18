@@ -57,29 +57,43 @@ final class OutgoingStore: @unchecked Sendable {
 
   private func kept(in folder: URL) -> URL? {
     let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-    return names.first { $0 != "meta.json" }.map { folder.appendingPathComponent($0) }
+    return names.lazy.filter { $0 != "meta.json" }.map { folder.appendingPathComponent($0) }.first { Self.isFile($0) }
+  }
+
+  /// True for an existing regular file; a missing path, a directory and a device are not originals. A fresh URL carries no cached values.
+  static func isFile(_ url: URL) -> Bool {
+    guard url.isFileURL else { return false }
+    return (try? URL(fileURLWithPath: url.path).resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
   }
 
   /// Keeps `local` under `key` and answers the kept file. A second call for a key that is already kept only renews its declaration time.
+  /// An invalid input (missing, directory, device) creates nothing and answers nil. A valid file whose link and copy both fail is answered as itself.
   @discardableResult
   func keep(_ local: URL, for key: String) -> URL? {
     lock.withLock {
       let folder = folder(for: key)
       let manager = FileManager.default
-      try? manager.createDirectory(at: folder, withIntermediateDirectories: true)
       let stamp = now()
-      var meta = readMeta(folder) ?? Meta(created: stamp, lastDeclared: stamp)
-      meta.lastDeclared = stamp
-      writeMeta(meta, to: folder)
-      if let kept = (try? manager.contentsOfDirectory(atPath: folder.path))?.first(where: { $0 != "meta.json" }) {
-        return folder.appendingPathComponent(kept)
+      if let kept = kept(in: folder) {
+        if var meta = readMeta(folder) {
+          if stamp > meta.lastDeclared {
+            meta.lastDeclared = stamp
+            writeMeta(meta, to: folder)
+          }
+        } else {
+          writeMeta(Meta(created: stamp, lastDeclared: stamp), to: folder)
+        }
+        return kept
       }
+      guard Self.isFile(local) else { return nil }
+      try? manager.createDirectory(at: folder, withIntermediateDirectories: true)
+      writeMeta(Meta(created: readMeta(folder)?.created ?? stamp, lastDeclared: stamp), to: folder)
       let ext = local.pathExtension
       let target = folder.appendingPathComponent(ext.isEmpty ? "original" : "original.\(ext)")
       do {
         try manager.linkItem(at: local, to: target)
       } catch {
-        do { try manager.copyItem(at: local, to: target) } catch { return nil }
+        do { try manager.copyItem(at: local, to: target) } catch { return local }
       }
       return target
     }

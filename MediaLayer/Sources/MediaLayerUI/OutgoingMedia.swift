@@ -30,7 +30,7 @@ final class OutgoingEntry {
     self.key = key
     let kept: URL?
     if let local {
-      kept = runtime.store.keep(local, for: key) ?? local
+      kept = runtime.store.keep(local, for: key)
     } else {
       kept = runtime.store.recover(key)
     }
@@ -54,10 +54,10 @@ final class OutgoingEntry {
   func redeclare(local: URL?, blurHash: String?) {
     if holdsCustody, phase != .ready {
       runtime.store.renew(key)
-    } else if let local, localURL == nil, phase != .ready {
-      localURL = runtime.store.keep(local, for: key) ?? local
+    } else if let local, localURL == nil, phase != .ready, let kept = runtime.store.keep(local, for: key) {
+      localURL = kept
       holdsCustody = true
-      startCover(localURL!)
+      startCover(kept)
       apply(.local(hasLocal: true))
     }
     if let blurHash, state.inputs.blurHash == nil { state.inputs.blurHash = blurHash }
