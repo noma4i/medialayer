@@ -1,6 +1,5 @@
 package com.noma4i.medialayer.ui
 
-import android.os.Build
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,7 +37,7 @@ import kotlinx.coroutines.withContext
 sealed interface OutgoingCover {
   /** The local original, sharp. */
   data object Local : OutgoingCover
-  /** The local original blurred (plain below API 31), only before `ready`. */
+  /** The local original blurred, only before `ready`. */
   data class BlurredLocal(val radius: Dp = 12.dp) : OutgoingCover
   /** The app's own cover. */
   data class Custom(val content: @Composable () -> Unit) : OutgoingCover
@@ -78,7 +77,8 @@ fun OutgoingMediaView(
   ) {
     if (!remoteShown) Cover(item, cover, contentScale)
     val url = item.remote
-    if (phase == OutgoingPhase.Ready && url != null) {
+    // A video draws its cover only: its remote is never fetched or decoded as a picture.
+    if (phase == OutgoingPhase.Ready && url != null && item.kind == Kind.IMAGE) {
       MediaImage(OutgoingRemoteSource(url), Modifier.fillMaxSize(), contentScale) { state -> if (state == MediaState.Ready) remoteShown = true }
     }
     if (phase.isBusy) loader(phase, item.hasLocal)
@@ -95,7 +95,8 @@ private fun Cover(item: OutgoingMedia, cover: OutgoingCover, contentScale: Conte
     val flow = item.cover
     val picture by remember(flow) { flow.filterNotNull() }.collectAsState(initial = flow.value)
     val decoder = LocalBlurDecoder.current
-    val hash = item.blurHash
+    val declared by item.blurHashes.collectAsState()
+    val hash = declared
     val blurred by produceState<ImageBitmap?>(null, hash, picture == null) {
       value = if (picture == null && hash != null) decodeBlur(hash, decoder) else null
     }
@@ -103,7 +104,7 @@ private fun Cover(item: OutgoingMedia, cover: OutgoingCover, contentScale: Conte
     val shown = picture ?: blurred
     if (shown != null) {
       val blurs = radius != null && picture != null
-      val blur = if (blurs && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Modifier.blur(radius!!) else Modifier
+      val blur = if (blurs) Modifier.blur(radius!!) else Modifier
       Image(shown, if (blurs) "cover-blurred" else "cover", Modifier.fillMaxSize().then(blur), contentScale = contentScale)
     }
   }

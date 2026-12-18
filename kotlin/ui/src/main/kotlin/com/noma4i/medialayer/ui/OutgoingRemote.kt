@@ -6,6 +6,8 @@ import com.noma4i.medialayer.RemoteResult
 import com.noma4i.medialayer.outgoingFetchSlots
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.lang.ref.ReferenceQueue
+import java.lang.ref.WeakReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -60,26 +62,69 @@ internal class OutgoingRuntime(
 ) {
   internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
   internal val slots = Semaphore(outgoingFetchSlots().toInt())
-  private val items = LinkedHashMap<String, OutgoingEntry>(16, 0.75f, true)
+  // Guarded by [index]: nothing here takes an entry lock or touches a file.
+  /** Every live entry by key, weakly: a handle that exists keeps its identity discoverable. */
+  private val index = HashMap<String, KeyRef>()
+  private val dropped = ReferenceQueue<OutgoingEntry>()
+  /** Entries that are not ready (or fetch a new remote): strong, never evicted. */
+  private val held = HashMap<String, OutgoingEntry>()
+  /** Ready entries, least recently used first: strong up to [KEPT]. */
+  private val ready = LinkedHashMap<String, OutgoingEntry>(16, 0.75f, true)
 
   internal fun store(): OutgoingStore? = storeDirectory()?.let { OutgoingStore(it) }
 
-  internal fun item(key: String, local: File?, create: () -> OutgoingEntry): OutgoingEntry = synchronized(items) {
-    val found = items[key]
-    if (found != null) { found.touch(local); return found }
-    create().also { items[key] = it; trim() }
+  internal fun item(key: String, local: File?, blurHash: String?, create: () -> OutgoingEntry): OutgoingEntry {
+    lookup(key)?.let { it.touch(local, blurHash); return it }
+    // Built outside the registry lock: it copies the original.
+    val made = create()
+    val winner = register(made)
+    if (winner !== made) { made.dispose(); winner.touch(local, blurHash) }
+    return winner
   }
 
-  internal fun find(key: String): OutgoingEntry? = synchronized(items) { items[key] }
+  internal fun find(key: String): OutgoingEntry? = lookup(key)
+
+  /** The entry changed between busy and ready: moves it between the strong sets. A stale entry never replaces a newer mapping. */
+  internal fun track(entry: OutgoingEntry) = synchronized(index) {
+    drain()
+    if (index[entry.key]?.get() === entry) retain(entry)
+  }
+
+  private fun lookup(key: String): OutgoingEntry? = synchronized(index) {
+    drain()
+    index[key]?.get()?.also { if (!held.containsKey(key)) { ready[key] = it; trim() } }
+  }
+
+  private fun register(entry: OutgoingEntry): OutgoingEntry = synchronized(index) {
+    drain()
+    val existing = index[entry.key]?.get()
+    if (existing != null) return existing
+    index[entry.key] = KeyRef(entry.key, entry, dropped)
+    retain(entry)
+    entry
+  }
+
+  private fun retain(entry: OutgoingEntry) {
+    if (entry.retained) { ready.remove(entry.key); held[entry.key] = entry } else { held.remove(entry.key); ready[entry.key] = entry; trim() }
+  }
 
   private fun trim() {
-    if (items.size <= KEPT) return
-    val iterator = items.entries.iterator()
-    while (items.size > KEPT && iterator.hasNext()) if (iterator.next().value.phase == com.noma4i.medialayer.OutgoingPhase.Ready) iterator.remove()
+    val iterator = ready.entries.iterator()
+    while (ready.size > KEPT && iterator.hasNext()) { iterator.next(); iterator.remove() }
   }
+
+  /** Forgets the keys of collected entries; a newer entry under the same key stays. */
+  private fun drain() {
+    while (true) {
+      val gone = dropped.poll() as? KeyRef ?: return
+      if (index[gone.key] === gone) index.remove(gone.key)
+    }
+  }
+
+  private class KeyRef(val key: String, entry: OutgoingEntry, queue: ReferenceQueue<OutgoingEntry>) : WeakReference<OutgoingEntry>(entry, queue)
 }
 
-/** Ready items are tiny, but not kept for ever: the oldest ready ones go past this many. */
+/** Ready items are tiny, but not strongly kept for ever: the oldest ready ones go past this many (a live handle still finds its entry). */
 private const val KEPT = 512
 
 internal object Outgoing {

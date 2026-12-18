@@ -52,10 +52,17 @@ internal class OutgoingEntry(
   val key: String,
   val kind: Kind,
   local: File?,
-  val blurHash: String?,
+  blurHash: String?,
   private val runtime: OutgoingRuntime
 ) {
   private val store = runtime.store()
+  private val blurState = MutableStateFlow(blurHash)
+  /** The first non-null blur hash declared for the key; a later one changes nothing. */
+  val blurHashes: StateFlow<String?> = blurState.asStateFlow()
+  val blurHash: String? get() = blurState.value
+  /** The registry keeps this entry strongly: not ready yet, or a new remote is being fetched. Written under [lock]. */
+  @Volatile internal var retained = true
+    private set
   /**
    * The original kept by the library under the key until `ready` (also one kept before a relaunch), or the declared file when no store
    * is open. `null` from `ready` on.
@@ -83,6 +90,10 @@ internal class OutgoingEntry(
   private val phaseState = MutableStateFlow(state.phase)
   private var fetch: Job? = null
   private var fetchedUrl: String? = null
+  /** The number of the newest fetch attempt; a result of an older one is dropped. Guarded by [lock]. */
+  private var generation = 0L
+  /** The attempt that has not reported its final result yet, 0 when none. Guarded by [lock]. */
+  private var inFlight = 0L
   private var reask: Job? = null
   private var forwarding: Job? = null
   private var onScreen = 0
@@ -115,7 +126,8 @@ internal class OutgoingEntry(
   fun retry() = fold(OutgoingEvent.Retry)
 
   /** A declaration of the same key: re-adopts a kept local; a local for an entry that has none is taken now (custody as at creation) and folded into the core. */
-  internal fun touch(declared: File?) {
+  internal fun touch(declared: File?, declaredBlurHash: String?) {
+    if (declaredBlurHash != null) blurState.compareAndSet(null, declaredBlurHash)
     // No lock and no file work here.
     custodied?.let { store?.renew(it); return }
     synchronized(lock) {
@@ -152,16 +164,23 @@ internal class OutgoingEntry(
     }
   }
 
+  /** An entry that lost the registration race: its cover decode stops, the original stays with the winner. */
+  internal fun dispose() { coverJob?.cancel() }
+
+  /** The registry is told after the lock: it never takes this entry's lock, so the order is one way. */
   private fun fold(event: OutgoingEvent) {
-    synchronized(lock) {
+    val moved = synchronized(lock) {
       state = outgoingNext(state, event)
       // Release first: a collector of the phase sees `ready` with local and cover already cleared.
       if (state.phase == OutgoingPhase.Ready) release()
       phaseState.value = state.phase
       val url = state.inputs.remote
-      if (url != null && state.inputs.remoteResult == null && (fetchedUrl != url || fetch?.isActive != true)) startFetch(url)
+      if (kind == Kind.IMAGE && url != null && state.inputs.remoteResult == null && (fetchedUrl != url || inFlight == 0L)) startFetch(url)
       scheduleReask()
+      val holds = state.phase != OutgoingPhase.Ready || (url != null && state.inputs.remoteResult == null)
+      (holds != retained).also { retained = holds }
     }
+    if (moved) runtime.track(this)
   }
 
   private fun release() {
@@ -176,33 +195,43 @@ internal class OutgoingEntry(
     runCatching { store?.release(key) }
   }
 
+  /** Starts the attempt that owns the answer for [url]; called under [lock]. Videos have no remote fetch (a cover only), as on Swift. */
   private fun startFetch(url: String) {
     fetch?.cancel()
+    reask?.cancel()
+    reask = null
     fetchedUrl = url
+    val attempt = ++generation
+    inFlight = attempt
     fetch = runtime.scope.launch {
       val result = try {
-        runtime.slots.withPermit { runtime.remote.fetch(url) { progress -> report(url, RemoteResult.Fetching(progress)) } }
+        runtime.slots.withPermit { runtime.remote.fetch(url) { progress -> report(attempt, url, RemoteResult.Fetching(progress)) } }
       } catch (error: CancellationException) {
         throw error
       } catch (error: Exception) {
         RemoteResult.Failed(null, error.message ?: error.toString())
       }
-      report(url, result)
+      report(attempt, url, result)
     }
   }
 
-  private fun report(url: String, result: RemoteResult) {
-    synchronized(lock) { if (state.inputs.remote != url) return }
-    fold(OutgoingEvent.RemoteResult(result))
+  /** The check and the fold are one step under the lock: a cancelled attempt that still returns changes nothing. */
+  private fun report(attempt: Long, url: String, result: RemoteResult) {
+    synchronized(lock) {
+      if (generation != attempt || state.inputs.remote != url) return
+      if (result !is RemoteResult.Fetching) inFlight = 0L
+      fold(OutgoingEvent.RemoteResult(result))
+    }
   }
 
   private fun scheduleReask() {
-    if (onScreen == 0 || reask?.isActive == true) return
+    if (kind != Kind.IMAGE || onScreen == 0 || reask?.isActive == true) return
     val after = outgoingView(state).reaskAfterMs ?: return
     val url = state.inputs.remote ?: return
+    val attempt = generation
     reask = runtime.scope.launch {
       runtime.clock.sleep(after.toLong())
-      synchronized(lock) { if (state.inputs.remote == url && onScreen > 0 && fetch?.isActive != true) startFetch(url) }
+      synchronized(lock) { if (generation == attempt && state.inputs.remote == url && onScreen > 0 && inFlight == 0L) startFetch(url) }
     }
   }
 }
@@ -214,14 +243,16 @@ internal class OutgoingEntry(
  */
 class OutgoingMedia internal constructor(private val entry: OutgoingEntry) {
   constructor(key: String, kind: Kind = Kind.IMAGE, local: File? = null, blurHash: String? = null) :
-    this(Outgoing.runtime.item(key, local) { OutgoingEntry(key, kind, local, blurHash, Outgoing.runtime) })
+    this(Outgoing.runtime.let { runtime -> runtime.item(key, local, blurHash) { OutgoingEntry(key, kind, local, blurHash, runtime) } })
 
   /** The app's own rule for opening; the default is `ready` only. */
   @Volatile var openable: ((OutgoingPhase) -> Boolean)? = null
 
   val key: String get() = entry.key
   val kind: Kind get() = entry.kind
+  /** The first blur hash declared for the key. */
   val blurHash: String? get() = entry.blurHash
+  internal val blurHashes: StateFlow<String?> get() = entry.blurHashes
 
   /** The original kept by the library under the key until `ready`, or the declared file when no store is open; `null` from `ready` on. */
   val local: File? get() = entry.local
@@ -234,7 +265,7 @@ class OutgoingMedia internal constructor(private val entry: OutgoingEntry) {
   internal val cover: StateFlow<ImageBitmap?> get() = entry.cover
 
   /** A local that arrived after the item was declared: adopted (custody as at creation), the core is told. Does nothing when the item has one. */
-  internal fun declareLocal(file: File?) = entry.touch(file)
+  internal fun declareLocal(file: File?, blurHash: String? = null) = entry.touch(file, blurHash)
 
   /** The phase, observable outside any view. */
   val phase: OutgoingPhase get() = entry.phase
@@ -275,7 +306,7 @@ private fun Kind.toOutgoing(): OutgoingKind = when (this) {
 fun rememberOutgoingMedia(key: String, kind: Kind = Kind.IMAGE, local: File? = null, blurHash: String? = null, remote: String? = null, upload: OutgoingUpload? = null): OutgoingMedia {
   val item = remember(key) { OutgoingMedia(key, kind, local, blurHash) }
   SideEffect {
-    if (local != null) item.declareLocal(local)
+    if (local != null || blurHash != null) item.declareLocal(local, blurHash)
     if (upload != null) item.forward(upload)
     if (remote != null) item.remote = remote
   }

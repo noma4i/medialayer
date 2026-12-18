@@ -340,4 +340,88 @@ class OutgoingMediaTest {
     waitFor { remote.requestCount(url) == 2 }
     item.onScreen(false)
   }
+
+  private val scopeChildren get() = Outgoing.runtime.scope.coroutineContext[kotlinx.coroutines.Job]!!.children
+
+  @Test
+  fun inv_outgoing_17_audit_a_live_handle_keeps_its_identity_past_512_other_keys() {
+    val first = declare("a17", local = null)
+    remote.answer("https://cdn/a17.png", RemoteResult.Complete)
+    first.remote = "https://cdn/a17.png"
+    waitFor { first.phase == OutgoingPhase.Ready }
+    val others = (0 until 520).map { declare("other$it", local = null) }
+    others.forEachIndexed { index, item -> remote.answer("https://cdn/o$index.png", RemoteResult.Complete); item.remote = "https://cdn/o$index.png" }
+    waitFor { others.all { it.phase == OutgoingPhase.Ready } }
+    assertEquals(OutgoingPhase.Ready, Media.outgoing("a17")?.phase)
+    assertTrue(first.phases === declare("a17", local = null).phases)
+    // A busy item is never evicted: 512 ready ones after it change nothing.
+    val busy = declare("b17", local = null)
+    remote.hold("https://cdn/b17.png")
+    busy.remote = "https://cdn/b17.png"
+    (0 until 520).forEach { declare("more$it", local = null).also { item -> remote.answer("https://cdn/m$it.png", RemoteResult.Complete); item.remote = "https://cdn/m$it.png" } }
+    assertTrue(busy.phases === declare("b17", local = null).phases)
+    remote.complete("https://cdn/b17.png")
+    waitFor { busy.phase == OutgoingPhase.Ready }
+  }
+
+  @Test
+  fun inv_outgoing_07_audit_a_cancelled_attempt_that_returns_late_changes_nothing() {
+    val attempts = java.util.concurrent.atomic.AtomicInteger()
+    val first = CompletableDeferred<Unit>()
+    val third = CompletableDeferred<Unit>()
+    Outgoing.install({ _, _ ->
+      when (attempts.incrementAndGet()) {
+        1 -> { kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { first.await() }; RemoteResult.Complete }
+        2 -> kotlinx.coroutines.awaitCancellation()
+        3 -> { third.await(); RemoteResult.Failed(500u, "boom") }
+        else -> RemoteResult.Complete
+      }
+    }, clock, store)
+    val item = declare("m07", local = null)
+    item.remote = "https://cdn/a07.png"
+    waitFor { attempts.get() == 1 }
+    item.remote = "https://cdn/b07.png"
+    waitFor { attempts.get() == 2 }
+    item.remote = "https://cdn/a07.png"
+    waitFor { attempts.get() == 3 }
+    first.complete(Unit)
+    // The cancelled first attempt is a child until it has reported, so one child left = its result was dropped or taken.
+    waitFor { scopeChildren.count() == 1 }
+    assertTrue(item.phase is OutgoingPhase.FetchingRemote)
+    third.complete(Unit)
+    waitFor { item.phase is OutgoingPhase.Failed }
+    item.retry()
+    waitFor { item.phase == OutgoingPhase.Ready }
+    assertEquals(4, attempts.get())
+  }
+
+  @Test
+  fun inv_outgoing_19_audit_the_first_blur_hash_is_kept_and_a_late_one_is_seen_on_the_same_key() {
+    val first = declare("m19a", local = null, blurHash = null)
+    assertEquals(null, first.blurHash)
+    declare("m19a", local = null, blurHash = "LEHV6nWB2yk8pyo0adR*.7kCMdnj")
+    declare("m19a", local = null, blurHash = "L00000fQfQfQfQfQfQfQfQfQfQfQ")
+    assertEquals("LEHV6nWB2yk8pyo0adR*.7kCMdnj", first.blurHash)
+    val declared = androidx.compose.runtime.mutableStateOf<String?>(null)
+    lateinit var composed: OutgoingMedia
+    rule.setContent { composed = rememberOutgoingMedia("m19b", blurHash = declared.value) }
+    assertEquals(null, composed.blurHash)
+    declared.value = "LEHV6nWB2yk8pyo0adR*.7kCMdnj"
+    rule.waitForIdle()
+    assertEquals("LEHV6nWB2yk8pyo0adR*.7kCMdnj", composed.blurHash)
+    declared.value = "L00000fQfQfQfQfQfQfQfQfQfQfQ"
+    rule.waitForIdle()
+    assertEquals("LEHV6nWB2yk8pyo0adR*.7kCMdnj", composed.blurHash)
+  }
+
+  @Test
+  fun inv_outgoing_12_audit_a_video_remote_is_never_fetched_as_a_picture() {
+    val video = OutgoingMedia("m12v", Kind.VIDEO, null, null)
+    remote.hold("https://cdn/m12v.mp4")
+    video.remote = "https://cdn/m12v.mp4"
+    // A held fetch would stay a child of the scope: none is started for a video.
+    assertEquals(0, scopeChildren.count())
+    assertEquals(0, remote.requestCount("https://cdn/m12v.mp4"))
+    assertFalse(video.phase == OutgoingPhase.Ready)
+  }
 }
