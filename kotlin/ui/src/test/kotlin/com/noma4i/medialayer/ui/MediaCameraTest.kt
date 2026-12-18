@@ -1597,4 +1597,40 @@ class MediaCameraTest {
     val normal = base.copy(captureAspect = null, fps = 30u)
     assertEquals(pickFormat(candidates, normal), pickFormat(candidates, widest))
   }
+
+  private val recorderDefaults = listOf(
+    RecorderOffer(androidx.camera.video.Quality.SD, PixelSize(640u, 480u)),
+    RecorderOffer(androidx.camera.video.Quality.HD, PixelSize(1280u, 720u)),
+    RecorderOffer(androidx.camera.video.Quality.FHD, PixelSize(1920u, 1080u)),
+  )
+
+  private fun recorderPick(streams: List<PixelSize>, aspect: CaptureAspect?, frame: PixelSize = PixelSize(960u, 1280u)): RecorderOffer {
+    val profile = captureProfile(CaptureKind.CIRCLE).copy(captureAspect = aspect, videoSize = frame, fps = 30u)
+    return pickRecorder(recorderDefaults, streams, emptyList(), listOf(FpsRange(15u, 30u)), profile)!!.first
+  }
+
+  @Test
+  fun inv_capture_100_recorder_aspect() {
+    val hd = androidx.camera.video.Quality.HD
+    val fhd = androidx.camera.video.Quality.FHD
+    val streams = listOf(PixelSize(640u, 480u), PixelSize(960u, 720u), PixelSize(1280u, 960u), PixelSize(1440u, 1080u), PixelSize(1440u, 1088u))
+    for (frame in listOf(PixelSize(960u, 1280u), PixelSize(768u, 1024u))) {
+      val picked = recorderPick(streams, CaptureAspect.FOUR_THREE, frame)
+      assertEquals(fhd, picked.quality)
+      assertEquals(PixelSize(1440u, 1088u), picked.size)
+      assertEquals(CaptureAspect.FOUR_THREE, picked.aspect)
+    }
+    val noFhd = streams.filter { it.height < 1000u }
+    val smaller = recorderPick(noFhd, CaptureAspect.FOUR_THREE, PixelSize(768u, 1024u))
+    assertEquals(hd, smaller.quality)
+    assertEquals(PixelSize(960u, 720u), smaller.size)
+
+    val wide = listOf(PixelSize(1280u, 720u), PixelSize(1920u, 1080u))
+    val absent = recorderPick(wide, CaptureAspect.FOUR_THREE)
+    assertNull(absent.aspect)
+    assertEquals(recorderDefaults.map { it.size }, recorderOffers(recorderDefaults, wide, CaptureAspect.FOUR_THREE, PixelSize(960u, 1280u)).map { it.size })
+
+    assertEquals(recorderDefaults.map { it.size }, recorderOffers(recorderDefaults, streams, null, PixelSize(960u, 1280u)).map { it.size })
+    assertNull(recorderPick(streams, null).aspect)
+  }
 }

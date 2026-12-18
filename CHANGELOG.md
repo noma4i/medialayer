@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Android video recording uses higher resolutions when available for the requested aspect ratio.
+
 ## 3.69.0 - 2026-12-18
 
 ### Added

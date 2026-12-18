@@ -12,6 +12,7 @@ import android.hardware.camera2.CameraCharacteristics
 import android.view.animation.LinearInterpolator
 import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+import androidx.camera.core.AspectRatio
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
@@ -43,11 +44,13 @@ import androidx.lifecycle.Observer
 import com.noma4i.medialayer.CameraFacts
 import com.noma4i.medialayer.CameraLens
 import com.noma4i.medialayer.CameraRefusal
+import com.noma4i.medialayer.CaptureAspect
 import com.noma4i.medialayer.CaptureEvent
 import com.noma4i.medialayer.CaptureMode
 import com.noma4i.medialayer.CaptureProfile
 import com.noma4i.medialayer.PhotoFlash
 import com.noma4i.medialayer.FaultKind
+import com.noma4i.medialayer.FormatChoice
 import com.noma4i.medialayer.FpsRange
 import com.noma4i.medialayer.PixelSize
 import com.noma4i.medialayer.PreviewPoint
@@ -96,6 +99,61 @@ internal enum class PlanRefusal(val step: String) {
   NO_FORMAT("no format of the profile fits the sizes of the camera")
 }
 
+/** One Recorder quality with the video size it records at. */
+internal class RecorderOffer(val quality: Quality, val size: PixelSize, val aspect: CaptureAspect? = null)
+
+private const val ASPECT_TOLERANCE = 0.02
+
+/** The long to short ratio an explicit aspect asks for; `null` for automatic, widest and no aspect. */
+internal fun CaptureAspect?.explicitRatio(): Double? = when (this) {
+  CaptureAspect.FOUR_THREE -> 4.0 / 3
+  CaptureAspect.SIXTEEN_NINE -> 16.0 / 9
+  else -> null
+}
+
+private fun PixelSize.ratio(): Double = maxOf(width, height).toDouble() / minOf(width, height).toDouble()
+
+private fun PixelSize.area(): Long = width.toLong() * height.toLong()
+
+private fun PixelSize.holds(target: Double): Boolean = width > 0u && height > 0u && kotlin.math.abs(ratio() - target) / target < ASPECT_TOLERANCE
+
+private fun PixelSize.covers(frame: PixelSize): Boolean =
+  minOf(width, height) >= minOf(frame.width, frame.height) && maxOf(width, height) >= maxOf(frame.width, frame.height)
+
+/** The quality class of a stream by its short side, the CameraX table of the Recorder; `null` between the classes. */
+private fun qualityOfHeight(height: UInt): Quality? = when (height.toInt()) {
+  in 241..719 -> Quality.SD
+  in 720..1079 -> Quality.HD
+  in 1080..1439 -> Quality.FHD
+  in 2160..4319 -> Quality.UHD
+  else -> null
+}
+
+/**
+ * The sizes the Recorder records at for an explicit aspect. Each supported quality takes, among the private streams of its class that hold the requested ratio,
+ * the one nearest in area to its default size, as CameraX does, and carries that ratio. Where matches exist only they are offered, those that cover [frame] first
+ * when any does. No explicit aspect, or no match at all, keeps the defaults without an aspect: the Recorder is never told a ratio the camera lacks.
+ */
+internal fun recorderOffers(defaults: List<RecorderOffer>, streams: List<PixelSize>, aspect: CaptureAspect?, frame: PixelSize?): List<RecorderOffer> {
+  val target = aspect.explicitRatio() ?: return defaults
+  val matched = defaults.mapNotNull { offer ->
+    streams.filter { it.holds(target) && qualityOfHeight(minOf(it.width, it.height)) == offer.quality }
+      .minByOrNull { kotlin.math.abs(it.area() - offer.size.area()) }?.let { RecorderOffer(offer.quality, it, aspect) }
+  }
+  if (matched.isEmpty()) return defaults
+  return frame?.let { wanted -> matched.filter { it.size.covers(wanted) }.ifEmpty { null } } ?: matched
+}
+
+/** The explicit aspect of a video-only take, the only case that reads the private streams; automatic, widest, photo and the dual binding keep the defaults. */
+internal fun CaptureProfile.explicitVideoAspect(): CaptureAspect? = captureAspect?.takeIf { it.explicitRatio() != null && !bindPlan().photo }
+
+/** The one format of the profile among the Recorder offers, with the offer it came from. */
+internal fun pickRecorder(defaults: List<RecorderOffer>, streams: List<PixelSize>, jpeg: List<PixelSize>, rates: List<FpsRange>, profile: CaptureProfile): Pair<RecorderOffer, FormatChoice>? {
+  val offers = recorderOffers(defaults, streams, profile.explicitVideoAspect(), profile.videoSize)
+  val choice = pickFormat(formatCandidates(offers.map { it.size }, jpeg, rates), profile) ?: return null
+  return offers[choice.index.toInt()] to choice
+}
+
 /** What the camera offered when the plan was refused. */
 internal class PlanFacts(val cameraId: String, val supported: List<String>)
 
@@ -138,7 +196,7 @@ internal class ZoomFrames(private val from: Float, private val to: Float) {
  */
 @androidx.annotation.OptIn(markerClass = [ExperimentalCamera2Interop::class])
 internal class CameraXBackend(private val context: Context) : CaptureBackend {
-  private class Plan(val quality: Quality, val photoSize: PixelSize?, val frameRate: FpsRange)
+  private class Plan(val quality: Quality, val photoSize: PixelSize?, val frameRate: FpsRange, val aspect: CaptureAspect? = null)
 
   private val main = ContextCompat.getMainExecutor(context)
   private val calculations = java.util.concurrent.Executors.newSingleThreadExecutor()
@@ -260,7 +318,9 @@ internal class CameraXBackend(private val context: Context) : CaptureBackend {
     }
     if (outputs.video) {
       val quality = ready?.quality ?: Quality.HD
-      val builder = VideoCapture.Builder(Recorder.Builder().setQualitySelector(QualitySelector.from(quality, FallbackStrategy.lowerQualityOrHigherThan(quality))).build())
+      val recorder = Recorder.Builder().setQualitySelector(QualitySelector.from(quality, FallbackStrategy.lowerQualityOrHigherThan(quality)))
+      ready?.aspect?.let { recorder.setAspectRatio(if (it == CaptureAspect.FOUR_THREE) AspectRatio.RATIO_4_3 else AspectRatio.RATIO_16_9) }
+      val builder = VideoCapture.Builder(recorder.build())
         .setMirrorMode(profile.videoMirrorMode())
       ready?.let { builder.setTargetFrameRate(android.util.Range(it.frameRate.low.toInt(), it.frameRate.high.toInt())) }
       val offered = if (Recorder.getVideoCapabilities(provider.getCameraInfo(selector)).isStabilizationSupported) listOf(VideoStabilization.STANDARD, VideoStabilization.CINEMATIC) else emptyList()
@@ -557,11 +617,12 @@ internal class CameraXBackend(private val context: Context) : CaptureBackend {
     val jpeg = map.getOutputSizes(ImageFormat.JPEG).orEmpty().map { PixelSize(it.width.toUInt(), it.height.toUInt()) }
     val rates = camera2.getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES).orEmpty().map { FpsRange(it.lower.toUInt(), it.upper.toUInt()) }
     val supported = Recorder.getVideoCapabilities(info).getSupportedQualities(DynamicRange.SDR)
-    val formats = QUALITIES.filter { it in supported }.mapNotNull { quality ->
-      QualitySelector.getResolution(info, quality)?.let { quality to PixelSize(it.width.toUInt(), it.height.toUInt()) }
+    val defaults = QUALITIES.filter { it in supported }.mapNotNull { quality ->
+      QualitySelector.getResolution(info, quality)?.let { RecorderOffer(quality, PixelSize(it.width.toUInt(), it.height.toUInt())) }
     }
-    val choice = pickFormat(formatCandidates(formats.map { it.second }, jpeg, rates), profile) ?: return Result.failure(PlanRefused(PlanRefusal.NO_FORMAT, PlanFacts(id, supported.map { it.toString() })))
-    return Result.success(Plan(formats[choice.index.toInt()].first, choice.photoSize, choice.frameRate))
+    val streams = if (profile.explicitVideoAspect() == null) emptyList() else map.getOutputSizes(android.graphics.SurfaceTexture::class.java).orEmpty().map { PixelSize(it.width.toUInt(), it.height.toUInt()) }
+    val (chosen, choice) = pickRecorder(defaults, streams, jpeg, rates, profile) ?: return Result.failure(PlanRefused(PlanRefusal.NO_FORMAT, PlanFacts(id, supported.map { it.toString() })))
+    return Result.success(Plan(chosen.quality, choice.photoSize, choice.frameRate, chosen.aspect))
   }
 
   private fun aspect(size: PixelSize): AspectRatioStrategy {
@@ -572,7 +633,11 @@ internal class CameraXBackend(private val context: Context) : CaptureBackend {
 
   private fun previewSelector(plan: Plan?, profile: CaptureProfile): ResolutionSelector {
     val builder = ResolutionSelector.Builder()
-    (plan?.photoSize ?: profile.videoSize)?.let { builder.setAspectRatioStrategy(aspect(it)) }
+    when (plan?.aspect) {
+      CaptureAspect.FOUR_THREE -> builder.setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+      CaptureAspect.SIXTEEN_NINE -> builder.setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
+      else -> (plan?.photoSize ?: profile.videoSize)?.let { builder.setAspectRatioStrategy(aspect(it)) }
+    }
     return builder.build()
   }
 
@@ -607,7 +672,6 @@ internal class CameraXBackend(private val context: Context) : CaptureBackend {
 
   private companion object {
     const val AE_MODE_ON_AUTO_FLASH_REDEYE = 4
-    const val ASPECT_TOLERANCE = 0.02
     val QUALITIES = listOf(Quality.SD, Quality.HD, Quality.FHD, Quality.UHD)
   }
 }
