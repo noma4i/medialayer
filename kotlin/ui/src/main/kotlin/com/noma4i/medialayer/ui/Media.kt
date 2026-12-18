@@ -35,22 +35,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.launch
 
 object Media {
   suspend fun retry(source: MediaSource) {
     val media = ProcessMediaEnvironment.current?.media ?: throw MediaException.Closed()
     media.retry(normalizeItem(source.toItem()))
   }
-  private val failureEvents = MutableSharedFlow<NativeFailure>(extraBufferCapacity = 64)
-  private val failureQueue = Channel<NativeFailure>(Channel.UNLIMITED)
-  private val failureScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+  private val failureEvents = MutableSharedFlow<NativeFailure>(extraBufferCapacity = Int.MAX_VALUE)
   val failures = failureEvents.asSharedFlow()
-  init { failureScope.launch { for (failure in failureQueue) failureEvents.emit(failure) } }
   private var acceptedMute by mutableStateOf(false)
   private data class MuteChange(val value: Boolean?, val link: AudioLink?, val layer: MediaLayer?)
   private val muteChanges = ArrayDeque<MuteChange>()
@@ -103,7 +95,7 @@ object Media {
   }
 
   internal fun recordNativeFailure(failure: NativeFailure) {
-    if (failureEvents.subscriptionCount.value > 0) failureQueue.trySend(failure)
+    failureEvents.tryEmit(failure)
     recordFailure(MediaException.Unexpected(failure.message))
   }
 

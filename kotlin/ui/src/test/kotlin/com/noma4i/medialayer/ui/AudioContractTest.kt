@@ -34,6 +34,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -256,6 +257,47 @@ class AudioContractTest {
       NativeFailure(FailureSource.FOCUS, "java.lang.SecurityException", 0L, "focus denied"),
       NativeFailure(FailureSource.SPEAKER, "java.lang.IllegalStateException", 0L, "no communication device")
     ), withTimeout(5_000) { failures.await() })
+  }
+
+  @Test
+  fun inv_failures_05_late_subscriber_does_not_receive_the_slow_collectors_backlog() = runBlocking {
+    fun failure(code: Long) = NativeFailure(FailureSource.FOCUS, "audit", code, "fixture")
+    val first = CopyOnWriteArrayList<Long>()
+    val second = CopyOnWriteArrayList<Long>()
+    val inFirstCallback = CompletableDeferred<Unit>()
+    val hold = CompletableDeferred<Unit>()
+    val firstDone = CompletableDeferred<Unit>()
+    val secondDone = CompletableDeferred<Unit>()
+    val firstJob = launch(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
+      Media.failures.collect { event ->
+        first.add(event.code)
+        if (event.code == 0L) { inFirstCallback.complete(Unit); hold.await() }
+        if (event.code == 513L) firstDone.complete(Unit)
+      }
+    }
+    var secondJob: Job? = null
+    try {
+      Media.recordNativeFailure(failure(0))
+      withTimeout(5_000) { inFirstCallback.await() }
+      for (code in 1L..512L) Media.recordNativeFailure(failure(code))
+      secondJob = launch(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
+        Media.failures.collect { event ->
+          second.add(event.code)
+          if (event.code == 513L) secondDone.complete(Unit)
+        }
+      }
+      Media.recordNativeFailure(failure(513))
+      hold.complete(Unit)
+      withTimeout(5_000) { firstDone.await(); secondDone.await() }
+
+      assertEquals((0L..513L).toList(), first.toList())
+      assertEquals(listOf(513L), second.toList())
+    } finally {
+      hold.complete(Unit)
+      firstJob.cancel()
+      secondJob?.cancel()
+      Media.failure = null
+    }
   }
 
   @Test
