@@ -208,7 +208,20 @@ for path in production:
             findings.append(f"Z5 {rel(path)}:{number} temporary or print code in production")
 
 # Z6 repeating timers and sleeps in the wrappers (INV-IDLE-05): each one needs an allowlist entry `periodic <path> <count>` with its period and owner.
-PERIODIC = {".swift": re.compile(r"addPeriodicTimeObserver|scheduledTimer|Timer\.publish|Task\.sleep"), ".kt": re.compile(r"postDelayed|(?<![.\w])delay\(|scheduleAtFixedRate|fixedRateTimer")}
+PERIODIC = {
+    ".swift": re.compile(r"addPeriodicTimeObserver|scheduledTimer|Timer\.publish|Task\.sleep|\basyncAfter\(|\.sleep\(until:"),
+    ".kt": re.compile(r"postDelayed|\.postAtTime\(|(?<![.\w])delay\(|kotlinx\.coroutines\.delay\(|scheduleAtFixedRate|fixedRateTimer"),
+}
+# Fixtures: both delay forms, asyncAfter and clock.sleep(until:) match; an import, a delegated clock.sleep(5) and a function named delay do not.
+for suffix, text, expected in [
+    (".kt", "kotlinx.coroutines.delay(5)\ndelay(5)", 2),
+    (".kt", "import kotlinx.coroutines.delay\nruntime.clock.sleep(5)", 0),
+    (".kt", "main.postAtTime(timer, 5)", 1),
+    (".swift", "try? await clock.sleep(until: start)\nqueue.asyncAfter(deadline: now)", 2),
+    (".swift", "try await clock.sleep(milliseconds: 5)\nstatic func delay(source: S)", 0),
+]:
+    if len(PERIODIC[suffix].findall(text)) != expected:
+        findings.append(f"Z6 fixture check failed for {suffix}: {text!r} must match {expected} call(s)")
 wrapper_roots = [root / "MediaLayer" / "Sources", root / "kotlin" / "src" / "main", root / "kotlin" / "ui" / "src" / "main"]
 periodic = {}
 wrapper_texts = {}
@@ -228,6 +241,48 @@ for key in allowed:
     parts = key.split()
     if parts[0] == "periodic" and parts[1] not in periodic:
         findings.append(f"Z6 the allowlist grants {parts[2]} timers to {parts[1]} but it has none: remove the entry")
+
+# Z11 a native free function never repeats across files: same name and identical normalized body of 40+ characters in production Swift and Kotlin.
+FREE_FUNCTION = {
+    ".swift": re.compile(r"^(?:(?:private|fileprivate|internal|public)\s+)?func\s+(\w+)", re.M),
+    ".kt": re.compile(r"^(?:(?:private|internal|public|inline|suspend)\s+)*fun\s+(?:<[^>]*>\s*)?(?:[\w.<>?]+\.)?(\w+)\s*\(", re.M),
+}
+GENERATED = {"medialayer.swift", "medialayer.kt"}
+
+
+def free_function_bodies(suffix, text):
+    found = []
+    for match in FREE_FUNCTION[suffix].finditer(text):
+        brace = text.find("{", match.end())
+        line_end = text.find("\n", match.end())
+        if brace < 0 or (suffix == ".kt" and 0 <= line_end < brace and "=" in text[match.end(): line_end]):
+            end = text.find("\n\n", match.end())
+            body = text[match.end(): end if end >= 0 else len(text)]
+        else:
+            body = text[match.end(): block_end(text, brace)]
+        found.append((match.group(1), re.sub(r"\s+", "", body)))
+    return found
+
+
+def duplicate_functions(sources):
+    seen = defaultdict(set)
+    for place, suffix, text in sources:
+        for name, body in free_function_bodies(suffix, text):
+            if len(body) >= 40:
+                seen[(name, body)].add(place)
+    return {key[0]: sorted(places) for key, places in seen.items() if len(places) > 1}
+
+
+FIXTURE_A = "private fun onWhite(a: Int): Int {\n  val b = a + 1\n  val d = b * 2 + a - 3 + b\n  return d * d + b - a + 17 * b\n}\n"
+FIXTURE_B = "private fun onWhite(a: Int): Int {\n  val c = a - 1\n  val e = c * 5 + a + 3 + c + c\n  return e * e - c + a - 19 * c\n}\n"
+FIXTURE_S = "func clamp(_ v: Int) -> Int {\n  let low = max(0, min(v, 100)) + 1000\n  return low * low + max(v, 7) - min(v, 3)\n}\n"
+if (duplicate_functions([("A.kt", ".kt", FIXTURE_A), ("B.kt", ".kt", FIXTURE_A)]) != {"onWhite": ["A.kt", "B.kt"]}
+        or duplicate_functions([("A.kt", ".kt", FIXTURE_A), ("B.kt", ".kt", FIXTURE_B)])
+        or duplicate_functions([("A.swift", ".swift", FIXTURE_S), ("B.swift", ".swift", FIXTURE_S)]) != {"clamp": ["A.swift", "B.swift"]}):
+    findings.append("Z11 fixture check failed: identical free functions must match, distinct bodies must not")
+native_sources = [(str(path.relative_to(root)), path.suffix, text) for path, text in wrapper_texts.items() if path.name not in GENERATED]
+for name, places in sorted(duplicate_functions(native_sources).items()):
+    findings.append(f"Z11 free function {name} has the same body in {len(places)} files: {', '.join(places)}")
 
 # Z7 the playback readahead belongs to the core: no buffer length in the wrappers, no second buffer policy in config.
 DEAD_BUFFER_NAMES = ["warmBuffer", "coldBuffer", "buffer_seconds", "low_buffer_seconds", "bufferSeconds"]
