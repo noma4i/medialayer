@@ -66,8 +66,16 @@ final class OutgoingEntry {
 
   private func startCover(_ url: URL) {
     coverTask?.cancel()
+    let admit: DecodeAdmit
+    if let layer = Media.current as? MediaLayer { admit = layer.decodeAdmit } else { admit = { _ in {} } }
     coverTask = Task { [weak self] in
-      let image = await Task.detached(priority: .userInitiated) { Self.decodeCover(url) }.value
+      var image: CGImage?
+      do {
+        image = try await MediaImageDecode.cgImage(maxSide: 1024, admit: admit) { CGImageSourceCreateWithURL(url as CFURL, nil) }
+      } catch {
+        guard !Task.isCancelled else { return }
+        if case MediaError.Overloaded = error { Media.recordFailure(error) }
+      }
       guard !Task.isCancelled else { return }
       self?.coverImage = image
     }
@@ -75,17 +83,6 @@ final class OutgoingEntry {
 
   /// Waits until the cover of the local is decoded (at once without a local).
   func awaitCover() async { await coverTask?.value }
-
-  nonisolated private static func decodeCover(_ url: URL) -> CGImage? {
-    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-    let options: [CFString: Any] = [
-      kCGImageSourceCreateThumbnailFromImageAlways: true,
-      kCGImageSourceCreateThumbnailWithTransform: true,
-      kCGImageSourceShouldCacheImmediately: true,
-      kCGImageSourceThumbnailMaxPixelSize: 1024,
-    ]
-    return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-  }
 
   func apply(_ event: OutgoingEvent) {
     let before = state.phase

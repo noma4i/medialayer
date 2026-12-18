@@ -25,16 +25,23 @@ struct LayerOutgoingRemote: OutgoingRemote {
     guard let places = places() else { return .failed(status: nil, detail: "the media layer is not open") }
     do {
       let fetched = try await places.fetchImage(url: url, headers: headers)
-      return Self.decodes(fetched.bytes) ? .complete : .failed(status: nil, detail: "the picture does not decode")
+      let admit: DecodeAdmit
+      if let layer = places as? MediaLayer { admit = layer.decodeAdmit } else { admit = { _ in {} } }
+      return try await Self.decodes(fetched.bytes, admit: admit) ? .complete : .failed(status: nil, detail: "the picture does not decode")
     } catch {
+      if case MediaError.Overloaded = error, !Task.isCancelled { await MainActor.run { Media.recordFailure(error) } }
       return Self.result(of: error)
     }
   }
 
-  static func decodes(_ bytes: Data) -> Bool {
-    guard let source = CGImageSourceCreateWithData(bytes as CFData, nil), CGImageSourceGetCount(source) > 0 else { return false }
-    let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 32]
-    return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) != nil
+  /// Whether the bytes decode at 32 pixels; the raster is admitted by the memory budget, a refusal is thrown.
+  static func decodes(_ bytes: Data, admit: @escaping DecodeAdmit) async throws -> Bool {
+    do {
+      _ = try await MediaImageDecode.cgImage(maxSide: 32, admit: admit) { CGImageSourceCreateWithData(bytes as CFData, nil) }
+      return true
+    } catch MediaError.Fetch(_) {
+      return false
+    }
   }
 
   /// A 404, 202 or 425 from the origin means the server is still working on the copy.

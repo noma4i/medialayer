@@ -447,6 +447,57 @@ extension GlobalMedia {
     }
 
     @Test
+    func inv_memory_14_outgoing_decode_budget() async throws {
+      let rig = Rig()
+      let suite = UUID().uuidString
+      let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      let media = try await MediaLayer.open(fetcher: URLSessionFetcher(), settings: UserDefaultsSettings(defaults: UserDefaults(suiteName: suite)!), directory: directory)
+      Media.current = media
+      ProcessMediaContext.shared.install(MediaContext(places: media))
+      defer {
+        ProcessMediaContext.shared.reset()
+        Media.current = nil
+        Media.clearFailure()
+        media.close()
+        rig.finish()
+        UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: directory)
+      }
+      func overloaded() -> Bool { if case .Overloaded = Media.failure { true } else { false } }
+      func refused(_ result: RemoteResult) -> Bool { if case .failed = result { true } else { false } }
+      let source = try Data(contentsOf: rig.local)
+      let remote = LayerOutgoingRemote(places: { media })
+      let original = try await media.limits()
+      var tight = original
+      tight.memoryBudget = 1
+      try await media.setLimits(limits: tight)
+
+      await #expect(throws: MediaError.self) { try await media.reserveDecode(bytes: 4096) }
+      #expect(try await media.fetchImage(url: rig.local.absoluteString, headers: [:]).bytes == source)
+
+      Media.clearFailure()
+      _ = OutgoingMedia(key: "m14-cover-refused", kind: .image, local: rig.local)
+      await OutgoingRuntime.shared.entry(for: "m14-cover-refused")?.awaitCover()
+      #expect(OutgoingRuntime.shared.entry(for: "m14-cover-refused")?.coverImage == nil)
+      #expect(overloaded())
+
+      Media.clearFailure()
+      #expect(refused(await remote.fetch(url: rig.local.absoluteString, headers: [:])))
+      #expect(overloaded())
+
+      try await media.setLimits(limits: original)
+      Media.clearFailure()
+      _ = OutgoingMedia(key: "m14-cover-restored", kind: .image, local: rig.local)
+      await OutgoingRuntime.shared.entry(for: "m14-cover-restored")?.awaitCover()
+      #expect(OutgoingRuntime.shared.entry(for: "m14-cover-restored")?.coverImage != nil)
+      guard case .complete = await remote.fetch(url: rig.local.absoluteString, headers: [:]) else {
+        Issue.record("the remote did not complete after the budget was restored")
+        return
+      }
+      #expect(Media.failure == nil)
+    }
+
+    @Test
     func the_public_testing_seam_drives_an_item_to_ready() async {
       let rig = Rig()
       defer { rig.finish() }

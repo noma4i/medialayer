@@ -50,11 +50,16 @@ public enum MediaImageDecode {
   }
 
   static func decode(maxSide: Int?, circle: Bool, admit: @escaping DecodeAdmit, makeSource: @escaping @Sendable () -> CGImageSource?) async throws -> PlatformImage {
+    platformImage(try await cgImage(maxSide: maxSide, circle: circle, admit: admit, makeSource: makeSource))
+  }
+
+  /// The upright image off the main thread, its raster admitted by `admit` before the decode and released after it.
+  static func cgImage(maxSide: Int?, circle: Bool = false, admit: @escaping DecodeAdmit, makeSource: @escaping @Sendable () -> CGImageSource?) async throws -> CGImage {
     let work = Task.detached { try await run(makeSource(), maxSide: maxSide, circle: circle, admit: admit) }
     return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
   }
 
-  private static func run(_ source: CGImageSource?, maxSide: Int?, circle: Bool, admit: DecodeAdmit) async throws -> PlatformImage {
+  private static func run(_ source: CGImageSource?, maxSide: Int?, circle: Bool, admit: DecodeAdmit) async throws -> CGImage {
     guard let source,
           let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
           let width = properties[kCGImagePropertyPixelWidth] as? Int,
@@ -75,8 +80,7 @@ public enum MediaImageDecode {
     ]
     guard let upright = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { throw MediaError.Fetch(detail: "the source is not an image") }
     try Task.checkCancellation()
-    let result = try circle ? roundSquare(upright, side: max(maxSide ?? 1, 1)) : upright
-    return platformImage(result)
+    return try circle ? roundSquare(upright, side: max(maxSide ?? 1, 1)) : upright
   }
 
   private static func roundSquare(_ image: CGImage, side: Int) throws -> CGImage {
