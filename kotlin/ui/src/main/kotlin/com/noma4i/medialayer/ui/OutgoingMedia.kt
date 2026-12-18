@@ -147,7 +147,7 @@ internal class OutgoingEntry(
   private fun startCover(file: File) {
     coverJob?.cancel()
     coverJob = runtime.scope.launch {
-      val admit = ProcessMediaEnvironment.current?.media?.let { runCatching { it.decodeAdmit() }.getOrNull() }
+      val admit = ProcessMediaEnvironment.current?.media?.viewDecodeAdmit()
       val decoded = runCatching { decodeImage(ImageInput { file.inputStream() }, COVER_SIDE, admit).asImageBitmap() }.getOrNull()
       synchronized(lock) { if (!released) coverState.value = decoded }
     }

@@ -509,4 +509,51 @@ class OutgoingMediaTest {
     assertEquals(0, remote.requestCount("https://cdn/m12v.mp4"))
     assertFalse(video.phase == OutgoingPhase.Ready)
   }
+
+  @Test
+  fun inv_memory_14_outgoing_decode_budget() {
+    val manager = context.getSystemService(android.app.ActivityManager::class.java)
+    shadowOf(manager).setMemoryInfo(android.app.ActivityManager.MemoryInfo().apply { totalMem = 8L shl 30; availMem = 4L shl 30 })
+    shadowOf(manager).setMemoryClass(256)
+    val owner = object : androidx.lifecycle.LifecycleOwner {
+      override val lifecycle = androidx.lifecycle.LifecycleRegistry.createUnsafe(this)
+    }
+    val media = openMediaLayer(context as android.app.Application, settings = SharedPreferencesSettings(context), lifecycle = owner.lifecycle) { com.noma4i.medialayer.MediaLayer.open(it) }.blocking()
+    val fetchUrl = android.net.Uri.fromFile(original).toString()
+    assertTrue(fetchUrl, fetchUrl.startsWith("file:///"))
+    val restored = runBlocking { media.limits() }
+    try {
+      ProcessMediaEnvironment.install(MediaEnvironment(media, null, loader, media.imageStats()))
+      runBlocking { media.setLimits(restored.copy(memoryBudget = 1uL)) }
+
+      val refused = runCatching { runBlocking { media.reserveDecode(4096uL) } }.exceptionOrNull()
+      assertTrue(refused.toString(), refused is com.noma4i.medialayer.MediaException.Overloaded)
+      assertTrue(runBlocking { media.fetchImage(fetchUrl, emptyMap()) }.bytes.contentEquals(pngBytes()))
+
+      Media.failure = null
+      val starved = declare("m14-starved")
+      runBlocking { starved.prepareCover() }
+      val coverFailure = Media.failure
+      Media.failure = null
+      val fetched = runBlocking { LayerOutgoingRemote.fetch(fetchUrl) {} }
+      val fetchFailure = Media.failure
+      assertEquals(null, starved.cover.value)
+      assertTrue(fetched.toString(), fetched is RemoteResult.Failed)
+      val seen = "cover decode failure: $coverFailure, fetch decode failure: $fetchFailure"
+      assertTrue(seen, coverFailure is com.noma4i.medialayer.MediaException.Overloaded && fetchFailure is com.noma4i.medialayer.MediaException.Overloaded)
+
+      runBlocking { media.setLimits(restored) }
+      Media.failure = null
+      val admitted = declare("m14-admitted")
+      runBlocking { admitted.prepareCover() }
+      assertTrue(admitted.cover.value != null)
+      assertEquals(RemoteResult.Complete, runBlocking { LayerOutgoingRemote.fetch(fetchUrl) {} })
+      assertEquals(null, Media.failure)
+    } finally {
+      runCatching { runBlocking { media.setLimits(restored) } }
+      Media.failure = null
+      ProcessMediaEnvironment.reset()
+      media.close()
+    }
+  }
 }

@@ -36,7 +36,7 @@ internal object LayerOutgoingRemote : OutgoingRemote {
     val environment = ProcessMediaEnvironment.current ?: return RemoteResult.NotReady
     return try {
       val fetched = environment.media.fetchImage(url, emptyMap())
-      decodeImage(ImageInput { ByteArrayInputStream(fetched.bytes) }, VERIFY_SIDE, environment.media.decodeAdmit()).recycle()
+      decodeImage(ImageInput { ByteArrayInputStream(fetched.bytes) }, VERIFY_SIDE, environment.media.viewDecodeAdmit()).recycle()
       RemoteResult.Complete
     } catch (error: CancellationException) {
       throw error
