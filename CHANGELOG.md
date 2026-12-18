@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- Seeking after cache removal uses the updated media length.
+- Clearing all media removes cached image tones.
+- Android outgoing items share state across list recycling and ignore superseded downloads.
+- Android outgoing images accept late BlurHash covers, and outgoing videos keep their covers.
 - Android video recording uses higher resolutions when available for the requested aspect ratio.
 
 ## 3.69.0 - 2026-12-18
