@@ -15,7 +15,7 @@ class CallbackClassLoaderTest {
   }
 
   @RunWith(MediaLayerTestRunner::class)
-  @Config(sdk = [33, 34])
+  @Config(sdk = [31, 33, 34])
   class SdkCalls {
     @Test
     fun initializeNativeCallbacks() {

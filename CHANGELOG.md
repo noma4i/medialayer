@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Android supports API level 31 and later.
+
 ## 3.69.1 - 2026-12-19
 
 ### Fixed
