@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.69.1 - 2026-12-19
 
 ### Fixed
 
