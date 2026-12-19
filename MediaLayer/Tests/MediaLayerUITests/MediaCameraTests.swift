@@ -1646,6 +1646,7 @@ struct MediaCameraTests {
     await ready(rig)
     rig.camera.focus(at: PreviewPoint(x: 0.25, y: 0.75), lock: true)
     await eventually("focus 1 reached the backend") { rig.backend.count("focus 1 lock=true") == 1 }
+    await eventually("focus 1 is published") { rig.camera.state.focus?.id == 1 }
     let first = try #require(rig.camera.state.focus)
     #expect((first.id, first.point.x, first.point.y, first.locked, first.done) == (1, 0.25, 0.75, true, false))
     rig.backend.finishFocus(0, ok: true)
@@ -1653,6 +1654,7 @@ struct MediaCameraTests {
 
     rig.camera.focus(at: PreviewPoint(x: 0.5, y: 0.5))
     await eventually("focus 2 reached the backend") { rig.backend.count("focus 2 lock=false") == 1 }
+    await eventually("focus 2 is published") { rig.camera.state.focus?.id == 2 }
     let second = try #require(rig.camera.state.focus)
     #expect((second.id, second.locked, second.done) == (2, false, false))
     rig.backend.finishFocus(0, ok: true)
@@ -1686,6 +1688,7 @@ struct MediaCameraTests {
     await ready(rig)
     rig.camera.focus(at: PreviewPoint(x: 0.25, y: 0.75), lock: true)
     await eventually("focus 1 reached the backend") { rig.backend.count("focus 1 lock=false") == 1 }
+    await eventually("focus 1 is published") { rig.camera.state.focus?.id == 1 }
     #expect(rig.camera.state.focus?.locked == false)
   }
 

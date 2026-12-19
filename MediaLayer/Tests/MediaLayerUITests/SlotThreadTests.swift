@@ -18,6 +18,49 @@ private final class ThreadCalls: @unchecked Sendable {
   func record(_ object: AnyObject) { lock.withLock { values.append(Call(object: object, onMain: Thread.isMainThread)) } }
 }
 
+private final class StageClock: @unchecked Sendable {
+  private let lock = NSLock()
+  private var entered: ContinuousClock.Instant?
+  private var returned: ContinuousClock.Instant?
+  private var registered: ContinuousClock.Instant?
+  private var maxMainDelay: Duration = .zero
+
+  func enter() { lock.withLock { if entered == nil { entered = .now } } }
+  func finish() { lock.withLock { if returned == nil { returned = .now } } }
+  func register() { lock.withLock { if registered == nil { registered = .now } } }
+  func delayed(_ delay: Duration) { lock.withLock { maxMainDelay = max(maxMainDelay, delay) } }
+
+  func report(from start: ContinuousClock.Instant) -> String {
+    lock.withLock {
+      func ms(_ instant: ContinuousClock.Instant?) -> String {
+        guard let instant else { return "never" }
+        let parts = (instant - start).components
+        return String(parts.seconds * 1000 + parts.attoseconds / 1_000_000_000_000_000)
+      }
+      let delay = maxMainDelay.components
+      let delayMs = delay.seconds * 1000 + delay.attoseconds / 1_000_000_000_000_000
+      return "stages: visible at 0, create entered \(ms(entered)), create returned \(ms(returned)), slot registered \(ms(registered)), max main delay \(delayMs)"
+    }
+  }
+}
+
+private final class TracedSlotFactory: PlayerSlotFactory, @unchecked Sendable {
+  private let real: AVQueuePlayerSlotFactory
+  private let clock: StageClock
+
+  init(real: AVQueuePlayerSlotFactory, clock: StageClock) {
+    self.real = real
+    self.clock = clock
+  }
+
+  func create(slot: UInt32) async -> CreatedPlayer {
+    clock.enter()
+    let created = await real.create(slot: slot)
+    clock.finish()
+    return created
+  }
+}
+
 @Suite(.serialized, .timeLimit(.minutes(1)))
 struct SlotThreadTests {
   @Test
@@ -39,20 +82,38 @@ struct SlotThreadTests {
     }
     let slots = LoadedSlots()
     let factory = AVQueuePlayerSlotFactory(startMuted: true, slots: slots)
+    let stages = StageClock()
+    let traced = TracedSlotFactory(real: factory, clock: stages)
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let media = try MediaLayer.open(config: OpenConfig(
       dir: directory.path,
       fetcher: URLSessionFetcher(),
       settings: UserDefaultsSettings(defaults: UserDefaults(suiteName: UUID().uuidString)!),
-      slots: factory,
+      slots: traced,
       device: DeviceMemory(totalMb: 4096, heapClassMb: nil, lowRam: false),
       defaults: defaultLimits(),
       pool: defaultPoolSettings(), audioFocus: .exclusive
     ))
     factory.events.bind(media.playerEvents())
     let url = Bundle.module.url(forResource: "silent", withExtension: "mp4", subdirectory: "Fixtures")!.absoluteString
+    let start = ContinuousClock.now
+    let probe = Task.detached {
+      let clock = ContinuousClock()
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .milliseconds(50))
+        let asked = clock.now
+        await MainActor.run {}
+        stages.delayed(clock.now - asked)
+      }
+    }
     media.visible(source: MediaItem(kind: .video, url: url, headers: [:], cover: nil, blurHash: nil, strategy: .window), visible: true)
-    await eventually("the core creates and loads the native slot") { slots.slot(for: url) != nil }
+    let created = await waits(timeout: .seconds(5)) {
+      let found = slots.slot(for: url) != nil
+      if found { stages.register() }
+      return found
+    }
+    probe.cancel()
+    if !created { Issue.record("never became true within 5 seconds: the core creates and loads the native slot; \(stages.report(from: start))") }
     let slot = try #require(slots.slot(for: url))
     let layer = await MainActor.run { slot.layer }
     #expect(!calls.all(for: layer).isEmpty)
