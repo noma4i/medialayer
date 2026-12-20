@@ -10,6 +10,7 @@
 ### Fixed
 
 - A response the cache cannot store reaches the player without a second download.
+- Long HLS playlists reach the player without a delay that grew with each playlist.
 
 ## 3.71.0 - 2026-12-20
 
