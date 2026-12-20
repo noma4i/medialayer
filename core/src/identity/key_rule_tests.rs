@@ -64,6 +64,29 @@ fn inv_cache_38_the_namespace_suffix_follows_the_rewritten_url() {
     assert_ne!(first, with("https://u1.cdn.net/hls/TOKENA/8/a.ts", "b"));
 }
 
+const WITH_TOKEN: &str = r"^https?://[^/]+/(?:manifest/hls4|hls|pd)/(?P<token>[^/]+)/";
+const WITHOUT_TOKEN: &str = r"^https?://[^/]+/(?:manifest/hls4|hls|pd)/[^/]+/";
+
+#[test]
+fn inv_cache_39_token_group_rewrites_playlist_key() {
+    let playlist = "https://api.test/manifest/hls4/TOKENA/8/abc.mp4/master.m3u8";
+
+    assert_eq!(key(&[(WITH_TOKEN, "kp/")], playlist), "kp/8/abc.mp4/master.m3u8");
+    assert_eq!(key(&[(WITHOUT_TOKEN, "kp/")], playlist), playlist);
+    assert_eq!(rule(&[(WITH_TOKEN, "kp/")]).token_of(playlist).as_deref(), Some("TOKENA"));
+    assert_eq!(rule(&[(WITHOUT_TOKEN, "kp/")]).token_of(playlist), None);
+}
+
+#[test]
+fn inv_cache_39_retoken_replaces_only_the_group() {
+    let rule = rule(&[(WITH_TOKEN, "kp/")]);
+    let uri = "https://u2.nodes.test/hls/TOKENA/8/abc.mp4/seg-1.ts?x=TOKENA";
+
+    assert_eq!(rule.retoken(uri, "TOKENB"), "https://u2.nodes.test/hls/TOKENB/8/abc.mp4/seg-1.ts?x=TOKENA");
+    assert_eq!(rule.retoken("seg-1.ts", "TOKENB"), "seg-1.ts");
+    assert_eq!(rule.retoken("https://img.test/a/TOKENA/x.jpg", "TOKENB"), "https://img.test/a/TOKENA/x.jpg");
+}
+
 #[test]
 fn inv_cache_38_an_invalid_pattern_is_refused_and_named() {
     let error = Rewrite::compile("(unclosed", "x").unwrap_err();

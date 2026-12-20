@@ -24,6 +24,6 @@ impl StoredPlaylist {
     pub(crate) fn for_test(text: &str, url: &str) -> Arc<Self> {
         let plan = Playlist::parse(text, url);
         let held = crate::memory::Ledger::unbounded().reserve(Owner::ProxyBuffer, plan.memory_bytes() as u64).unwrap();
-        Arc::new(Self { plan, _held: held })
+        Arc::new(Self { plan, token: None, _held: held })
     }
 }

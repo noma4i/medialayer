@@ -6,6 +6,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 const NAMESPACE_MARK: &str = "#ns:";
+const TOKEN_GROUP: &str = "token";
 
 /// The key of a url outside a layer, where no `KeyRule` exists.
 pub fn cache_key(url: &str) -> String {
@@ -58,8 +59,64 @@ impl KeyRule {
         format!("{base}{NAMESPACE_MARK}{}", cache_namespace(&base, &selected))
     }
 
+    /// The `token` group text of `url`, from the first rewrite that matches it and has that group.
+    pub fn token_of(&self, url: &str) -> Option<String> {
+        let rewrite = self.token_rewrite(url)?;
+        rewrite.pattern.captures(url)?.name(TOKEN_GROUP).map(|group| group.as_str().to_string())
+    }
+
+    /// `uri` with the byte span of its `token` group replaced by `token`; a uri no token rewrite matches stays as it is.
+    pub fn retoken<'a>(&self, uri: &'a str, token: &str) -> Cow<'a, str> {
+        let Some(group) = self.token_rewrite(uri).and_then(|rewrite| rewrite.pattern.captures(uri)?.name(TOKEN_GROUP)) else {
+            return Cow::Borrowed(uri);
+        };
+        if group.as_str() == token {
+            return Cow::Borrowed(uri);
+        }
+        Cow::Owned(format!("{}{token}{}", &uri[..group.start()], &uri[group.end()..]))
+    }
+
+    /// Playlist text with the token of every uri line and every `URI="..."` value replaced by `token`.
+    pub fn retoken_playlist<'a>(&self, text: &'a str, token: &str) -> Cow<'a, str> {
+        let mut out = String::new();
+        let mut changed = false;
+        for (index, line) in text.split('\n').enumerate() {
+            if index > 0 {
+                out.push('\n');
+            }
+            let trimmed = line.trim();
+            if !trimmed.is_empty() && !trimmed.starts_with('#') {
+                let start = line.len() - line.trim_start().len();
+                let uri = self.retoken(trimmed, token);
+                changed |= matches!(uri, Cow::Owned(_));
+                out.push_str(&line[..start]);
+                out.push_str(&uri);
+                out.push_str(&line[start + trimmed.len()..]);
+                continue;
+            }
+            let mut rest = line;
+            while let Some((prefix, after)) = rest.split_once("URI=\"") {
+                out.push_str(prefix);
+                out.push_str("URI=\"");
+                let Some((uri, tail)) = after.split_once('"') else { rest = after; break };
+                let uri = self.retoken(uri, token);
+                changed |= matches!(uri, Cow::Owned(_));
+                out.push_str(&uri);
+                out.push('"');
+                rest = tail;
+            }
+            out.push_str(rest);
+        }
+        if changed { Cow::Owned(out) } else { Cow::Borrowed(text) }
+    }
+
+    /// The first rewrite that matches `url`, when it has a `token` group.
+    fn token_rewrite(&self, url: &str) -> Option<&Rewrite> {
+        self.rewrites.iter().find(|rewrite| rewrite.pattern.is_match(url)).filter(|rewrite| rewrite.pattern.capture_names().flatten().any(|name| name == TOKEN_GROUP))
+    }
+
     fn rewritten<'a>(&self, url: &'a str) -> Cow<'a, str> {
-        if self.rewrites.is_empty() || is_manifest_url(url) {
+        if self.rewrites.is_empty() || (is_manifest_url(url) && self.token_rewrite(url).is_none()) {
             return Cow::Borrowed(url);
         }
         let mut current = Cow::Borrowed(url);

@@ -599,6 +599,8 @@ mod route_tests;
 #[cfg(test)]
 mod slots_tests;
 #[cfg(test)]
+mod token_playlist_tests;
+#[cfg(test)]
 mod waiters_tests;
 #[cfg(test)]
 mod stand_tests;

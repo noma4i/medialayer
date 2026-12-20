@@ -2,12 +2,15 @@ use super::inner::ProxyShared;
 use super::recent::Recent;
 use crate::hls::Playlist;
 use crate::memory::{Owner, Reservation};
+use std::borrow::Cow;
 use std::sync::{Arc, Mutex, PoisonError};
 
 const MAX_PLANS: usize = 256;
 
 pub struct StoredPlaylist {
     pub plan: Playlist,
+    /// The path token the plan was built for; a request with another token rebuilds it.
+    token: Option<String>,
     _held: Reservation,
 }
 
@@ -58,6 +61,7 @@ impl Playlists {
 
 impl ProxyShared {
     pub async fn stored_plan(&self, target: &str, key: &str) -> Result<Option<Arc<StoredPlaylist>>, &'static str> {
+        let token = self.config.key_rule.token_of(target);
         let lock = self.probe_lock(key);
         let _turn = lock.lock.lock().await;
         let epoch = self.playlists.0.lock().unwrap_or_else(PoisonError::into_inner).epoch;
@@ -68,7 +72,7 @@ impl ProxyShared {
         {
             let mut entries = self.playlists.0.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some((stored_version, plan)) = entries.plans.get(key).cloned() {
-                if stored_version == current && (plan.plan.is_static || self.playlist_is_fresh(key)) {
+                if stored_version == current && plan.token == token && (plan.plan.is_static || self.playlist_is_fresh(key)) {
                     return Ok(Some(plan));
                 }
                 entries.plans.remove(key);
@@ -87,7 +91,14 @@ impl ProxyShared {
         }
         let held = self.buffers().reserve_exact(length as usize).await.map_err(|_| "no memory for the playlist")?;
         let Some(bytes) = reader.get_range(0, length).await else { return Ok(None) };
-        let plan = Playlist::parse(&String::from_utf8_lossy(&bytes), target);
+        let stored_text = String::from_utf8_lossy(&bytes);
+        let text = match &token {
+            Some(token) => self.config.key_rule.retoken_playlist(&stored_text, token),
+            None => Cow::Borrowed(&*stored_text),
+        };
+        let plan = Playlist::parse(&text, target);
+        drop(text);
+        drop(stored_text);
         drop(bytes);
         drop(held);
         if !plan.is_static && !self.playlist_is_fresh(key) { return Ok(None); }
@@ -100,7 +111,7 @@ impl ProxyShared {
                 Err(_) => return Err("no memory for the playlist plan"),
             }
         };
-        let plan = Arc::new(StoredPlaylist { plan, _held: reservation });
+        let plan = Arc::new(StoredPlaylist { plan, token, _held: reservation });
         if entries.epoch == epoch { entries.plans.insert(key, (version, plan.clone()), |_, _| false); }
         Ok(Some(plan))
     }
