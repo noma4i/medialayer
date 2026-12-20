@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- Disk budget caps per media kind beside the shared budget.
+- Cache key rewrite patterns let tokenized media URLs share one cache entry.
+
 ### Changed
 
 - Android supports API level 30 and later.
