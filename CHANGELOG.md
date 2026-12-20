@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- HLS playlists load in their own parallel lane, eight at once by default.
+- A cache key pattern with a token group caches playlists and serves them with the current token.
+
+### Fixed
+
+- A response the cache cannot store reaches the player without a second download.
+
 ## 3.71.0 - 2026-12-20
 
 ### Added
