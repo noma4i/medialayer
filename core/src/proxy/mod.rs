@@ -497,7 +497,7 @@ impl Proxy {
                 }
                 FlightOutcome::Rejected(rejection) => return Err(ProxyError::Status(rejection.status)),
                 FlightOutcome::Failed(message) => return Err(ProxyError::Fetch(message)),
-                FlightOutcome::Unstorable => return Err(ProxyError::StoreRefused),
+                FlightOutcome::Unstorable(_) => return Err(ProxyError::StoreRefused),
                 FlightOutcome::QueueFull => return Err(ProxyError::QueueFull),
                 FlightOutcome::Busy(_) => return Err(ProxyError::Busy),
                 FlightOutcome::Cancelled | FlightOutcome::Running => {}
@@ -562,6 +562,8 @@ async fn rebind(inner: &Arc<ProxyShared>, listener: &mut Option<inner::Listener>
 mod bounds_tests;
 #[cfg(test)]
 mod buffer_tests;
+#[cfg(test)]
+mod handoff_tests;
 #[cfg(test)]
 mod hold_tests;
 #[cfg(test)]

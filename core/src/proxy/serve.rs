@@ -1,6 +1,6 @@
 use http_body_util::BodyExt;
 use super::cursor::{next_direct, next_store, DirectCursor, Resume, StoreCursor};
-use super::flight::{collect_limited, FlightOutcome, FlightSubscription};
+use super::flight::{collect_limited, FlightOutcome, FlightSubscription, Handoff};
 use super::inner::ProxyShared;
 use super::route::{answered_length, block_key, content_type_for, parse_range, resolve_range, target_url, ByteRange, RangeOutcome};
 use super::playlists::StoredPlaylist;
@@ -164,17 +164,20 @@ async fn playlist(inner: &Arc<ProxyShared>, target: &str, headers: Upstream, hea
             FlightOutcome::Rejected(rejection) => return rejected(&rejection, head_only),
             FlightOutcome::Failed(message) => return text(502, &message),
             FlightOutcome::Busy(_) => return text(503, "busy"),
-            FlightOutcome::Unstorable => return playlist_direct(inner, target, headers, head_only).await,
+            FlightOutcome::Unstorable(handoff) => return playlist_direct(inner, target, headers, head_only, handoff).await,
             _ => {}
         }
     }
     text(503, "playlist unavailable")
 }
 
-async fn playlist_direct(inner: &ProxyShared, target: &str, headers: Upstream, head_only: bool) -> Response<ProxyBody> {
-    let response = match origin_fetch(inner, target, headers.clone(), None).await {
-        Ok(fetched) => fetched,
-        Err(failure) => return *failure,
+async fn playlist_direct(inner: &ProxyShared, target: &str, headers: Upstream, head_only: bool, handoff: Option<Arc<Handoff>>) -> Response<ProxyBody> {
+    let response = match handoff.and_then(|handoff| handoff.take()) {
+        Some(handed) => handed,
+        None => match origin_fetch(inner, target, headers.clone(), None).await {
+            Ok(fetched) => fetched,
+            Err(failure) => return *failure,
+        },
     };
     if response.status != 200 {
         return text(response.status, "origin refused the playlist");
@@ -314,8 +317,8 @@ async fn flight_response(
         (FlightOutcome::Rejected(rejection), _) => return Step::Done(rejected(&rejection, head_only)),
         (FlightOutcome::Failed(message), _) => return Step::Done(text(502, &message)),
         (FlightOutcome::Busy(_), _) => return Step::Done(text(503, "busy")),
-        (FlightOutcome::Unstorable, _) => {
-            return Step::Done(direct_response(inner, target, headers.clone(), range, head_only).await)
+        (FlightOutcome::Unstorable(handoff), _) => {
+            return Step::Done(direct_response(inner, target, headers.clone(), range, head_only, handoff).await)
         }
         (FlightOutcome::Cancelled | FlightOutcome::QueueFull | FlightOutcome::StoredWhole, _) | (_, None) => return Step::Retry,
         (_, Some(head)) => head,
@@ -356,7 +359,9 @@ async fn direct_response(
     headers: Upstream,
     range: Option<ByteRange>,
     head_only: bool,
+    handoff: Option<Arc<Handoff>>,
 ) -> Response<ProxyBody> {
+    let handed = handoff.filter(|_| range.is_none()).and_then(|handoff| handoff.take());
     let upstream_range = match range {
         None => None,
         Some(ByteRange::From { start, end }) => Some((start, end)),
@@ -366,9 +371,12 @@ async fn direct_response(
             Err(failure) => return *failure,
         },
     };
-    let response = match origin_fetch(inner, target, headers, upstream_range).await {
-        Ok(fetched) => fetched,
-        Err(failure) => return *failure,
+    let response = match handed {
+        Some(handed) => handed,
+        None => match origin_fetch(inner, target, headers, upstream_range).await {
+            Ok(fetched) => fetched,
+            Err(failure) => return *failure,
+        },
     };
     if let (Some((start, end)), 206) = (upstream_range, response.status) {
         if let Err(message) = answered_length(&response.headers, start, end) {

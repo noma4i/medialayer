@@ -10,7 +10,7 @@ use futures_util::StreamExt;
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tokio::sync::{watch, Notify};
 
@@ -29,12 +29,40 @@ pub(super) struct Rejection {
     pub body: Bytes,
 }
 
+pub(super) struct Handoff {
+    slot: Arc<Mutex<Option<crate::fetch::Response>>>,
+    _expiry: crate::api::guard::AbortOnDrop,
+}
+
+impl Handoff {
+    fn new(response: crate::fetch::Response, idle: Duration) -> Arc<Handoff> {
+        let slot = Arc::new(Mutex::new(Some(response)));
+        let held = slot.clone();
+        let expiry = tokio::spawn(async move {
+            tokio::time::sleep(idle).await;
+            let expired = held.lock().unwrap_or_else(PoisonError::into_inner).take();
+            drop(expired);
+        });
+        Arc::new(Handoff { slot, _expiry: crate::api::guard::AbortOnDrop::new(expiry) })
+    }
+
+    pub fn take(&self) -> Option<crate::fetch::Response> {
+        self.slot.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+}
+
+impl std::fmt::Debug for Handoff {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Handoff")
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(super) enum FlightOutcome {
     Running,
     Complete,
     Rejected(Arc<Rejection>),
-    Unstorable,
+    Unstorable(Option<Arc<Handoff>>),
     QueueFull,
     Busy(crate::failures::DownloadCapacity),
     Failed(String),
@@ -97,7 +125,7 @@ impl Flight {
             FlightOutcome::Failed(message) => (FailureStage::Load, message.clone(), None),
             FlightOutcome::Rejected(rejection) => (FailureStage::Load, format!("origin answered status {}", rejection.status), None),
             FlightOutcome::Busy(capacity) => (FailureStage::Load, super::BUSY_REASON.to_string(), Some(capacity.clone())),
-            FlightOutcome::Unstorable => (FailureStage::Store, "the cache refused the write".to_string(), None),
+            FlightOutcome::Unstorable(_) => (FailureStage::Store, "the cache refused the write".to_string(), None),
             _ => return None,
         };
         let content_type = self.progress.borrow().head.as_ref().and_then(|head| head.content_type.clone());
@@ -326,7 +354,8 @@ pub(super) async fn download(inner: &ProxyShared, flight: &Arc<Flight>, headers:
         }
     } else {
         let Some(writer) = inner.store.begin_write(key, meta).await else {
-            return FlightOutcome::Unstorable;
+            let handoff = flight.range.is_none().then(|| Handoff::new(fetched, inner.config.direct_idle));
+            return FlightOutcome::Unstorable(handoff);
         };
         writer
     };
@@ -335,6 +364,7 @@ pub(super) async fn download(inner: &ProxyShared, flight: &Arc<Flight>, headers:
         flight.publish_head(Head { total, content_type });
     }
 
+    let (fetched_status, fetched_headers) = (fetched.status, fetched.headers);
     let mut body = fetched.body;
     let mut written = parked;
     if parked > 0 {
@@ -372,7 +402,12 @@ pub(super) async fn download(inner: &ProxyShared, flight: &Arc<Flight>, headers:
             Some(Ok(chunk)) => {
                 if !writer.append(&chunk).await {
                     writer.abort().await;
-                    return FlightOutcome::Unstorable;
+                    let open = flight.range.is_none() && written == 0;
+                    let handoff = open.then(|| {
+                        let body = futures_util::stream::once(std::future::ready(Ok(chunk))).chain(body).boxed();
+                        Handoff::new(crate::fetch::Response { status: fetched_status, headers: fetched_headers, body }, inner.config.direct_idle)
+                    });
+                    return FlightOutcome::Unstorable(handoff);
                 }
                 written += chunk.len() as u64;
                 flight.publish_written(written);
@@ -396,6 +431,6 @@ pub(super) async fn download(inner: &ProxyShared, flight: &Arc<Flight>, headers:
     } else if committed {
         FlightOutcome::Complete
     } else {
-        FlightOutcome::Unstorable
+        FlightOutcome::Unstorable(None)
     }
 }
