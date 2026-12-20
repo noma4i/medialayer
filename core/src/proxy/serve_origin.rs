@@ -42,7 +42,8 @@ pub(super) async fn origin_fetch(
     headers: Upstream,
     range: Option<(u64, Option<u64>)>,
 ) -> Result<crate::fetch::Response, Failure> {
-    let Ok(Ok(permit)) = tokio::time::timeout(inner.config.permit_wait, inner.permits_for(Priority::Playback, target).acquire(Priority::Playback, target)).await else {
+    let key = inner.key(target, &headers);
+    let Ok(Ok(permit)) = tokio::time::timeout(inner.config.permit_wait, inner.permits_for(Priority::Playback, target).acquire(Priority::Playback, target, &key, None)).await else {
         crate::trace!("heal", "capacity permit-timeout");
         return Err(Box::new(text(503, "busy")));
     };

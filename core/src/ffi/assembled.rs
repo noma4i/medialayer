@@ -11,6 +11,7 @@ pub struct Assembled {
     pub places: Arc<Places>,
     pub routes: Arc<Routes>,
     pub tones: Arc<Tones>,
+    pub failures: Arc<crate::failures::Failures>,
     stats_feed: Mutex<Option<AbortOnDrop>>,
 }
 
@@ -43,6 +44,7 @@ impl Assembled {
     }
 
     pub fn new(handle: &Handle, parts: Parts, releaser: Option<Arc<dyn MemoryReleaser>>) -> Assembled {
+        let failures = parts.proxy.failures();
         let release: Arc<dyn MemoryRelease> = Arc::new(ForeignRelease(releaser));
         let ports = ControlPorts {
             tones: parts.tones.clone(),
@@ -73,6 +75,6 @@ impl Assembled {
             },
         ));
         let stats_feed = follow_stats(handle, Arc::downgrade(&controls), parts.change);
-        Assembled { controls, signals, stage: parts.stage, places: parts.places, routes: parts.routes, tones: parts.tones, stats_feed: Mutex::new(Some(stats_feed)) }
+        Assembled { controls, signals, stage: parts.stage, places: parts.places, routes: parts.routes, tones: parts.tones, failures, stats_feed: Mutex::new(Some(stats_feed)) }
     }
 }

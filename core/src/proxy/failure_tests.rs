@@ -72,7 +72,7 @@ async fn inv_heal_18_a_permit_timeout_is_reported_as_local_capacity_not_as_an_or
     config.permit_wait = Duration::from_secs(10);
     let (rig, collected, _subscription) = watched_rig(config).await;
     rig.fetcher.route(IMAGE, Script::ok(pattern(3000, 1)));
-    let permit = rig.proxy.inner.image_slots.acquire(Priority::Image, IMAGE).await.unwrap();
+    let permit = rig.proxy.inner.image_slots.acquire(Priority::Image, IMAGE, IMAGE, None).await.unwrap();
     let proxy = rig.proxy.clone();
     let request = tokio::spawn(async move { proxy.fetch_bytes(IMAGE, &HashMap::new(), 1 << 20).await });
     assert!(eventually(|| rig.proxy.inner.image_slots.waiting() == 1).await);
@@ -88,24 +88,28 @@ async fn inv_heal_18_a_permit_timeout_is_reported_as_local_capacity_not_as_an_or
 }
 
 fn holder(url: &str, priority: DownloadPriority, age_ms: u64) -> DownloadHolder {
-    DownloadHolder { url_tail: crate::trace::tail(url).to_string(), priority, age_ms }
+    DownloadHolder { url_tail: crate::trace::tail(url).to_string(), priority, age_ms, consumers: 1, on_screen: None }
+}
+
+fn no_places() -> crate::failures::PlaceVisibility {
+    crate::failures::PlaceVisibility::default()
 }
 
 #[tokio::test(start_paused = true)]
 async fn inv_heal_18_capacity_tracks_grants_drops_and_resize() {
     let slots = super::slots::PrioritySlots::new(2, 0, 8);
-    let first = slots.acquire(Priority::Image, "https://o.test/first.jpg").await.unwrap();
+    let first = slots.acquire(Priority::Image, "https://o.test/first.jpg", "https://o.test/first.jpg", None).await.unwrap();
     tokio::time::advance(Duration::from_secs(2)).await;
-    let second = slots.acquire(Priority::Image, "https://o.test/second.jpg").await.unwrap();
+    let second = slots.acquire(Priority::Image, "https://o.test/second.jpg", "https://o.test/second.jpg", None).await.unwrap();
     tokio::time::advance(Duration::from_secs(3)).await;
     drop(first);
-    assert_eq!(slots.capacity(), crate::failures::DownloadCapacity { occupied: 1, limit: 2, oldest_active_ms: Some(3000), holders: vec![holder("https://o.test/second.jpg", DownloadPriority::Image, 3000)] });
-    let third = slots.acquire(Priority::Image, "https://o.test/third.jpg").await.unwrap();
+    assert_eq!(slots.capacity(&no_places()), crate::failures::DownloadCapacity { occupied: 1, limit: 2, oldest_active_ms: Some(3000), holders: vec![holder("https://o.test/second.jpg", DownloadPriority::Image, 3000)] });
+    let third = slots.acquire(Priority::Image, "https://o.test/third.jpg", "https://o.test/third.jpg", None).await.unwrap();
     slots.set_max(1);
     drop(second);
-    assert_eq!(slots.capacity(), crate::failures::DownloadCapacity { occupied: 1, limit: 1, oldest_active_ms: Some(0), holders: vec![holder("https://o.test/third.jpg", DownloadPriority::Image, 0)] });
+    assert_eq!(slots.capacity(&no_places()), crate::failures::DownloadCapacity { occupied: 1, limit: 1, oldest_active_ms: Some(0), holders: vec![holder("https://o.test/third.jpg", DownloadPriority::Image, 0)] });
     drop(third);
-    assert_eq!(slots.capacity(), crate::failures::DownloadCapacity { occupied: 0, limit: 1, oldest_active_ms: None, holders: Vec::new() });
+    assert_eq!(slots.capacity(&no_places()), crate::failures::DownloadCapacity { occupied: 0, limit: 1, oldest_active_ms: None, holders: Vec::new() });
 }
 
 #[tokio::test(start_paused = true)]
@@ -149,14 +153,55 @@ async fn inv_failures_09_busy_failure_names_the_holders() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn inv_failures_11_consumers_count_waiting_requests() {
+    let held = "https://o.test/slow.jpg";
+    let others = ["https://o.test/third.jpg", "https://o.test/fourth.jpg"];
+    let mut config = config(1);
+    config.permit_wait = Duration::from_secs(10);
+    config.policy = config.policy.with_timeout(Duration::from_secs(60));
+    let (rig, collected, _subscription) = watched_rig(config).await;
+    rig.fetcher.route(held, Script::ok(pattern(3000, 1)).hanging());
+    for url in others {
+        rig.fetcher.route(url, Script::ok(pattern(3000, 2)));
+    }
+    let waiters: Vec<_> = (0..2)
+        .map(|_| {
+            let proxy = rig.proxy.clone();
+            tokio::spawn(async move { proxy.fetch_bytes(held, &HashMap::new(), 1 << 20).await })
+        })
+        .collect();
+    assert!(eventually(|| rig.fetcher.calls_for(held) == 1).await);
+    let busy = |url: &'static str| {
+        let proxy = rig.proxy.clone();
+        tokio::spawn(async move { proxy.fetch_bytes(url, &HashMap::new(), 1 << 20).await })
+    };
+    let request = busy(others[0]);
+    assert!(eventually(|| rig.proxy.inner.image_slots.waiting() == 1).await);
+    tokio::time::advance(Duration::from_secs(10)).await;
+    assert_eq!(request.await.unwrap(), Err(ProxyError::Busy));
+    let [first, second] = waiters.try_into().unwrap_or_else(|_| unreachable!());
+    first.abort();
+    assert!(first.await.unwrap_err().is_cancelled());
+    let request = busy(others[1]);
+    assert!(eventually(|| rig.proxy.inner.image_slots.waiting() == 1).await);
+    tokio::time::advance(Duration::from_secs(10)).await;
+    assert_eq!(request.await.unwrap(), Err(ProxyError::Busy));
+    assert!(eventually(|| collected.0.lock().unwrap().len() == 2).await);
+    let reported = collected.0.lock().unwrap().clone();
+    let consumers: Vec<Vec<u32>> = reported.iter().map(|failure| failure.download.as_ref().expect("lane").holders.iter().map(|held| held.consumers).collect()).collect();
+    assert_eq!(consumers, vec![vec![2], vec![1]]);
+    second.abort();
+}
+
+#[tokio::test(start_paused = true)]
 async fn inv_failures_09_handed_out_grant_keeps_waiter_url() {
     let slots = super::slots::PrioritySlots::new(1, 0, 8);
-    let held = slots.acquire(Priority::Playback, "https://o.test/held.mp4").await.unwrap();
-    let mut waiter = Box::pin(slots.acquire(Priority::Prefetch, "https://o.test/waiter.mp4"));
+    let held = slots.acquire(Priority::Playback, "https://o.test/held.mp4", "https://o.test/held.mp4", None).await.unwrap();
+    let mut waiter = Box::pin(slots.acquire(Priority::Prefetch, "https://o.test/waiter.mp4", "https://o.test/waiter.mp4", None));
     assert!(futures_util::poll!(waiter.as_mut()).is_pending());
     drop(held);
     let permit = waiter.await.unwrap();
-    assert_eq!(slots.capacity().holders, vec![holder("https://o.test/waiter.mp4", DownloadPriority::Prefetch, 0)]);
+    assert_eq!(slots.capacity(&no_places()).holders, vec![holder("https://o.test/waiter.mp4", DownloadPriority::Prefetch, 0)]);
     drop(permit);
 }
 
@@ -177,7 +222,7 @@ async fn inv_heal_18_player_gets_503_on_permit_timeout() {
     config.permit_wait = Duration::from_secs(10);
     let (rig, collected, _subscription) = watched_rig(config).await;
     let url = "https://o.test/video.mp4";
-    let permit = rig.proxy.inner.slots.acquire(Priority::Playback, url).await.unwrap();
+    let permit = rig.proxy.inner.slots.acquire(Priority::Playback, url, url, None).await.unwrap();
     let target = path_of(&rig.proxy.url_for(url, &HashMap::new()).unwrap());
     let port = rig.proxy.port();
     let request = tokio::spawn(async move { super::test_client::get(port, &target).await });

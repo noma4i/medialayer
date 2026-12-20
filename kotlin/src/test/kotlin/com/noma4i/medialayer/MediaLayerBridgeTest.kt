@@ -113,7 +113,7 @@ class MediaLayerBridgeTest {
   @Test
   fun inv_heal_18_failure_download_constructor_defaults_and_explicit_values() {
     val plain = MediaFailure(Kind.IMAGE, "https://o.test/a", FailureStage.LOAD, "failure")
-    val holder = DownloadHolder("https://o.test/a", DownloadPriority.IMAGE, 10_000uL)
+    val holder = DownloadHolder("https://o.test/a", DownloadPriority.IMAGE, 10_000uL, 2u, true)
     val capacity = DownloadCapacity(1u, 1u, 10_000uL, listOf(holder))
     val detailed = MediaFailure(Kind.IMAGE, "https://o.test/a", FailureStage.LOAD, "failure", capacity)
 

@@ -255,6 +255,11 @@ impl MediaLayer {
     }
 
     #[cfg(test)]
+    pub(crate) fn places(&self) -> &Arc<crate::failures::PlaceVisibility> {
+        self.failures.places()
+    }
+
+    #[cfg(test)]
     pub(super) fn closing_ref(&self) -> std::sync::Weak<Closing> {
         Arc::downgrade(&self.closing)
     }

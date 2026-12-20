@@ -64,7 +64,7 @@ struct MediaLayerBridgeTests {
   @Test
   func inv_heal_18_failure_download_constructor_defaults_and_explicit_values() {
     let plain = MediaFailure(kind: .image, url: "https://o.test/a", stage: .load, reason: "failure")
-    let holder = DownloadHolder(urlTail: "https://o.test/a", priority: .image, ageMs: 10_000)
+    let holder = DownloadHolder(urlTail: "https://o.test/a", priority: .image, ageMs: 10_000, consumers: 2, onScreen: true)
     let capacity = DownloadCapacity(occupied: 1, limit: 1, oldestActiveMs: 10_000, holders: [holder])
     let detailed = MediaFailure(kind: .image, url: "https://o.test/a", stage: .load, reason: "failure", download: capacity)
 

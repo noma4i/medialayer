@@ -90,7 +90,7 @@ pub(super) struct Flight {
     pub range: Option<(u64, u64)>,
     pub epoch: u64,
     progress: watch::Sender<FlightProgress>,
-    subscribers: AtomicUsize,
+    subscribers: Arc<AtomicUsize>,
     cancel: Notify,
     forced: AtomicBool,
     promoted: AtomicBool,
@@ -107,7 +107,7 @@ impl Flight {
             range,
             epoch,
             progress,
-            subscribers: AtomicUsize::new(0),
+            subscribers: Arc::new(AtomicUsize::new(0)),
             cancel: Notify::new(),
             forced: AtomicBool::new(false),
             promoted: AtomicBool::new(!priority.is_prefetch()),
@@ -293,10 +293,10 @@ pub(super) async fn download(inner: &ProxyShared, flight: &Arc<Flight>, headers:
             _ = wait_retired(inner, flight) => return FlightOutcome::Cancelled,
             _ = tokio::time::sleep_until(deadline) => {
                 crate::trace!("heal", "capacity permit-timeout");
-                return FlightOutcome::Busy(inner.permits_for(priority, &flight.url).capacity());
+                return FlightOutcome::Busy(inner.permits_for(priority, &flight.url).capacity(inner.config.failures.places()));
             }
             _ = flight.promote.notified(), if priority.is_prefetch() => priority = priority.promoted(),
-            permit = inner.permits_for(priority, &flight.url).acquire(priority, &flight.url) => match permit {
+            permit = inner.permits_for(priority, &flight.url).acquire(priority, &flight.url, &flight.key, Some(flight.subscribers.clone())) => match permit {
                 Ok(permit) => break permit,
                 Err(QueueFull) => return FlightOutcome::QueueFull,
             },

@@ -270,3 +270,29 @@ fn inv_ingress_57_retry_reloads_only_a_failed_key() {
         assert_eq!(attempts.0.lock().unwrap().last(), Some(attempt), "{url}");
     }
 }
+
+#[test]
+fn inv_failures_11_on_screen_follows_the_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let layer = MediaLayer::build(config(dir.path(), None, None), Pause::new()).unwrap();
+    let caller = caller();
+    let places = layer.places().clone();
+    let (shown, hidden) = ("https://aa.test/same-path/image-0001.jpg", "https://bb.test/same-path/image-0001.jpg");
+    assert_eq!(crate::trace::tail(shown), crate::trace::tail(hidden));
+    caller.block_on(eventually(|| places.state(shown) == Some(false)));
+    let visible = PlaceInput { visible: true, ..PlaceInput::default() };
+    let place = layer.open_place(MediaItem::bare_video(shown)).unwrap();
+    let other = layer.open_place(MediaItem::bare_video(hidden)).unwrap();
+    place.update(visible.clone()).unwrap();
+    other.update(PlaceInput::default()).unwrap();
+    caller.block_on(eventually(|| places.state(shown) == Some(true)));
+    assert_eq!(places.state(hidden), Some(false), "the key with the same url tail has no visible place");
+    place.update(PlaceInput::default()).unwrap();
+    caller.block_on(eventually(|| places.state(shown) == Some(false)));
+    place.update(visible).unwrap();
+    caller.block_on(eventually(|| places.state(shown) == Some(true)));
+    place.release();
+    caller.block_on(eventually(|| places.state(shown) == Some(false)));
+    other.release();
+    assert_eq!(crate::failures::Failures::default().places().state(shown), None, "a failure outside a layer has no place accounting");
+}

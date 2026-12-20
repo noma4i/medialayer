@@ -15,6 +15,7 @@ use super::AudioOp;
 impl Book {
     pub fn new(assembled: Arc<Assembled>, queue: Arc<InputQueue>, handle: Handle) -> Book {
         assembled.stage.observe_playback();
+        assembled.failures.places().attach();
         let known = crate::api::Known::keyed_by(&assembled.routes);
         Book { assembled, queue, handle, seq: 0, places: HashMap::new(), keys: HashMap::new(), windows: HashMap::new(), known, video_order: BTreeMap::new(), video_applied: None, subscriptions: HashMap::new(), suspensions: HashMap::new(), suspension_groups: HashMap::new(), allowed_groups: HashMap::new(), in_call: false, paused: false, pause_reason: None, declarations: HashMap::new(), deliveries: tokio::task::JoinSet::new() }
     }
@@ -350,6 +351,7 @@ impl Book {
             stage.refuse_source(key);
             return;
         }
+        self.assembled.failures.places().set(key, !keyed.visible.is_empty());
         let visible = keyed.visible.iter().next_back().and_then(|(_, owner)| self.places.get(owner)).map(|place| place.item.clone());
         match (visible, keyed.applied.source.is_some()) {
             (Some(source), false) => {

@@ -48,10 +48,10 @@ async fn inv_proxy_40_collect_limited_never_allocates_more_than_its_limit() {
 async fn inv_proxy_41_cancelled_waiters_leave_both_queues_at_once() {
     for priority in [Priority::Playback, Priority::Prefetch] {
         let slots = PrioritySlots::new(1, 0, 8);
-        let held = slots.acquire(Priority::Playback, "https://o.test/held").await.unwrap();
+        let held = slots.acquire(Priority::Playback, "https://o.test/held", "https://o.test/held", None).await.unwrap();
         let mut waiting: Vec<_> = (0..4).map(|_| Box::pin({
             let slots = slots.clone();
-            async move { slots.acquire(priority, "https://o.test/waiter").await }
+            async move { slots.acquire(priority, "https://o.test/waiter", "https://o.test/waiter", None).await }
         })).collect();
         for future in &mut waiting {
             assert!(futures_util::poll!(future.as_mut()).is_pending());

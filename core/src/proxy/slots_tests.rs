@@ -15,7 +15,7 @@ const URL: &str = "https://o.test/v";
 #[tokio::test(start_paused = true)]
 async fn inv_heal_09_a_permit_held_by_an_unread_direct_body_returns() {
     let slots = PrioritySlots::new(1, 0, 8);
-    let permit = slots.acquire(Priority::Playback, URL).await.unwrap();
+    let permit = slots.acquire(Priority::Playback, URL, URL, None).await.unwrap();
     let mut body = permit.hold_idle(Box::pin(futures_util::stream::pending()), Duration::from_secs(15));
     tokio::task::yield_now().await;
     tokio::time::advance(Duration::from_secs(10)).await;
@@ -33,7 +33,7 @@ async fn inv_heal_09_a_permit_held_by_an_unread_direct_body_returns() {
 #[tokio::test(start_paused = true)]
 async fn inv_heal_09_dropping_a_body_releases_its_permit() {
     let slots = PrioritySlots::new(1, 0, 8);
-    let permit = slots.acquire(Priority::Playback, URL).await.unwrap();
+    let permit = slots.acquire(Priority::Playback, URL, URL, None).await.unwrap();
     let body = permit.hold_idle(Box::pin(futures_util::stream::pending()), Duration::from_secs(15));
     tokio::time::advance(Duration::from_secs(1)).await;
     drop(body);
@@ -51,12 +51,12 @@ async fn inv_proxy_09_limit_changes_preserve_the_configured_playback_reservation
         for initial in [1, 2] {
             let slots = PrioritySlots::new(initial, 1, 16);
             slots.set_max(1);
-            let held = slots.acquire(prefetch, URL).await.unwrap();
+            let held = slots.acquire(prefetch, URL, URL, None).await.unwrap();
             slots.set_max(2);
-            let waiting = slots.acquire(prefetch, URL);
+            let waiting = slots.acquire(prefetch, URL, URL, None);
             tokio::pin!(waiting);
             assert!(futures_util::poll!(waiting.as_mut()).is_pending(), "prefetch consumed playback reservation");
-            let player = slots.acquire(playback, URL);
+            let player = slots.acquire(playback, URL, URL, None);
             tokio::pin!(player);
             let player = match futures_util::poll!(player.as_mut()) {
                 std::task::Poll::Ready(Ok(permit)) => permit,
@@ -74,26 +74,26 @@ async fn inv_proxy_09_limit_changes_preserve_the_configured_playback_reservation
 #[tokio::test]
 async fn inv_proxy_10_grants_up_to_max_and_queues_the_rest() {
     let slots = PrioritySlots::new(2, 0, 8);
-    let first = slots.acquire(Priority::Playback, URL).await.unwrap();
-    let _second = slots.acquire(Priority::Playback, URL).await.unwrap();
+    let first = slots.acquire(Priority::Playback, URL, URL, None).await.unwrap();
+    let _second = slots.acquire(Priority::Playback, URL, URL, None).await.unwrap();
     assert_eq!(slots.in_use(), 2);
-    assert!(timeout(SHORT, slots.acquire(Priority::Playback, URL)).await.is_err());
+    assert!(timeout(SHORT, slots.acquire(Priority::Playback, URL, URL, None)).await.is_err());
     drop(first);
-    assert!(timeout(SHORT, slots.acquire(Priority::Playback, URL)).await.is_ok());
+    assert!(timeout(SHORT, slots.acquire(Priority::Playback, URL, URL, None)).await.is_ok());
 }
 
 #[tokio::test]
 async fn inv_proxy_09_playback_overtakes_queued_prefetch() {
     let slots = PrioritySlots::new(1, 0, 8);
-    let held = slots.acquire(Priority::Playback, URL).await.unwrap();
+    let held = slots.acquire(Priority::Playback, URL, URL, None).await.unwrap();
     let low = tokio::spawn({
         let slots = slots.clone();
-        async move { slots.acquire(Priority::Prefetch, URL).await.unwrap() }
+        async move { slots.acquire(Priority::Prefetch, URL, URL, None).await.unwrap() }
     });
     wait_for_queue(&slots, 1).await;
     let high = tokio::spawn({
         let slots = slots.clone();
-        async move { slots.acquire(Priority::Playback, URL).await.unwrap() }
+        async move { slots.acquire(Priority::Playback, URL, URL, None).await.unwrap() }
     });
     wait_for_queue(&slots, 2).await;
     drop(held);
@@ -106,31 +106,31 @@ async fn inv_proxy_09_playback_overtakes_queued_prefetch() {
 #[tokio::test]
 async fn inv_proxy_09_prefetch_cannot_take_the_reserved_slots() {
     let slots = PrioritySlots::new(2, 1, 8);
-    let _low = slots.acquire(Priority::Prefetch, URL).await.unwrap();
-    assert!(timeout(SHORT, slots.acquire(Priority::Prefetch, URL)).await.is_err());
-    assert!(timeout(SHORT, slots.acquire(Priority::Playback, URL)).await.is_ok());
+    let _low = slots.acquire(Priority::Prefetch, URL, URL, None).await.unwrap();
+    assert!(timeout(SHORT, slots.acquire(Priority::Prefetch, URL, URL, None)).await.is_err());
+    assert!(timeout(SHORT, slots.acquire(Priority::Playback, URL, URL, None)).await.is_ok());
 }
 
 #[tokio::test]
 async fn inv_proxy_10_a_dropped_waiter_does_not_leak_its_slot() {
     let slots = PrioritySlots::new(1, 0, 8);
-    let held = slots.acquire(Priority::Playback, URL).await.unwrap();
-    assert!(timeout(SHORT, slots.acquire(Priority::Playback, URL)).await.is_err());
+    let held = slots.acquire(Priority::Playback, URL, URL, None).await.unwrap();
+    assert!(timeout(SHORT, slots.acquire(Priority::Playback, URL, URL, None)).await.is_err());
     drop(held);
-    assert!(timeout(SHORT, slots.acquire(Priority::Playback, URL)).await.is_ok());
+    assert!(timeout(SHORT, slots.acquire(Priority::Playback, URL, URL, None)).await.is_ok());
     assert_eq!(slots.in_use(), 0);
 }
 
 #[tokio::test]
 async fn inv_proxy_09_prefetch_is_refused_at_once_when_the_wait_queue_is_full() {
     let slots = PrioritySlots::new(1, 0, 1);
-    let _held = slots.acquire(Priority::Prefetch, URL).await.unwrap();
+    let _held = slots.acquire(Priority::Prefetch, URL, URL, None).await.unwrap();
     let waiting = tokio::spawn({
         let slots = slots.clone();
-        async move { slots.acquire(Priority::Prefetch, URL).await.is_ok() }
+        async move { slots.acquire(Priority::Prefetch, URL, URL, None).await.is_ok() }
     });
     wait_for_queue(&slots, 1).await;
-    let refused = timeout(SHORT, slots.acquire(Priority::Prefetch, URL)).await.expect("refusal must not wait");
+    let refused = timeout(SHORT, slots.acquire(Priority::Prefetch, URL, URL, None)).await.expect("refusal must not wait");
     assert_eq!(refused.err(), Some(QueueFull));
     waiting.abort();
 }
@@ -138,27 +138,27 @@ async fn inv_proxy_09_prefetch_is_refused_at_once_when_the_wait_queue_is_full() 
 #[tokio::test]
 async fn inv_proxy_09_playback_waits_even_when_the_wait_queue_is_full() {
     let slots = PrioritySlots::new(1, 0, 0);
-    let held = slots.acquire(Priority::Playback, URL).await.unwrap();
-    assert!(timeout(SHORT, slots.acquire(Priority::Playback, URL)).await.is_err());
+    let held = slots.acquire(Priority::Playback, URL, URL, None).await.unwrap();
+    assert!(timeout(SHORT, slots.acquire(Priority::Playback, URL, URL, None)).await.is_err());
     drop(held);
-    assert!(slots.acquire(Priority::Playback, URL).await.is_ok());
+    assert!(slots.acquire(Priority::Playback, URL, URL, None).await.is_ok());
 }
 
 #[tokio::test]
 async fn inv_proxy_09_abandoned_waiters_do_not_fill_the_queue() {
     let slots = PrioritySlots::new(1, 0, 1);
-    let _held = slots.acquire(Priority::Prefetch, URL).await.unwrap();
-    assert!(timeout(SHORT, slots.acquire(Priority::Prefetch, URL)).await.is_err());
-    assert!(timeout(SHORT, slots.acquire(Priority::Prefetch, URL)).await.is_err());
+    let _held = slots.acquire(Priority::Prefetch, URL, URL, None).await.unwrap();
+    assert!(timeout(SHORT, slots.acquire(Priority::Prefetch, URL, URL, None)).await.is_err());
+    assert!(timeout(SHORT, slots.acquire(Priority::Prefetch, URL, URL, None)).await.is_err());
 }
 
 #[tokio::test]
 async fn inv_proxy_10_raising_the_limit_hands_slots_to_the_waiters_and_lowering_it_stops_new_grants() {
     let slots = PrioritySlots::new(1, 0, 8);
-    let first = slots.acquire(Priority::Playback, URL).await.unwrap();
+    let first = slots.acquire(Priority::Playback, URL, URL, None).await.unwrap();
     let waiter = tokio::spawn({
         let slots = slots.clone();
-        async move { slots.acquire(Priority::Playback, URL).await.map(drop) }
+        async move { slots.acquire(Priority::Playback, URL, URL, None).await.map(drop) }
     });
     wait_for_queue(&slots, 1).await;
     assert_eq!(slots.waiting(), 1);
@@ -168,7 +168,7 @@ async fn inv_proxy_10_raising_the_limit_hands_slots_to_the_waiters_and_lowering_
     let granted = tokio::time::timeout(std::time::Duration::from_secs(5), waiter).await;
     assert!(granted.is_ok_and(|joined| joined.unwrap().is_ok()));
     slots.set_max(1);
-    let second = slots.acquire(Priority::Playback, URL);
+    let second = slots.acquire(Priority::Playback, URL, URL, None);
     tokio::pin!(second);
     assert!(futures_util::poll!(second.as_mut()).is_pending());
     drop(first);
@@ -197,7 +197,7 @@ async fn inv_proxy_10_random_tasks_never_hold_more_than_max_or_more_prefetch_tha
             tasks.push(tokio::spawn(async move {
                 let priority = if lane.percent(40) { Priority::Playback } else { Priority::Prefetch };
                 let patience = Duration::from_micros(lane.between(20, 3_000));
-                let acquired = if lane.percent(30) { timeout(patience, slots.acquire(priority, URL)).await.ok() } else { Some(slots.acquire(priority, URL).await) };
+                let acquired = if lane.percent(30) { timeout(patience, slots.acquire(priority, URL, URL, None)).await.ok() } else { Some(slots.acquire(priority, URL, URL, None).await) };
                 let Some(permit) = acquired else { return };
                 let Ok(permit) = permit else {
                     refused.fetch_add(1, Ordering::SeqCst);
@@ -228,7 +228,7 @@ async fn inv_proxy_10_random_tasks_never_hold_more_than_max_or_more_prefetch_tha
             "round {round}: {} prefetch permits held with a limit of {prefetch_limit}",
             peak_prefetch.load(Ordering::SeqCst)
         );
-        drop(slots.acquire(Priority::Playback, URL).await.unwrap());
+        drop(slots.acquire(Priority::Playback, URL, URL, None).await.unwrap());
         assert_eq!((slots.in_use(), slots.waiting()), (0, 0), "round {round}: slots or waiters leaked");
     }
 }
@@ -237,12 +237,12 @@ async fn inv_proxy_10_random_tasks_never_hold_more_than_max_or_more_prefetch_tha
 async fn inv_proxy_27_queued_player_requests_are_granted_before_a_waiting_prefetch() {
     for reserved in [0, 1] {
         let slots = PrioritySlots::new(3, reserved, 8);
-        let first = slots.acquire(Priority::Playback, URL).await.unwrap();
-        let second = slots.acquire(Priority::Playback, URL).await.unwrap();
-        let third = slots.acquire(Priority::Playback, URL).await.unwrap();
-        let prefetch = tokio::spawn({ let slots = slots.clone(); async move { slots.acquire(Priority::Prefetch, URL).await.unwrap() } });
+        let first = slots.acquire(Priority::Playback, URL, URL, None).await.unwrap();
+        let second = slots.acquire(Priority::Playback, URL, URL, None).await.unwrap();
+        let third = slots.acquire(Priority::Playback, URL, URL, None).await.unwrap();
+        let prefetch = tokio::spawn({ let slots = slots.clone(); async move { slots.acquire(Priority::Prefetch, URL, URL, None).await.unwrap() } });
         wait_for_queue(&slots, 1).await;
-        let player = |slots: &PrioritySlots| tokio::spawn({ let slots = slots.clone(); async move { slots.acquire(Priority::Playback, URL).await.unwrap() } });
+        let player = |slots: &PrioritySlots| tokio::spawn({ let slots = slots.clone(); async move { slots.acquire(Priority::Playback, URL, URL, None).await.unwrap() } });
         let a = player(&slots);
         wait_for_queue(&slots, 2).await;
         let b = player(&slots);
@@ -262,10 +262,10 @@ async fn inv_proxy_27_queued_player_requests_are_granted_before_a_waiting_prefet
 #[tokio::test]
 async fn inv_proxy_30_a_waiter_whose_sender_vanished_gets_an_error_not_an_endless_wait() {
     let slots = PrioritySlots::new(1, 0, 8);
-    let _held = slots.acquire(Priority::Playback, URL).await.unwrap();
+    let _held = slots.acquire(Priority::Playback, URL, URL, None).await.unwrap();
     let waiting = tokio::spawn({
         let slots = slots.clone();
-        async move { slots.acquire(Priority::Playback, URL).await.map(drop) }
+        async move { slots.acquire(Priority::Playback, URL, URL, None).await.map(drop) }
     });
     wait_for_queue(&slots, 1).await;
     slots.lose_waiters();
@@ -313,7 +313,7 @@ async fn inv_proxy_31_a_permit_is_returned_only_after_the_platform_closed_the_re
     let closed = Arc::new(AtomicBool::new(false));
     let platform = Arc::new(SlowPlatform(Mutex::new(Some(Arc::new(SlowClose { gate: Mutex::new(gate), closed: closed.clone(), started: Mutex::new(Some(started)) })))));
     let slots = PrioritySlots::new(1, 0, 8);
-    let permit = slots.acquire(Priority::Playback, URL).await.unwrap();
+    let permit = slots.acquire(Priority::Playback, URL, URL, None).await.unwrap();
     let request = crate::fetch::Request { url: "https://o.test/a".to_string(), ..Default::default() };
     let response = ForeignFetcher::new(platform, InputLimits::default()).fetch(request).await.unwrap();
 

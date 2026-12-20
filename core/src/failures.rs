@@ -37,6 +37,37 @@ pub struct DownloadHolder {
     pub url_tail: String,
     pub priority: DownloadPriority,
     pub age_ms: u64,
+    /// Live requests that wait for this download (a direct request counts 1).
+    pub consumers: u32,
+    /// `Some(true)` = a visible place holds this key now, `Some(false)` = none does, `None` = no layer keeps places.
+    pub on_screen: Option<bool>,
+}
+
+/// The cache keys that have a visible place now, written by the ingress book and read when a failure is reported.
+#[derive(Default)]
+pub struct PlaceVisibility {
+    keys: Mutex<std::collections::HashSet<String>>,
+    attached: AtomicBool,
+}
+
+impl PlaceVisibility {
+    pub fn attach(&self) {
+        self.attached.store(true, Ordering::SeqCst);
+    }
+
+    pub fn set(&self, key: &str, visible: bool) {
+        let mut keys = self.keys.lock().unwrap_or_else(PoisonError::into_inner);
+        if visible {
+            if !keys.contains(key) { keys.insert(key.to_string()); }
+        } else {
+            keys.remove(key);
+        }
+    }
+
+    pub fn state(&self, key: &str) -> Option<bool> {
+        if !self.attached.load(Ordering::SeqCst) { return None; }
+        Some(self.keys.lock().unwrap_or_else(PoisonError::into_inner).contains(key))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -56,6 +87,7 @@ pub trait FailureListener: Send + Sync {
 pub struct Failures {
     state: Mutex<Option<Listeners>>,
     next: Mutex<u64>,
+    places: Arc<PlaceVisibility>,
 }
 
 /// One listener with its own ordered mailbox: a slow listener delays only its own events (spec M6).
@@ -104,7 +136,7 @@ impl Mailbox {
 
 impl Default for Failures {
     fn default() -> Self {
-        Self { state: Mutex::new(Some(Vec::new())), next: Mutex::new(0) }
+        Self { state: Mutex::new(Some(Vec::new())), next: Mutex::new(0), places: Arc::default() }
     }
 }
 
@@ -115,6 +147,10 @@ impl std::fmt::Debug for Failures {
 }
 
 impl Failures {
+    pub fn places(&self) -> &Arc<PlaceVisibility> {
+        &self.places
+    }
+
     pub fn subscribe(self: &Arc<Failures>, listener: Arc<dyn FailureListener>) -> crate::api::Subscription {
         let id = {
             let mut next = self.next.lock().unwrap_or_else(PoisonError::into_inner);
