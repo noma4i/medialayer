@@ -189,8 +189,13 @@ impl Proxy {
         self.inner.windows.grow(playlist);
     }
 
-    pub(crate) fn namespaced(&self) -> bool {
-        !self.inner.config.namespace_headers.is_empty()
+    /// True when a key can differ from its url.
+    pub(crate) fn rekeys(&self) -> bool {
+        self.inner.config.key_rule.rekeys()
+    }
+
+    pub(crate) fn key_rule(&self) -> &crate::identity::KeyRule {
+        &self.inner.config.key_rule
     }
 
     pub fn key_for(&self, url: &str, headers: &HashMap<String, String>) -> String {
@@ -558,6 +563,8 @@ mod bounds_tests;
 mod buffer_tests;
 #[cfg(test)]
 mod hold_tests;
+#[cfg(test)]
+mod key_query_tests;
 #[cfg(test)]
 mod lanes_tests;
 #[cfg(test)]

@@ -8,7 +8,6 @@ use super::window::Windows;
 use crate::hls::is_manifest_url;
 use super::slots::{Priority, PrioritySlots};
 use crate::fetch::Fetcher;
-use crate::identity::namespaced_key;
 use super::recent::Recent;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, AtomicUsize, Ordering};
@@ -247,7 +246,7 @@ impl ProxyShared {
     }
 
     pub fn key(&self, url: &str, headers: &HashMap<String, String>) -> String {
-        namespaced_key(url, headers, &self.config.namespace_headers)
+        self.config.key_rule.key(url, headers)
     }
 
     pub fn existing_flight(&self, url: &str, headers: &HashMap<String, String>) -> Option<FlightSubscription> {

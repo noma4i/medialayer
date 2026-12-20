@@ -124,7 +124,7 @@ async fn inv_idle_02_stats_are_published_by_change_events_and_only_with_a_subscr
 }
 
 fn failed_layer(runtime: tokio::runtime::Runtime) -> Arc<MediaLayer> {
-    MediaLayer::assembling(runtime, async { Err(MediaError::Unexpected { detail: "loopback bind failed".to_string() }) }, None, Vec::new(), IngressLimits::default(), Pause::new())
+    MediaLayer::assembling(runtime, async { Err(MediaError::Unexpected { detail: "loopback bind failed".to_string() }) }, None, crate::identity::KeyRule::default(), IngressLimits::default(), Pause::new())
 }
 
 #[test]
@@ -157,7 +157,7 @@ fn inv_ffi_04_a_panicking_media_task_is_an_error_not_a_panic_across_the_bridge()
 async fn inv_ffi_09_cancelling_outer_call_drops_inner_work() {
     let dir = tempfile::tempdir().unwrap();
     let parts = crate::api::assemble(assembly(dir.path(), Arc::new(MockFetcher::default()), shared::<MockFactory>())).await.unwrap();
-    let layer = MediaLayer::from_parts(None, Handle::current(), parts, None, Vec::new());
+    let layer = MediaLayer::from_parts(None, Handle::current(), parts, None, crate::identity::KeyRule::default());
     let (started, running) = tokio::sync::oneshot::channel();
     let (resource, released) = tokio::sync::oneshot::channel::<()>();
     let outer = tokio::spawn(async move {

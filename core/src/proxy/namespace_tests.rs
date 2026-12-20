@@ -7,7 +7,7 @@ use url::Url;
 const URL: &str = "https://o.test/clip.mp4";
 
 async fn rig(namespace: &[&str]) -> (Proxy, Arc<MockFetcher>, MemoryStore) {
-    let config = Config { namespace_headers: namespace.iter().map(|name| name.to_string()).collect(), ..Config::default() };
+    let config = Config { key_rule: crate::identity::KeyRule::new(namespace.iter().map(|name| name.to_string()).collect(), Vec::new()), ..Config::default() };
     let fetcher = Arc::new(MockFetcher::new());
     fetcher.route(URL, Script::ok(vec![7; 3000]));
     let store = MemoryStore::new();

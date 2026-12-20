@@ -67,7 +67,7 @@ async fn inv_ffi_02_saved_limits_are_read_once_by_the_assembly_and_never_again()
     let parts = crate::api::assemble(assembled).await.unwrap();
     assert_eq!(reads(), 1);
 
-    let layer = MediaLayer::from_parts(None, Handle::current(), parts, None, Vec::new());
+    let layer = MediaLayer::from_parts(None, Handle::current(), parts, None, crate::identity::KeyRule::default());
     assert_eq!(reads(), 1);
     layer.limits().await.unwrap();
     layer.stats().await.unwrap();
@@ -152,7 +152,7 @@ fn inv_ffi_02_a_cache_write_reaches_a_stats_subscriber_without_any_controls_call
         let assembled = assembly(dir.path(), Arc::new(MockFetcher::default()), shared::<MockFactory>());
         let parts = crate::api::assemble(assembled).await.unwrap();
         let cache = parts.cache.clone();
-        (MediaLayer::from_parts(None, Handle::current(), parts, None, Vec::new()), cache)
+        (MediaLayer::from_parts(None, Handle::current(), parts, None, crate::identity::KeyRule::default()), cache)
     });
     let totals = Arc::new(Totals(Mutex::new(Vec::new())));
     let _subscription = layer.subscribe_stats(totals.clone()).unwrap();
@@ -299,6 +299,17 @@ fn inv_ffi_02_reset_controls_drop_the_cached_length_and_the_old_tone() {
         assert_new_tail(&range_of(&caller, &fresh, "bytes=3000-3499"), "fresh url");
         assert!(caller.block_on(layer.tone(plain, 0.15)).unwrap().is_none(), "{arm} old tone");
     }
+}
+
+#[test]
+fn inv_cache_38_open_refuses_an_invalid_rewrite_pattern_and_names_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut open = config(dir.path(), RangedOrigin::with_length(10), shared::<FakeSettings>(), None);
+    open.cache_key_rewrites = vec![super::KeyRewrite { pattern: "(unclosed".to_string(), replacement: String::new() }];
+
+    let error = MediaLayer::open(open).err().expect("open must refuse");
+
+    assert!(matches!(&error, crate::api::MediaError::InvalidSpec { detail } if detail.contains("(unclosed")), "{error:?}");
 }
 
 #[test]

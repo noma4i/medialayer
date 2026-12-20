@@ -101,11 +101,12 @@ impl Routes {
         }
     }
 
-    pub(crate) fn namespaced(&self) -> bool {
-        self.proxy.namespaced()
+    /// True when a key can differ from its url.
+    pub(crate) fn rekeys(&self) -> bool {
+        self.proxy.rekeys()
     }
 
-    /// The identity a load of this source is stored under: the url, plus the forwarded namespace headers.
+    /// The identity a load of this source is stored under: the url without the ignored query parameters, plus the forwarded namespace headers.
     pub(crate) fn cache_key(&self, url: &str, headers: &HashMap<String, String>) -> String {
         self.proxy.key_for(url, headers)
     }
@@ -252,7 +253,7 @@ impl Routes {
 
     pub async fn purge(&self, url: &str) {
         locked(&self.sizes).forget(url);
-        self.cache.purge(url).await;
+        self.cache.purge(&self.proxy.key_rule().key(url, &HashMap::new())).await;
         #[cfg(test)]
         self.barrier.pass().await;
     }

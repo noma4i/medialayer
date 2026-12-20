@@ -18,6 +18,7 @@ use crate::memory::InputLimits;
 use crate::api::AbortOnDrop;
 use crate::session::WatchdogConfig;
 use crate::failures::{FailureListener, Failures};
+use crate::identity::{KeyRule, Rewrite};
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -26,6 +27,13 @@ use tokio::runtime::{Builder, Handle, Runtime};
 use tokio::sync::watch;
 
 const WORKER_THREADS: usize = 2;
+
+/// A regular expression and its replacement (`$1` groups allowed).
+#[derive(uniffi::Record)]
+pub struct KeyRewrite {
+    pub pattern: String,
+    pub replacement: String,
+}
 
 #[derive(uniffi::Record)]
 pub struct OpenConfig {
@@ -38,6 +46,9 @@ pub struct OpenConfig {
     pub pool: PoolSettings,
     #[uniffi(default = [])]
     pub namespace_headers: Vec<String>,
+    /// Rewrites applied in order to the url of a source to get its cache key. A playlist url is never rewritten. The origin still gets the real url.
+    #[uniffi(default = [])]
+    pub cache_key_rewrites: Vec<KeyRewrite>,
     #[uniffi(default = [])]
     pub image_windows: Vec<ImageWindow>,
     #[uniffi(default = None)]
@@ -161,7 +172,7 @@ impl Closing {
 pub struct MediaLayer {
     handle: Handle,
     closing: Arc<Closing>,
-    namespace_headers: Vec<String>,
+    key_rule: KeyRule,
     image_stats: Arc<super::image::ImageCounters>,
     failures: Arc<Failures>,
     next_owner: Arc<AtomicU64>,
@@ -171,9 +182,9 @@ pub struct MediaLayer {
 
 impl MediaLayer {
     /// With an external `Handle` the caller keeps the runtime alive until `await_closed` returns.
-    pub fn from_parts(runtime: Option<Runtime>, handle: Handle, parts: Parts, releaser: Option<Arc<dyn MemoryReleaser>>, namespace_headers: Vec<String>) -> Arc<MediaLayer> {
+    pub fn from_parts(runtime: Option<Runtime>, handle: Handle, parts: Parts, releaser: Option<Arc<dyn MemoryReleaser>>, key_rule: KeyRule) -> Arc<MediaLayer> {
         let failures = parts.proxy.failures();
-        let layer = MediaLayer::pending(runtime, handle.clone(), namespace_headers, releaser.clone(), IngressLimits::default(), Pause::new(), failures);
+        let layer = MediaLayer::pending(runtime, handle.clone(), key_rule, releaser.clone(), IngressLimits::default(), Pause::new(), failures);
         if layer.closing.life().installed() {
             let _ = layer.closing.ready.install(Arc::new(Assembled::new(&handle, parts, releaser)));
         }
@@ -181,13 +192,13 @@ impl MediaLayer {
     }
 
     #[cfg(test)]
-    pub(crate) fn assembling(runtime: Runtime, assembling: impl Future<Output = Result<Parts, MediaError>> + Send + 'static, releaser: Option<Arc<dyn MemoryReleaser>>, namespace_headers: Vec<String>, limits: IngressLimits, pause: Pause) -> Arc<MediaLayer> {
-        MediaLayer::assembling_with(runtime, assembling, releaser, namespace_headers, limits, pause, Arc::default())
+    pub(crate) fn assembling(runtime: Runtime, assembling: impl Future<Output = Result<Parts, MediaError>> + Send + 'static, releaser: Option<Arc<dyn MemoryReleaser>>, key_rule: KeyRule, limits: IngressLimits, pause: Pause) -> Arc<MediaLayer> {
+        MediaLayer::assembling_with(runtime, assembling, releaser, key_rule, limits, pause, Arc::default())
     }
 
-    pub(crate) fn assembling_with(runtime: Runtime, assembling: impl Future<Output = Result<Parts, MediaError>> + Send + 'static, releaser: Option<Arc<dyn MemoryReleaser>>, namespace_headers: Vec<String>, limits: IngressLimits, pause: Pause, failures: Arc<Failures>) -> Arc<MediaLayer> {
+    pub(crate) fn assembling_with(runtime: Runtime, assembling: impl Future<Output = Result<Parts, MediaError>> + Send + 'static, releaser: Option<Arc<dyn MemoryReleaser>>, key_rule: KeyRule, limits: IngressLimits, pause: Pause, failures: Arc<Failures>) -> Arc<MediaLayer> {
         let handle = runtime.handle().clone();
-        let layer = MediaLayer::pending(Some(runtime), handle.clone(), namespace_headers, releaser.clone(), limits, pause, failures);
+        let layer = MediaLayer::pending(Some(runtime), handle.clone(), key_rule, releaser.clone(), limits, pause, failures);
         let (closing, ready) = (layer.closing.clone(), layer.closing.ready.clone());
         let mut slot = layer.closing.assembling.lock().unwrap_or_else(PoisonError::into_inner);
         let task = handle.clone().spawn(async move {
@@ -213,7 +224,7 @@ impl MediaLayer {
         layer
     }
 
-    fn pending(runtime: Option<Runtime>, handle: Handle, namespace_headers: Vec<String>, releaser: Option<Arc<dyn MemoryReleaser>>, limits: IngressLimits, pause: Pause, failures: Arc<Failures>) -> Arc<MediaLayer> {
+    fn pending(runtime: Option<Runtime>, handle: Handle, key_rule: KeyRule, releaser: Option<Arc<dyn MemoryReleaser>>, limits: IngressLimits, pause: Pause, failures: Arc<Failures>) -> Arc<MediaLayer> {
         let ready = Ready::new();
         let queue = InputQueue::new(limits);
         let executor = AbortOnDrop::new(handle.spawn(run(queue.clone(), ready.clone(), pause)));
@@ -230,7 +241,7 @@ impl MediaLayer {
             late: Mutex::new(None),
             closed: watch::channel(false).0,
         });
-        Arc::new(MediaLayer { handle, closing, namespace_headers, image_stats: super::image::ImageCounters::new(), failures, next_owner: Arc::new(AtomicU64::new(1)), controls: tokio::sync::Mutex::new(()), audio: Arc::new(Mutex::new(AudioOwner::new(AudioFocus::Exclusive))) })
+        Arc::new(MediaLayer { handle, closing, key_rule, image_stats: super::image::ImageCounters::new(), failures, next_owner: Arc::new(AtomicU64::new(1)), controls: tokio::sync::Mutex::new(()), audio: Arc::new(Mutex::new(AudioOwner::new(AudioFocus::Exclusive))) })
     }
 
     #[cfg(test)]
@@ -253,13 +264,19 @@ impl MediaLayer {
         defaults.validate()?;
         let ingress = config.ingress.unwrap_or_default();
         ingress.validate()?;
+        let rewrites = config
+            .cache_key_rewrites
+            .iter()
+            .map(|rewrite| Rewrite::compile(&rewrite.pattern, &rewrite.replacement))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|detail| MediaError::InvalidSpec { detail })?;
         let runtime = Builder::new_multi_thread()
             .worker_threads(WORKER_THREADS)
             .thread_name("medialayer")
             .enable_all()
             .build()
             .map_err(|error| MediaError::Unexpected { detail: error.to_string() })?;
-        let namespace_headers = config.namespace_headers.clone();
+        let key_rule = KeyRule::new(config.namespace_headers.clone(), rewrites.clone());
         let failures = Arc::new(Failures::default());
         let assembly = Assembly {
             failures: failures.clone(),
@@ -271,6 +288,7 @@ impl MediaLayer {
             defaults,
             pool: config.pool.into(),
             namespace_headers: config.namespace_headers,
+            cache_key_rewrites: rewrites,
             image_windows: config.image_windows.iter().map(Into::into).collect(),
             forward_headers: config.forward_headers,
             eviction_overrides: [
@@ -281,7 +299,7 @@ impl MediaLayer {
             silent: config.silent,
             watchdog: WatchdogConfig::default(),
         };
-        let layer = MediaLayer::assembling_with(runtime, assemble(assembly), config.memory_releaser, namespace_headers, ingress, pause, failures);
+        let layer = MediaLayer::assembling_with(runtime, assemble(assembly), config.memory_releaser, key_rule, ingress, pause, failures);
         *layer.audio.lock().unwrap_or_else(PoisonError::into_inner) = AudioOwner::new(config.audio_focus);
         Ok(layer)
     }
@@ -389,7 +407,7 @@ impl MediaLayer {
     }
 
     pub fn cache_key(&self, url: String, headers: HashMap<String, String>) -> String {
-        crate::identity::namespaced_key(&crate::api::clean_url(&url), &headers, &self.namespace_headers)
+        self.key_rule.key(&crate::api::clean_url(&url), &headers)
     }
 
     pub async fn limits(&self) -> Result<Limits, MediaError> {

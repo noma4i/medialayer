@@ -112,7 +112,7 @@ impl Book {
             Query::Image { url, headers } => self.running(reserve, slot, async move {
                 let result = assembled.routes.image_bytes(&url, &headers, crate::memory::InputLimits::default().response_bytes).await;
                 let outcome = result.as_ref().map(|_| ()).map_err(ToString::to_string);
-                if assembled.routes.namespaced() {
+                if assembled.routes.rekeys() {
                     assembled.stage.announce_fetched(&url, assembled.routes.cache_key(&url, &headers), outcome);
                 } else {
                     assembled.stage.announce_image(&url, outcome);

@@ -111,7 +111,7 @@ fn inv_placeholder_09_a_cached_video_keeps_its_cover_until_the_first_frame_is_sh
     let (layer, cache) = caller.block_on(async {
         let parts = crate::api::assemble(assembly(dir.path(), Arc::new(MockFetcher::default()), shared::<MockFactory>())).await.unwrap();
         let cache = parts.cache.clone();
-        (MediaLayer::from_parts(None, Handle::current(), parts, None, Vec::new()), cache)
+        (MediaLayer::from_parts(None, Handle::current(), parts, None, crate::identity::KeyRule::default()), cache)
     });
     let cached = MediaItem { cover: Some("https://o.test/cover.jpg".to_string()), ..MediaItem::bare_video("https://o.test/cached.mp4") };
     let cover = crate::api::Placeholder::Cover { url: "https://o.test/cover.jpg".to_string() };
@@ -130,7 +130,7 @@ fn inv_placeholder_08_no_placeholder_reads_the_cache() {
     let (layer, routes) = caller.block_on(async {
         let parts = crate::api::assemble(assembly(dir.path(), Arc::new(MockFetcher::default()), shared::<MockFactory>())).await.unwrap();
         let routes = parts.routes.clone();
-        (MediaLayer::from_parts(None, Handle::current(), parts, None, Vec::new()), routes)
+        (MediaLayer::from_parts(None, Handle::current(), parts, None, crate::identity::KeyRule::default()), routes)
     });
     let item = |url: &str, kind: crate::api::Kind| MediaItem::bare(url, kind);
     let cases = [

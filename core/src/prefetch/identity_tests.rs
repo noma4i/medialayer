@@ -25,7 +25,7 @@ async fn completed_namespaces(mode: &str) -> u64 {
     let directory = tempfile::tempdir().unwrap();
     let cache = Cache::open(directory.path(), Limits::default());
     cache.ready().await;
-    let proxy = Proxy::start(Config { namespace_headers: vec!["authorization".into()], ..Config::default() }, Arc::new(Origin), Arc::new(CacheStore::new(cache, Arc::new(classify_kind)))).await.unwrap();
+    let proxy = Proxy::start(Config { key_rule: crate::identity::KeyRule::new(vec!["authorization".into()], Vec::new()), ..Config::default() }, Arc::new(Origin), Arc::new(CacheStore::new(cache, Arc::new(classify_kind)))).await.unwrap();
     let loader = Arc::new(ProxyLoader::new(proxy.clone()));
     let prefetch = Prefetcher::new(loader.clone(), &Limits { prefetch_from: 0, prefetch_to: 0, ..Limits::default() }, PrefetchLedger::new(Duration::from_secs(60), 100), Arc::new(SystemClock));
     let mut events = prefetch.settled();
@@ -144,7 +144,7 @@ async fn inv_prefetch_12_played_and_evicted_parts_use_their_namespace() {
     let directory = tempfile::tempdir().unwrap();
     let cache = Cache::open(directory.path(), Limits::default());
     cache.ready().await;
-    let proxy = Proxy::start(Config { namespace_headers: vec!["authorization".into()], ..Config::default() }, Arc::new(HlsOrigin), Arc::new(CacheStore::new(cache, Arc::new(classify_kind)))).await.unwrap();
+    let proxy = Proxy::start(Config { key_rule: crate::identity::KeyRule::new(vec!["authorization".into()], Vec::new()), ..Config::default() }, Arc::new(HlsOrigin), Arc::new(CacheStore::new(cache, Arc::new(classify_kind)))).await.unwrap();
     let loader = Arc::new(ProxyLoader::new(proxy.clone()));
     let prefetch = Prefetcher::new(loader.clone(), &Limits { prefetch_from: 1, prefetch_to: 2, prefetch_budget_mib: 1, ..Limits::default() }, PrefetchLedger::new(Duration::from_secs(60), 100), Arc::new(SystemClock));
     let mut events = prefetch.settled();

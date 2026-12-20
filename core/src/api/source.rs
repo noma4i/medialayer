@@ -67,7 +67,7 @@ impl Known {
 
     /// The routes are kept only when the cache identity depends on headers.
     pub(crate) fn keyed_by(routes: &Arc<Routes>) -> Known {
-        Known { routes: routes.namespaced().then(|| routes.clone()), ..Known::default() }
+        Known { routes: routes.rekeys().then(|| routes.clone()), ..Known::default() }
     }
 
     /// A completed clear or purge moved the revision: every declaration is handed over again.

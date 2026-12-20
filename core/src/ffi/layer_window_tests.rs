@@ -75,7 +75,7 @@ fn inv_window_01_a_video_window_is_ready_by_the_first_frame_or_the_cache_and_a_p
     let (layer, cache) = caller.block_on(async {
         let parts = crate::api::assemble(assembly(dir.path(), Arc::new(MockFetcher::default()), factory.clone())).await.unwrap();
         let cache = parts.cache.clone();
-        (MediaLayer::from_parts(None, Handle::current(), parts, None, Vec::new()), cache)
+        (MediaLayer::from_parts(None, Handle::current(), parts, None, crate::identity::KeyRule::default()), cache)
     });
     let (framed, bare, cached) = ("https://o.test/framed.mp4", "https://o.test/bare.mp4", "https://o.test/cached.mp4");
     caller.block_on(cache.put("https://o.test/cached.mp4#0", crate::cache::Kind::Stream, b"first block")).unwrap();
@@ -105,7 +105,7 @@ fn inv_window_07_a_move_between_cached_pages_never_reports_not_ready() {
     let (layer, cache) = caller.block_on(async {
         let parts = crate::api::assemble(assembly(dir.path(), Arc::new(MockFetcher::default()), factory.clone())).await.unwrap();
         let cache = parts.cache.clone();
-        (MediaLayer::from_parts(None, Handle::current(), parts, None, Vec::new()), cache)
+        (MediaLayer::from_parts(None, Handle::current(), parts, None, crate::identity::KeyRule::default()), cache)
     });
     let (first, second, loading) = ("https://o.test/first.mp4", "https://o.test/second.mp4", "https://o.test/loading.mp4");
     for url in [first, second] {

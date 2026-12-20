@@ -158,7 +158,7 @@ impl MockLoader {
 #[async_trait]
 impl Loader for MockLoader {
     fn cache_key(&self, url: &str, headers: &HashMap<String, String>) -> String {
-        crate::identity::namespaced_key(url, headers, &["authorization".into()])
+        crate::identity::KeyRule::new(vec!["authorization".into()], Vec::new()).key(url, headers)
     }
 
     async fn load(&self, url: &str, _headers: &HashMap<String, String>, priority: Priority, _progress: &tokio::sync::Notify) -> Result<u64, LoadError> {

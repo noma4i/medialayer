@@ -1,4 +1,5 @@
 use crate::fetch::FetchPolicy;
+use crate::identity::KeyRule;
 use crate::limits::Limits;
 use crate::memory::{InputLimits, Ledger};
 use std::time::Duration;
@@ -31,7 +32,7 @@ pub struct Config {
     pub ping_timeout: Duration,
     pub ledger: Ledger,
     pub min_buffer: usize,
-    pub namespace_headers: Vec<String>,
+    pub key_rule: KeyRule,
     pub chunks_ahead: u32,
     pub hold_ceiling: Duration,
     pub probe_limit: Duration,
@@ -55,7 +56,7 @@ impl Config {
             ping_timeout: PING_TIMEOUT,
             ledger: Ledger::unbounded(),
             min_buffer: MIN_BUFFER,
-            namespace_headers: Vec::new(),
+            key_rule: KeyRule::default(),
             chunks_ahead: limits.playback_chunks_ahead,
             hold_ceiling: HOLD_CEILING,
             probe_limit: PROBE_LIMIT,

@@ -17,6 +17,7 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import com.noma4i.medialayer.DeviceMemory
 import com.noma4i.medialayer.AudioFocus
 import com.noma4i.medialayer.Fetcher
+import com.noma4i.medialayer.KeyRewrite
 import com.noma4i.medialayer.MediaLayer
 import com.noma4i.medialayer.MemoryReleaser
 import com.noma4i.medialayer.MicrophonePermission
@@ -83,9 +84,10 @@ fun MediaLayer.Companion.open(
   callFactory: Call.Factory? = null,
   audioFocus: MediaAudioFocus = MediaAudioFocus.Mix,
   imageMemoryBytes: Int? = null,
-  videoOutputCounters: VideoOutputCounters? = null
+  videoOutputCounters: VideoOutputCounters? = null,
+  cacheKeyRewrites: List<KeyRewrite> = emptyList()
 ): Deferred<MediaLayer> =
-  openMediaLayer(context, fetcher, settings, callFactory, lifecycle = ProcessLifecycleOwner.get().lifecycle, audioFocus = audioFocus, imageMemoryBytes = imageMemoryBytes, videoOutputCounters = videoOutputCounters) { MediaLayer.open(it) }
+  openMediaLayer(context, fetcher, settings, callFactory, lifecycle = ProcessLifecycleOwner.get().lifecycle, audioFocus = audioFocus, imageMemoryBytes = imageMemoryBytes, videoOutputCounters = videoOutputCounters, cacheKeyRewrites = cacheKeyRewrites) { MediaLayer.open(it) }
 
 fun MediaLayer.Companion.open(
   context: Context,
@@ -95,9 +97,10 @@ fun MediaLayer.Companion.open(
   callFactory: Call.Factory? = null,
   audioFocus: MediaAudioFocus = MediaAudioFocus.Mix,
   imageMemoryBytes: Int? = null,
-  videoOutputCounters: VideoOutputCounters? = null
+  videoOutputCounters: VideoOutputCounters? = null,
+  cacheKeyRewrites: List<KeyRewrite> = emptyList()
 ): Deferred<MediaLayer> =
-  openMediaLayer(context, fetcher, settings, callFactory, defaults = { specDefaults(spec) }, lifecycle = ProcessLifecycleOwner.get().lifecycle, audioFocus = audioFocus, imageMemoryBytes = imageMemoryBytes, videoOutputCounters = videoOutputCounters) { MediaLayer.open(it) }
+  openMediaLayer(context, fetcher, settings, callFactory, defaults = { specDefaults(spec) }, lifecycle = ProcessLifecycleOwner.get().lifecycle, audioFocus = audioFocus, imageMemoryBytes = imageMemoryBytes, videoOutputCounters = videoOutputCounters, cacheKeyRewrites = cacheKeyRewrites) { MediaLayer.open(it) }
 
 internal fun isEmulator(hardware: String = Build.HARDWARE): Boolean = hardware in EMULATOR_HARDWARE
 
@@ -116,6 +119,7 @@ internal fun openMediaLayer(
   audioFocus: MediaAudioFocus = MediaAudioFocus.Mix,
   imageMemoryBytes: Int? = null,
   videoOutputCounters: VideoOutputCounters? = null,
+  cacheKeyRewrites: List<KeyRewrite> = emptyList(),
   codecWarmup: CodecWarmup = CodecWarmup.process,
   audioPorts: AudioPorts? = null,
   volume: VolumePort? = null,
@@ -195,6 +199,7 @@ internal fun openMediaLayer(
       defaults = resolved.defaults,
       pool = resolved.pool,
       namespaceHeaders = resolved.namespaceHeaders,
+      cacheKeyRewrites = cacheKeyRewrites,
       imageWindows = resolved.imageWindows,
       forwardHeaders = resolved.forwardHeaders,
       evictVideo = resolved.evictVideo,

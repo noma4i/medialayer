@@ -116,6 +116,7 @@ let media = try MediaLayer.open(config: OpenConfig(
   defaults: defaultLimits(),
   pool: defaultPoolSettings(),
   namespaceHeaders: ["Authorization"],
+  cacheKeyRewrites: [KeyRewrite(pattern: "^https?://[^/]+/(hls|pd)/[^/]+/", replacement: "kp/$1/")],
   memoryReleaser: nil,
   silent: false,
   audioFocus: .exclusive
@@ -134,11 +135,19 @@ val media = MediaLayer.open(OpenConfig(
   defaults = defaultLimits(),
   pool = defaultPoolSettings(),
   namespaceHeaders = listOf("Authorization"),
+  cacheKeyRewrites = listOf(KeyRewrite("^https?://[^/]+/(hls|pd)/[^/]+/", "kp/$1/")),
   memoryReleaser = null,
   silent = false,
   audioFocus = AudioFocus.EXCLUSIVE
 ))
 ```
+
+`cacheKeyRewrites` is a list of `KeyRewrite(pattern, replacement)`. The core applies them in order to the URL of a source with regex replace-all semantics (`$1` groups allowed). The result is the cache key. With the example above, `https://h1.cdn.net/hls/TOKENA/8/a.ts` and `https://h2.cdn.net/hls/TOKENB/8/a.ts` share the key `kp/hls/8/a.ts`, so a new token or host reads the segment from disk. A URL that no pattern matches keeps its full URL as key.
+
+- A playlist URL (`.m3u8`) is never rewritten. A new token fetches a fresh playlist.
+- Requests to the origin keep the real URL. Only the key changes.
+- An invalid pattern fails `open` with `InvalidSpec` and names the pattern.
+- `MediaLayer.open` in `MediaLayerUI` and `kotlin/ui` takes the same list as the parameter `cacheKeyRewrites`. The default is an empty list: the key is the full URL.
 
 ## Where to go next
 

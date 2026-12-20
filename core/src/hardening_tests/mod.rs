@@ -113,7 +113,7 @@ impl Drop for Active<'_> {
 #[async_trait]
 impl Loader for HangingLoader {
     fn cache_key(&self, url: &str, headers: &HashMap<String, String>) -> String {
-        crate::identity::namespaced_key(url, headers, &[])
+        crate::identity::KeyRule::default().key(url, headers)
     }
 
     async fn load(&self, _: &str, _: &HashMap<String,String>, _: Priority, _: &Notify) -> Result<u64, LoadError> {

@@ -8,7 +8,7 @@ use super::tones::{CacheTones, Tones, MEMO_ENTRIES};
 use crate::cache::{classify_kind, Cache, CacheStore, Clock, Options as CacheOptions, SystemClock};
 use crate::change::Change;
 use crate::fetch::Fetcher;
-use crate::identity::cache_key;
+use crate::identity::KeyRule;
 use crate::limits::{EvictionStrategy, Limits, LimitsError};
 use crate::memory::{effective_ceiling, DeviceMemory, Ledger, ShareTuning};
 use crate::pool::{DeviceProfile, PoolConfig, ProfileTuning, Ring};
@@ -66,6 +66,7 @@ pub struct Assembly {
     pub defaults: Limits,
     pub pool: PoolSettings,
     pub namespace_headers: Vec<String>,
+    pub cache_key_rewrites: Vec<crate::identity::Rewrite>,
     pub image_windows: Vec<(String, PageWindow)>,
     pub forward_headers: Option<Vec<String>>,
     pub eviction_overrides: HashMap<crate::cache::Kind, EvictionStrategy>,
@@ -119,9 +120,8 @@ impl CacheControl for Cache {
         if Cache::clear_checked(self, kind).await.1 { Ok(()) } else { Err(crate::api::MediaError::Unexpected { detail: "cache clear failed".to_string() }) }
     }
 
-    async fn purge(&self, url: &str) {
-        let key = cache_key(url);
-        Cache::remove(self, &key).await;
+    async fn purge(&self, key: &str) {
+        Cache::remove(self, key).await;
         Cache::purge_prefix(self, &format!("{key}#")).await;
     }
 
@@ -178,7 +178,7 @@ impl PrefetchControl for Prefetcher {
 }
 
 pub async fn assemble(config: Assembly) -> Result<Parts, MediaError> {
-    let Assembly { failures, dir, fetcher, settings, factory, device, defaults, pool, namespace_headers, image_windows, forward_headers, eviction_overrides, silent, watchdog } = config;
+    let Assembly { failures, dir, fetcher, settings, factory, device, defaults, pool, namespace_headers, cache_key_rewrites, image_windows, forward_headers, eviction_overrides, silent, watchdog } = config;
     #[cfg(test)]
     if let Some(delay) = super::test_support::assembly_delay(&dir) {
         tokio::time::sleep(delay).await;
@@ -194,7 +194,7 @@ pub async fn assemble(config: Assembly) -> Result<Parts, MediaError> {
     let ledger = ledger_for(&limits, device);
     let cache = Cache::open_with(dir, limits, CacheOptions { change: change.clone(), overrides: eviction_overrides, failures: failures.clone(), ..CacheOptions::default() });
     let store: Arc<dyn ByteStore> = Arc::new(CacheStore::new(cache.clone(), Arc::new(classify_kind)));
-    let mut proxy_config = ProxyConfig { ledger: ledger.clone(), namespace_headers, failures: failures.clone(), ..ProxyConfig::from_limits(&limits) };
+    let mut proxy_config = ProxyConfig { ledger: ledger.clone(), key_rule: KeyRule::new(namespace_headers, cache_key_rewrites), failures: failures.clone(), ..ProxyConfig::from_limits(&limits) };
     if let Some(headers) = forward_headers {
         proxy_config.policy.forwarded_headers = headers;
     }

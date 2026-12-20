@@ -2,7 +2,6 @@ use super::test_support::{assembly, shared, FakeSettings, MockFactory};
 use super::*;
 use crate::cache::{self, Cache};
 use crate::fetch::mock::{MockFetcher, Script};
-use crate::identity::cache_key;
 use crate::limits::Limits;
 use crate::memory::DeviceMemory;
 use crate::pool::{Command, Ring};
@@ -76,7 +75,7 @@ async fn inv_api_09_purge_removes_the_entry_of_the_url_and_its_ranged_blocks() {
     let dir = tempfile::tempdir().unwrap();
     let url = "https://cdn.test/a.mp4";
     let cache = Cache::open(dir.path(), Limits::default());
-    for key in [cache_key(url), format!("{}#0", cache_key(url)), format!("{}#1", cache_key(url)), "https://cdn.test/b.mp4".to_string()] {
+    for key in [url.to_string(), format!("{url}#0"), format!("{url}#1"), "https://cdn.test/b.mp4".to_string()] {
         cache.put(&key, cache::Kind::Stream, b"bytes").await.unwrap();
     }
 
@@ -84,6 +83,24 @@ async fn inv_api_09_purge_removes_the_entry_of_the_url_and_its_ranged_blocks() {
 
     assert_eq!(cache.stats().await.file_count, 1);
     assert!(cache.contains("https://cdn.test/b.mp4").await);
+}
+
+#[tokio::test]
+async fn inv_cache_38_purge_of_a_new_url_removes_the_entry_stored_under_the_old_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = assembly(dir.path(), Arc::new(MockFetcher::default()), shared::<MockFactory>());
+    config.cache_key_rewrites = vec![crate::identity::Rewrite::compile("^https?://[^/]+/hls/[^/]+/", "kp/").unwrap()];
+    let parts = assemble(config).await.unwrap();
+    let stored = parts.proxy.key_for("https://h1.test/hls/TOKENA/8/a.mp4/seg.ts", &Default::default());
+    for key in [stored.clone(), format!("{stored}#0"), "https://cdn.test/b.mp4".to_string()] {
+        parts.cache.put(&key, cache::Kind::Stream, b"bytes").await.unwrap();
+    }
+
+    parts.routes.purge("https://h2.test/hls/TOKENB/8/a.mp4/seg.ts").await;
+
+    assert_eq!(stored, "kp/8/a.mp4/seg.ts");
+    assert_eq!(parts.cache.stats().await.file_count, 1);
+    assert!(parts.cache.contains("https://cdn.test/b.mp4").await);
 }
 
 #[tokio::test]

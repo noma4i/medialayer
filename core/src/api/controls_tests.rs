@@ -55,6 +55,7 @@ fn rig_on(settings: Arc<FakeSettings>) -> Rig {
     let ports = ControlPorts {
         tones: tones.clone(),
         cache: cache.clone(),
+        key_rule: crate::identity::KeyRule::default(),
         pool: pool.clone(),
         prefetch: prefetch.clone(),
         settings: settings.clone(),

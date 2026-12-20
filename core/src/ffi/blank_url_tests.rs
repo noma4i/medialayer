@@ -23,7 +23,7 @@ fn caller() -> tokio::runtime::Runtime {
 fn layer_over(dir: &std::path::Path, factory: &Arc<MockFactory>, caller: &tokio::runtime::Runtime) -> Arc<MediaLayer> {
     caller.block_on(async {
         let parts = crate::api::assemble(assembly(dir, Arc::new(MockFetcher::default()), factory.clone())).await.unwrap();
-        MediaLayer::from_parts(None, Handle::current(), parts, None, Vec::new())
+        MediaLayer::from_parts(None, Handle::current(), parts, None, crate::identity::KeyRule::default())
     })
 }
 

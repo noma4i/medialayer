@@ -78,7 +78,7 @@ fn inv_ffi_17_closing_during_a_held_assembly_leaves_neither_the_queue_nor_the_ow
         .await;
         Err::<crate::api::Parts, MediaError>(MediaError::Unexpected { detail: "held assembly ended".to_string() })
     };
-    let layer = MediaLayer::assembling(build, held, None, Vec::new(), IngressLimits::default(), Pause::new());
+    let layer = MediaLayer::assembling(build, held, None, crate::identity::KeyRule::default(), IngressLimits::default(), Pause::new());
     entered.recv_timeout(Duration::from_secs(10)).expect("the assembly never started");
     let queue = Arc::downgrade(layer.queue());
     let owner = layer.closing_ref();
@@ -132,7 +132,7 @@ fn inv_ffi_12_shutdown_answers_a_call_that_waits_for_the_assembly_with_closed() 
             std::future::pending::<Result<crate::api::Parts, MediaError>>().await
         },
         None,
-        Vec::new(),
+        crate::identity::KeyRule::default(),
         IngressLimits::default(),
         Pause::new(),
     );
@@ -341,7 +341,7 @@ fn inv_ffi_17_closed_means_the_cancelled_assembly_future_is_already_dropped() {
             std::future::pending::<Result<crate::api::Parts, MediaError>>().await
         },
         None,
-        Vec::new(),
+        crate::identity::KeyRule::default(),
         IngressLimits::default(),
         Pause::new(),
     );

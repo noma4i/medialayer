@@ -7,17 +7,17 @@ fn headers(pairs: &[(&str, &str)]) -> std::collections::HashMap<String, String> 
 #[test]
 fn inv_proxy_15_the_key_follows_only_the_listed_headers_that_carry_a_value() {
     let url = "https://cdn.example.com/a.mp4";
-    let listed = vec!["authorization".to_string()];
-    let a = namespaced_key(url, &headers(&[("Authorization", "a")]), &listed);
-    let b = namespaced_key(url, &headers(&[("Authorization", "b")]), &listed);
+    let listed = KeyRule::new(vec!["authorization".to_string()], Vec::new());
+    let a = listed.key(url, &headers(&[("Authorization", "a")]));
+    let b = listed.key(url, &headers(&[("Authorization", "b")]));
 
     assert_ne!(a, b);
     assert!(a.starts_with(url));
-    assert_eq!(a, namespaced_key(url, &headers(&[("AUTHORIZATION", "a"), ("Accept", "*/*")]), &listed));
+    assert_eq!(a, listed.key(url, &headers(&[("AUTHORIZATION", "a"), ("Accept", "*/*")])));
     let plain = [
-        ("no listed names", namespaced_key(url, &headers(&[("Authorization", "a")]), &[])),
-        ("header absent", namespaced_key(url, &headers(&[("Accept", "*/*")]), &listed)),
-        ("header empty", namespaced_key(url, &headers(&[("Authorization", "")]), &listed)),
+        ("no listed names", KeyRule::default().key(url, &headers(&[("Authorization", "a")]))),
+        ("header absent", listed.key(url, &headers(&[("Accept", "*/*")]))),
+        ("header empty", listed.key(url, &headers(&[("Authorization", "")]))),
     ];
     for (name, key) in plain {
         assert_eq!(key, url, "{name}");

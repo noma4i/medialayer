@@ -16,6 +16,7 @@ pub const LIMITS_KEY: &str = "medialayer.limits";
 pub struct ControlPorts {
     pub tones: Arc<super::tones::Tones>,
     pub cache: Arc<dyn CacheControl>,
+    pub key_rule: crate::identity::KeyRule,
     pub pool: Arc<dyn PoolControl>,
     pub prefetch: Arc<dyn PrefetchControl>,
     pub settings: Arc<dyn SettingsStore>,
@@ -141,8 +142,12 @@ impl Controls {
 
     pub async fn purge(&self, url: &str) {
         self.ports.prefetch.forget_loaded(Some(url));
+        let key = self.ports.key_rule.key(url, &std::collections::HashMap::new());
         self.ports.tones.forget(url);
-        self.ports.cache.purge(url).await;
+        if key != url {
+            self.ports.tones.forget(&key);
+        }
+        self.ports.cache.purge(&key).await;
         self.ports.transport.forget_downloads(Some(url));
         self.revision.fetch_add(1, Ordering::SeqCst);
         self.publish_stats().await;

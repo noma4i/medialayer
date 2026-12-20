@@ -71,6 +71,7 @@ pub(super) fn config(dir: &std::path::Path, fetcher: Arc<dyn Fetcher>, settings:
         defaults: default_limits(),
         pool: default_pool_settings(),
         namespace_headers: Vec::new(),
+        cache_key_rewrites: Vec::new(),
         image_windows: Vec::new(),
         forward_headers: None,
         evict_video: None,

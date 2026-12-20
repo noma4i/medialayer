@@ -114,8 +114,8 @@ impl PageReadiness {
         }
         self._task = page.clone().map(|items| {
             // Every receiver exists before the task runs: an outcome that lands while the cache is checked or an earlier source is awaited stays queued for its own.
-            let namespaced = assembled.routes.namespaced();
-            let receivers = items.iter().map(|_| if namespaced { assembled.stage.settled_by_key() } else { assembled.stage.settled() }).collect();
+            let rekeys = assembled.routes.rekeys();
+            let receivers = items.iter().map(|_| if rekeys { assembled.stage.settled_by_key() } else { assembled.stage.settled() }).collect();
             AbortOnDrop::new(handle.spawn(prepare(assembled.clone(), items, receivers, self.sink.clone(), epoch)))
         });
         self.watched = Some((revision, page));
@@ -172,7 +172,7 @@ async fn all_available(assembled: &Assembled, items: &[MediaItem]) -> bool {
 
 /// How the outcomes of this source are named on the receiver `follow` picked.
 fn awaited_name<'a>(assembled: &Assembled, item: &'a MediaItem) -> Cow<'a, str> {
-    if assembled.routes.namespaced() { Cow::Owned(assembled.routes.cache_key(&item.url, &item.headers)) } else { Cow::Borrowed(&item.url) }
+    if assembled.routes.rekeys() { Cow::Owned(assembled.routes.cache_key(&item.url, &item.headers)) } else { Cow::Borrowed(&item.url) }
 }
 
 /// Ends when the source is in the cache: at once, or when a load of that url ends.

@@ -47,6 +47,7 @@ impl Assembled {
         let ports = ControlPorts {
             tones: parts.tones.clone(),
             cache: Arc::new(parts.cache),
+            key_rule: parts.proxy.key_rule().clone(),
             pool: Arc::new(parts.stage.clone()),
             prefetch: Arc::new(parts.prefetcher.clone()),
             settings: parts.settings,
