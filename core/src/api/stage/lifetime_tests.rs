@@ -3,7 +3,7 @@ use crate::api::ports::PoolControl;
 use crate::api::signals::{SignalPorts, Signals};
 use crate::api::source::MediaItem;
 use crate::api::slots::{PlayerSlot, SlotCall};
-use crate::api::test_support::{eventually, rig, shared, url_of, videos, FakeRelease, Rig};
+use crate::api::test_support::{eventually, rig, shared, url_of, videos, FakeRelease, FakeTransport, Rig};
 use crate::api::tones::{TonePixels, TonePreparation};
 use crate::api::types::Kind;
 use crate::fetch::mock::Script;
@@ -25,6 +25,7 @@ fn signals(rig: &Rig) -> Signals {
             prefetch: Arc::new(rig.parts.prefetcher.clone()),
             directives: Arc::new(stage),
             release: shared::<FakeRelease>(),
+            transport: shared::<FakeTransport>(),
             suspendable: vec![Arc::new(rig.parts.prefetcher.clone()), Arc::new(rig.parts.tones.clone())],
             ledger: rig.parts.ledger.clone(),
             clock: rig.parts.clock.clone(),

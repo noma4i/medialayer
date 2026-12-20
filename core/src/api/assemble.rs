@@ -151,6 +151,10 @@ impl TransportControl for Proxy {
     fn set_limits(&self, limits: &Limits) {
         Proxy::set_limits(self, limits);
     }
+
+    fn shed_memory(&self) {
+        Proxy::shed_memory(self);
+    }
 }
 
 impl Suspendable for Prefetcher {

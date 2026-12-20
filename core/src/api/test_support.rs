@@ -243,9 +243,13 @@ impl PrefetchControl for FakePrefetch {
 pub struct FakeTransport {
     pub limits: Mutex<Vec<Limits>>,
     pub forgotten_downloads: Mutex<Vec<Option<String>>>,
+    pub sheds: AtomicUsize,
 }
 
 impl TransportControl for FakeTransport {
+    fn shed_memory(&self) {
+        self.sheds.fetch_add(1, Ordering::SeqCst);
+    }
     fn forget_downloads(&self, url: Option<&str>) {
         self.forgotten_downloads.lock().unwrap().push(url.map(str::to_string));
     }

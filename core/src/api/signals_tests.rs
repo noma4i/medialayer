@@ -1,4 +1,4 @@
-use super::test_support::{eventually, shared, unload, FakeDirectives, FakePool, FakePrefetch, FakeRelease};
+use super::test_support::{eventually, shared, unload, FakeDirectives, FakePool, FakePrefetch, FakeRelease, FakeTransport};
 use super::*;
 use crate::cache::SystemClock;
 use crate::memory::{Ledger, Step};
@@ -12,6 +12,7 @@ struct Rig {
     prefetch: Arc<FakePrefetch>,
     directives: Arc<FakeDirectives>,
     release: Arc<FakeRelease>,
+    transport: Arc<FakeTransport>,
     signals: Signals,
     ledger: Ledger,
 }
@@ -21,6 +22,7 @@ fn rig() -> Rig {
     let prefetch: Arc<FakePrefetch> = shared();
     let directives: Arc<FakeDirectives> = shared();
     let release: Arc<FakeRelease> = shared();
+    let transport: Arc<FakeTransport> = shared();
     let ledger = Ledger::new(1 << 30);
     let signals = Signals::new(
         &Handle::current(),
@@ -29,12 +31,13 @@ fn rig() -> Rig {
             prefetch: prefetch.clone(),
             directives: directives.clone(),
             release: release.clone(),
+            transport: transport.clone(),
             suspendable: Vec::new(),
             ledger: ledger.clone(),
             clock: Arc::new(SystemClock),
         },
     );
-    Rig { pool, prefetch, directives, release, signals, ledger }
+    Rig { pool, prefetch, directives, release, transport, signals, ledger }
 }
 
 #[tokio::test(start_paused = true)]
@@ -103,7 +106,7 @@ async fn inv_heal_16_signals_resume_after_pool_panics() {
     let pool = Arc::new(PanicPool { inner: FakePool::default(), first: std::sync::atomic::AtomicBool::new(true) });
     let signals = Signals::new(&Handle::current(), SignalPorts {
         pool: pool.clone(), prefetch: shared::<FakePrefetch>(), directives: shared::<FakeDirectives>(),
-        release: shared::<FakeRelease>(), suspendable: Vec::new(), ledger: Ledger::new(1000), clock: Arc::new(SystemClock),
+        release: shared::<FakeRelease>(), transport: shared::<FakeTransport>(), suspendable: Vec::new(), ledger: Ledger::new(1000), clock: Arc::new(SystemClock),
     });
     signals.memory_warning(Pressure::Critical);
     eventually(|| !pool.first.load(Ordering::SeqCst)).await;
@@ -127,6 +130,20 @@ async fn inv_api_05_memory_warning_lowers_the_step_and_releases_slots_by_level()
         eventually(|| !events(&rig).is_empty()).await;
         assert_eq!(events(&rig), vec![event.to_string()]);
         assert_eq!(*rig.pool.steps.lock().unwrap(), vec![step]);
+    }
+}
+
+#[tokio::test]
+async fn inv_proxy_48_critical_pressure_and_background_shed() {
+    for (trigger, sheds) in [
+        (Box::new(|signals: &Signals| signals.memory_warning(Pressure::Critical)) as Box<dyn Fn(&Signals)>, 1),
+        (Box::new(|signals: &Signals| signals.memory_warning(Pressure::Moderate)), 0),
+        (Box::new(|signals: &Signals| signals.background()), 1),
+    ] {
+        let rig = rig();
+        trigger(&rig.signals);
+        eventually(|| !events(&rig).is_empty() && rig.transport.sheds.load(Ordering::SeqCst) == sheds).await;
+        assert_eq!(rig.transport.sheds.load(Ordering::SeqCst), sheds);
     }
 }
 

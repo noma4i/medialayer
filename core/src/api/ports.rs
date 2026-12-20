@@ -36,6 +36,7 @@ pub trait PoolControl: Send + Sync {
 pub trait TransportControl: Send + Sync {
     fn set_limits(&self, limits: &Limits);
     fn forget_downloads(&self, url: Option<&str>);
+    fn shed_memory(&self);
 }
 
 pub trait PrefetchControl: Send + Sync {

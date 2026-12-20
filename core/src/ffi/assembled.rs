@@ -66,6 +66,7 @@ impl Assembled {
                 prefetch: Arc::new(parts.prefetcher),
                 directives: Arc::new(parts.stage.clone()),
                 release,
+                transport: Arc::new(parts.proxy.clone()),
                 suspendable,
                 ledger: parts.ledger,
                 clock: parts.clock,

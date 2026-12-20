@@ -320,6 +320,10 @@ impl Proxy {
         self.inner.forget_parked(url);
     }
 
+    pub fn shed_memory(&self) {
+        self.inner.shed_inherited();
+    }
+
     pub async fn ping(&self) -> bool {
         let port = self.port();
         if port == 0 {

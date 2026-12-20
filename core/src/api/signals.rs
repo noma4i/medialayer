@@ -1,5 +1,5 @@
 use super::guard::AbortOnDrop;
-use super::ports::{MemoryRelease, PoolControl, PrefetchControl, SlotDirectives, Suspendable};
+use super::ports::{MemoryRelease, PoolControl, PrefetchControl, SlotDirectives, Suspendable, TransportControl};
 use super::types::Pressure;
 use crate::cache::Clock;
 use crate::memory::{Degradation, Ledger};
@@ -70,6 +70,7 @@ struct Reaction {
     prefetch: Arc<dyn PrefetchControl>,
     directives: Arc<dyn SlotDirectives>,
     release: Arc<dyn MemoryRelease>,
+    transport: Arc<dyn TransportControl>,
     suspendable: Vec<Arc<dyn Suspendable>>,
     ledger: Ledger,
     clock: Arc<dyn Clock>,
@@ -88,6 +89,7 @@ pub struct SignalPorts {
     pub prefetch: Arc<dyn PrefetchControl>,
     pub directives: Arc<dyn SlotDirectives>,
     pub release: Arc<dyn MemoryRelease>,
+    pub transport: Arc<dyn TransportControl>,
     pub suspendable: Vec<Arc<dyn Suspendable>>,
     pub ledger: Ledger,
     pub clock: Arc<dyn Clock>,
@@ -95,10 +97,10 @@ pub struct SignalPorts {
 
 impl Signals {
     pub fn new(handle: &Handle, ports: SignalPorts) -> Signals {
-        let SignalPorts { pool, prefetch, directives, release, suspendable, ledger, clock } = ports;
+        let SignalPorts { pool, prefetch, directives, release, transport, suspendable, ledger, clock } = ports;
         let queue = Arc::new(Queue { pending: Mutex::new(VecDeque::new()), wake: Notify::new() });
         let blocking = Arc::new(Mutex::new(JoinSet::new()));
-        let reaction = Arc::new(Reaction { pool, prefetch, directives, release, suspendable, ledger, clock, degradation: Mutex::new((Degradation::default(), None)), blocking: blocking.clone() });
+        let reaction = Arc::new(Reaction { pool, prefetch, directives, release, transport, suspendable, ledger, clock, degradation: Mutex::new((Degradation::default(), None)), blocking: blocking.clone() });
         let inbox = queue.clone();
         let worker = super::guard::restart(handle, "signals", move || {
             let inbox = inbox.clone();
@@ -164,8 +166,12 @@ impl Reaction {
                 self.lower_step(Some(level));
                 let directives = self.pool.release_under(self.clock.now_ms(), level.into());
                 self.dispatch(directives);
+                if level == Pressure::Critical {
+                    self.transport.shed_memory();
+                }
             }
             Signal::Background => {
+                self.transport.shed_memory();
                 self.suspendable.iter().for_each(|work| work.suspend());
                 self.dispatch(self.pool.background());
             }

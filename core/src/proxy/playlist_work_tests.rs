@@ -49,17 +49,17 @@ async fn inv_proxy_15_stored_playlist_reuses_the_same_version() {
     assert_eq!(crate::hls::work::URLS.with(|value| value.get()), 3);
     assert!(inner.config.ledger.used() > 0);
     proxy.forget_playlists(Some(target));
-    assert_eq!(inner.config.ledger.used(), 0);
+    assert_eq!(inner.config.ledger.used(), super::super::inner::locked(&inner.registered_headers).inherited_bytes());
     drop(proxy.playlist_plan(target, &HashMap::new()).await.unwrap());
     proxy.forget_playlists(None);
-    assert_eq!(inner.config.ledger.used(), 0);
+    assert_eq!(inner.config.ledger.used(), super::super::inner::locked(&inner.registered_headers).inherited_bytes());
     drop(proxy.playlist_plan(target, &HashMap::new()).await.unwrap());
     proxy.restart(0).await.unwrap();
-    assert_eq!(inner.config.ledger.used(), 0);
+    assert_eq!(inner.config.ledger.used(), super::super::inner::locked(&inner.registered_headers).inherited_bytes());
     drop(proxy.playlist_plan(target, &HashMap::new()).await.unwrap());
     store.clear();
     assert!(proxy.playlist_plan(target, &HashMap::new()).await.is_none());
-    assert_eq!(inner.config.ledger.used(), 0);
+    assert_eq!(inner.config.ledger.used(), super::super::inner::locked(&inner.registered_headers).inherited_bytes());
     proxy.stop().await;
 }
 

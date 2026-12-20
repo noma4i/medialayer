@@ -9,6 +9,7 @@ use crate::hls::is_manifest_url;
 use super::slots::{Priority, PrioritySlots};
 use crate::fetch::Fetcher;
 use super::recent::Recent;
+use crate::memory::{Ledger, Owner, Reservation};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, AtomicUsize, Ordering};
@@ -111,7 +112,15 @@ type Headers = Arc<HashMap<String, String>>;
 /// The references one playlist passed its headers to.
 struct Inherited {
     headers: Headers,
-    urls: Vec<String>,
+    urls: Vec<Arc<str>>,
+    _held: Reservation,
+}
+
+pub(super) fn group_bytes(urls: &[String], headers: &HashMap<String, String>) -> u64 {
+    let per_url = std::mem::size_of::<Arc<str>>() + std::mem::size_of::<(Arc<str>, Headers)>() + 2 * std::mem::size_of::<usize>();
+    let urls: usize = urls.iter().map(|url| url.len() + per_url).sum();
+    let headers: usize = headers.iter().map(|(name, value)| name.len() + value.len() + std::mem::size_of::<(String, String)>()).sum();
+    (urls + headers + std::mem::size_of::<Inherited>()) as u64
 }
 
 /// Explicit headers (`register_headers`) and headers inherited through playlist references.
@@ -119,7 +128,7 @@ struct Inherited {
 pub(super) struct Registry {
     explicit: Recent<Headers>,
     groups: Recent<Inherited>,
-    index: HashMap<String, Headers>,
+    index: HashMap<Arc<str>, Headers>,
     inherited_total: usize,
     #[cfg(test)]
     keep_calls: std::cell::Cell<usize>,
@@ -182,7 +191,7 @@ impl Registry {
         });
     }
 
-    fn insert_inherited(&mut self, urls: &[String], headers: &HashMap<String, String>) {
+    fn insert_inherited(&mut self, ledger: &Ledger, urls: &[String], headers: &HashMap<String, String>) {
         if urls.is_empty() {
             return;
         }
@@ -192,12 +201,26 @@ impl Registry {
         if let Some(old) = self.groups.remove(&key) {
             self.drop_group(old);
         }
+        let bytes = group_bytes(urls, headers);
+        let held = loop {
+            match ledger.reserve(Owner::ProxyBuffer, bytes) {
+                Ok(held) => break held,
+                Err(_) => match self.groups.pop_oldest() {
+                    Some((_, oldest)) => self.drop_group(oldest),
+                    None => {
+                        crate::trace!("proxy", "headers refused {bytes}");
+                        return;
+                    }
+                },
+            }
+        };
         let headers = Arc::new(headers.clone());
-        for url in urls {
+        let urls: Vec<Arc<str>> = urls.iter().map(|url| Arc::from(url.as_str())).collect();
+        for url in &urls {
             self.index.insert(url.clone(), headers.clone());
         }
         self.inherited_total += urls.len();
-        self.groups.insert(&key, Inherited { headers, urls: urls.to_vec() }, |_, _| false);
+        self.groups.insert(&key, Inherited { headers, urls, _held: held }, |_, _| false);
         while self.inherited_total > MAX_INHERITED {
             let Some((_, oldest)) = self.groups.pop_oldest() else { break };
             self.drop_group(oldest);
@@ -205,12 +228,43 @@ impl Registry {
     }
 
     fn drop_group(&mut self, group: Inherited) {
-        self.inherited_total -= group.urls.len();
+        Self::unindex(&mut self.index, &mut self.inherited_total, &group);
+    }
+
+    fn unindex(index: &mut HashMap<Arc<str>, Headers>, total: &mut usize, group: &Inherited) {
+        *total -= group.urls.len();
         for url in &group.urls {
-            if self.index.get(url).is_some_and(|current| Arc::ptr_eq(current, &group.headers)) {
-                self.index.remove(url);
+            if index.get(&**url).is_some_and(|current| Arc::ptr_eq(current, &group.headers)) {
+                index.remove(&**url);
             }
         }
+    }
+
+    /// Drops every inherited group whose first url has no window plan.
+    fn shed(&mut self, planned: impl Fn(&str) -> bool) {
+        let (index, total) = (&mut self.index, &mut self.inherited_total);
+        self.groups.retain(|_, group| {
+            let keep = group.urls.first().is_some_and(|url| planned(url));
+            if !keep {
+                Self::unindex(index, total, group);
+            }
+            keep
+        });
+    }
+
+    #[cfg(test)]
+    pub fn inherited_bytes(&mut self) -> u64 {
+        let mut total = 0;
+        self.groups.retain(|_, group| {
+            total += group._held.bytes();
+            true
+        });
+        total
+    }
+
+    #[cfg(test)]
+    pub fn inherited_groups(&self) -> usize {
+        self.groups.len()
     }
 }
 
@@ -308,7 +362,11 @@ impl ProxyShared {
     }
 
     pub fn inherit_headers(&self, urls: &[String], headers: &HashMap<String, String>) {
-        locked(&self.registered_headers).insert_inherited(urls, headers);
+        locked(&self.registered_headers).insert_inherited(&self.config.ledger, urls, headers);
+    }
+
+    pub fn shed_inherited(&self) {
+        locked(&self.registered_headers).shed(|url| self.windows.is_planned(url));
     }
 
     pub fn upstream_headers(&self, url: &str, incoming: &HashMap<String, String>) -> HashMap<String, String> {
