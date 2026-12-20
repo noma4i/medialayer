@@ -834,6 +834,7 @@ class MediaCameraTest {
     eventually("unbound") { rig.backend.count("unbind") == 1 && rig.counters.released.get() == 1 }
     assertFalse(recorded.exists())
     assertTrue(stopping.await().isFailure)
+    eventually("the idle state is published") { rig.camera.state.value.let { it.phase == CameraPhase.IDLE && it.recordedMs == 0UL } }
     assertEquals(CameraPhase.IDLE to 0UL, rig.camera.state.value.phase to rig.camera.state.value.recordedMs)
     eventually("microphone given back") { !rig.audio.isRecording }
   }
@@ -1087,6 +1088,7 @@ class MediaCameraTest {
       ready(rig)
       rig.camera.focus(PreviewPoint(0.25f, 0.75f), lock = true)
       eventually("focus 1 reached the backend") { rig.backend.count("focus 1 lock=true") == 1 }
+      eventually("focus 1 is published") { rig.camera.state.value.focus?.id == 1uL }
       val first = checkNotNull(rig.camera.state.value.focus)
       assertEquals(listOf<Any>(1uL, 0.25f, 0.75f, true, false), listOf(first.id, first.point.x, first.point.y, first.locked, first.done))
       rig.backend.heldFocus[0](true)
@@ -1094,6 +1096,7 @@ class MediaCameraTest {
 
       rig.camera.focus(PreviewPoint(0.5f, 0.5f))
       eventually("focus 2 reached the backend") { rig.backend.count("focus 2 lock=false") == 1 }
+      eventually("focus 2 is published") { rig.camera.state.value.focus?.id == 2uL }
       val second = checkNotNull(rig.camera.state.value.focus)
       assertEquals(listOf<Any>(2uL, false, false), listOf(second.id, second.locked, second.done))
       rig.backend.heldFocus[0](true)
@@ -1116,6 +1119,7 @@ class MediaCameraTest {
       ready(rig)
       rig.camera.focus(PreviewPoint(0.25f, 0.75f), lock = true)
       eventually("focus 1 reached the backend") { rig.backend.count("focus 1 lock=false") == 1 }
+      eventually("focus 1 is published") { rig.camera.state.value.focus?.id == 1uL }
       assertEquals(false, rig.camera.state.value.focus?.locked)
     } finally {
       rig.camera.close()
@@ -1415,6 +1419,7 @@ class MediaCameraTest {
     rig.backend.opensOnBind = false
     rig.camera.setLens(CameraLens.FRONT)
     eventually("front bound") { rig.backend.count("bind FRONT") == 1 }
+    eventually("the facts are cleared") { rig.camera.state.value.facts == null }
     assertNull(rig.camera.state.value.facts)
 
     rig.backend.emit(CaptureEvent.Opened(0.5f, 20f, rig.backend.facts))
