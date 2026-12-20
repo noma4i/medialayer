@@ -64,6 +64,18 @@ fn inv_proxy_45_playlist_limit_round_trips_and_a_text_without_the_key_decodes_to
 }
 
 #[test]
+fn inv_cache_40_disk_care_keys_round_trip_and_a_text_without_them_decodes_to_defaults() {
+    let limits = Limits { disk_reserve: 123 * MIB, playlist_max_age_days: 3, ..Limits::default() };
+    assert_eq!(Limits::decode(Limits::default(), &limits.encode()), Ok(limits));
+    let off = Limits { disk_reserve: 0, playlist_max_age_days: 0, ..Limits::default() };
+    assert_eq!(Limits::decode(Limits::default(), &off.encode()), Ok(off));
+    let saved_by_3_71_0: String = Limits::default().encode().lines().filter(|line| !line.starts_with("disk_reserve=") && !line.starts_with("playlist_max_age_days=")).map(|line| format!("{line}\n")).collect();
+    assert!(!saved_by_3_71_0.contains("disk_reserve") && !saved_by_3_71_0.contains("playlist_max_age_days"));
+    let decoded = Limits::decode(Limits::default(), &saved_by_3_71_0).unwrap();
+    assert_eq!((decoded.disk_reserve, decoded.playlist_max_age_days), (500 * MIB, 7));
+}
+
+#[test]
 fn inv_cache_37_kind_budget_keys_round_trip_and_absent_is_none() {
     let limits = Limits { image_budget: Some(100 * MIB), video_budget: Some(200 * MIB), ..Limits::default() };
     let text = limits.encode();

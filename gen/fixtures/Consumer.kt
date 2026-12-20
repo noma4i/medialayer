@@ -53,6 +53,8 @@ class GeneratedSourcesTest {
     assertEquals(192UL * 1024UL * 1024UL, limits.memoryBudget)
     assertEquals(180u, limits.timeoutSeconds)
     assertEquals(5u, limits.maxConcurrent)
+    assertEquals(256UL * 1024UL * 1024UL, limits.diskReserve)
+    assertEquals(3u, limits.playlistMaxAgeDays)
     assertEquals(7200u, limits.dedupeWindowSeconds)
     assertEquals(250u, limits.dedupeMaxEntries)
     assertEquals(80u, limits.prefetchBudgetMib)

@@ -5,6 +5,8 @@ cache do
   memory 192.mib
   timeout 3.minutes
   max_concurrent 5
+  disk_reserve 256.mib
+  playlist_max_age 3.days
   dedupe window: 2.hours, entries: 250
   prefetch_budget 80.mib
   namespace headers: [:authorization, :cookie]

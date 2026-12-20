@@ -31,6 +31,8 @@ pub struct Limits {
     pub timeout_seconds: u32,
     pub max_concurrent: u32,
     pub max_playlist_concurrent: u32,
+    pub disk_reserve: u64,
+    pub playlist_max_age_days: u32,
     pub dedupe_window_seconds: u32,
     pub dedupe_max_entries: u32,
     pub playback_chunks_ahead: u32,
@@ -81,6 +83,8 @@ impl Default for Limits {
             timeout_seconds: 30,
             max_concurrent: 2,
             max_playlist_concurrent: 8,
+            disk_reserve: 500 * MIB,
+            playlist_max_age_days: 7,
             dedupe_window_seconds: 60,
             dedupe_max_entries: 500,
             playback_chunks_ahead: 2,
@@ -147,7 +151,7 @@ impl Limits {
     fn encode_base(&self) -> String {
         format!(
             "budget={}\nmin_budget={}\nshrink_to={}\nmemory_budget={}\nslots={}\nprefetch_from={}\nprefetch_to={}\n\
-             leading_chunks={}\nprefetch_budget_mib={}\ntimeout_seconds={}\nmax_concurrent={}\nmax_playlist_concurrent={}\ndedupe_window_seconds={}\ndedupe_max_entries={}\n\
+             leading_chunks={}\nprefetch_budget_mib={}\ntimeout_seconds={}\nmax_concurrent={}\nmax_playlist_concurrent={}\ndisk_reserve={}\nplaylist_max_age_days={}\ndedupe_window_seconds={}\ndedupe_max_entries={}\n\
              playback_chunks_ahead={}\nstrategy={}\n",
             self.budget,
             self.min_budget,
@@ -161,6 +165,8 @@ impl Limits {
             self.timeout_seconds,
             self.max_concurrent,
             self.max_playlist_concurrent,
+            self.disk_reserve,
+            self.playlist_max_age_days,
             self.dedupe_window_seconds,
             self.dedupe_max_entries,
             self.playback_chunks_ahead,
@@ -198,6 +204,8 @@ impl Limits {
             "timeout_seconds" => self.timeout_seconds = number("timeout_seconds", value)?,
             "max_concurrent" => self.max_concurrent = number("max_concurrent", value)?,
             "max_playlist_concurrent" => self.max_playlist_concurrent = number("max_playlist_concurrent", value)?,
+            "disk_reserve" => self.disk_reserve = number("disk_reserve", value)?,
+            "playlist_max_age_days" => self.playlist_max_age_days = number("playlist_max_age_days", value)?,
             "dedupe_window_seconds" => self.dedupe_window_seconds = number("dedupe_window_seconds", value)?,
             "dedupe_max_entries" => self.dedupe_max_entries = number("dedupe_max_entries", value)?,
             "playback_chunks_ahead" => self.playback_chunks_ahead = number("playback_chunks_ahead", value)?,

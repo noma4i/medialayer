@@ -1,6 +1,7 @@
 use super::clock::{Clock, SystemClock};
 use crate::change::Change;
 use super::entry::Kind;
+use super::free_space::{FreeSpace, SystemFreeSpace};
 use crate::limits::EvictionStrategy;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -14,6 +15,7 @@ pub struct Options {
     pub kind_priority: [Kind; 3],
     pub overrides: HashMap<Kind, EvictionStrategy>,
     pub clock: Arc<dyn Clock>,
+    pub free_space: Arc<dyn FreeSpace>,
     pub chunk_size: usize,
     pub persist_delay: Duration,
     pub change: Arc<Change>,
@@ -26,6 +28,7 @@ impl Default for Options {
             kind_priority: [Kind::Image, Kind::Stream, Kind::Audio],
             overrides: HashMap::new(),
             clock: Arc::new(SystemClock),
+            free_space: Arc::new(SystemFreeSpace),
             chunk_size: DEFAULT_CHUNK_SIZE,
             persist_delay: DEFAULT_PERSIST_DELAY,
             change: Change::new(),

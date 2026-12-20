@@ -3,6 +3,7 @@ mod clock;
 mod entry;
 mod error;
 mod evict;
+mod free_space;
 mod inner;
 mod load;
 mod naming;
@@ -22,6 +23,7 @@ pub use clock::{Clock, SystemClock};
 #[cfg(test)]
 pub use clock::ManualClock;
 pub use entry::{Kind, KindStats, CacheStats};
+pub use free_space::{FreeSpace, SystemFreeSpace};
 pub use error::CacheError;
 pub use options::Options;
 pub use reader::Reader;
@@ -42,6 +44,8 @@ mod cancel_tests;
 mod concurrency_tests;
 #[cfg(test)]
 mod ready_reads_tests;
+#[cfg(test)]
+mod disk_care_tests;
 #[cfg(test)]
 mod eviction_tests;
 #[cfg(test)]

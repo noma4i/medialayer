@@ -3,28 +3,60 @@ use super::inner::{scan, CacheShared};
 use super::naming::bin_path;
 use super::save::mark_dirty;
 use super::state::State;
-use crate::limits::{eviction_target, kind_eviction_target};
+use crate::limits::{eviction_target, kind_eviction_target, Limits};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 const YIELD_EVERY: usize = 128;
+const EXPIRE_CHUNK: usize = 512;
+const DAY_MS: u64 = 86_400_000;
 
-fn kind_targets(state: &State) -> Vec<(Kind, u64)> {
+fn kind_targets(limits: &Limits, state: &State) -> Vec<(Kind, u64)> {
     Kind::ALL
         .into_iter()
-        .filter_map(|kind| kind_eviction_target(&state.limits, kind.index(), state.kind_bytes(kind)).map(|target| (kind, target)))
+        .filter_map(|kind| kind_eviction_target(limits, kind.index(), state.kind_bytes(kind)).map(|target| (kind, target)))
         .collect()
 }
 
+pub async fn expire_playlists(inner: &Arc<CacheShared>) -> usize {
+    let days = inner.state().limits.playlist_max_age_days;
+    if days == 0 {
+        return 0;
+    }
+    let cutoff = inner.now().saturating_sub(u64::from(days) * DAY_MS);
+    let mut removed = 0;
+    let mut after: Option<String> = None;
+    loop {
+        let (stale, next) = inner.state().stale_playlists(after.as_deref(), EXPIRE_CHUNK, cutoff);
+        for (name, version) in stale {
+            if evict_one(inner, &name, version).await {
+                removed += 1;
+            }
+        }
+        let Some(next) = next else { break };
+        after = Some(next);
+        tokio::task::yield_now().await;
+    }
+    if removed > 0 {
+        mark_dirty(inner);
+    }
+    removed
+}
+
 pub async fn evict_if_needed(inner: &Arc<CacheShared>) -> usize {
-    let kinds = kind_targets(&inner.state());
-    let mut evicted = 0;
+    let mut evicted = expire_playlists(inner).await;
+    let free = inner.measure_free();
+    let kinds = {
+        let state = inner.state();
+        kind_targets(&inner.effective_limits(&state, free), &state)
+    };
     for (kind, target) in kinds {
         evicted += evict_scoped(inner, Some(kind), target).await;
     }
+    let free = inner.measure_free();
     let target = {
         let state = inner.state();
-        eviction_target(&state.limits, state.used + state.retained_bytes)
+        eviction_target(&inner.effective_limits(&state, free), state.used + state.retained_bytes)
     };
     if let Some(target) = target {
         evicted += evict_to(inner, target).await;
@@ -33,9 +65,11 @@ pub async fn evict_if_needed(inner: &Arc<CacheShared>) -> usize {
 }
 
 pub fn trigger_eviction(inner: &Arc<CacheShared>) {
+    let free = inner.measure_free();
     let needed = {
         let state = inner.state();
-        eviction_target(&state.limits, state.used + state.retained_bytes).is_some() || !kind_targets(&state).is_empty()
+        let limits = inner.effective_limits(&state, free);
+        eviction_target(&limits, state.used + state.retained_bytes).is_some() || !kind_targets(&limits, &state).is_empty()
     };
     if !needed || inner.evicting.swap(true, Ordering::SeqCst) {
         return;

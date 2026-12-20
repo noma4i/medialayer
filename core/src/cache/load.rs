@@ -1,5 +1,5 @@
 use super::entry::Entry;
-use super::evict::trigger_eviction;
+use super::evict::{expire_playlists, trigger_eviction};
 use super::inner::{delete_files, CacheShared};
 use super::naming::{bin_path, file_name, name_of_bin_file, INDEX_FILE, PART_SUFFIX};
 use super::persist::{decode_line, HEADER};
@@ -57,6 +57,7 @@ pub async fn load(inner: Arc<CacheShared>) {
             saved.snapshot_bytes = valid_len;
         }
     }
+    expire_playlists(&inner).await;
     inner.ready.send_replace(true);
     trigger_eviction(&inner);
     remove_leftovers(&inner, listing).await;

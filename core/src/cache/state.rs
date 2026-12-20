@@ -257,6 +257,21 @@ impl State {
             .collect()
     }
 
+    pub fn stale_playlists(&self, after: Option<&str>, limit: usize, cutoff: u64) -> (Vec<(String, u64)>, Option<String>) {
+        let lower = after.map_or(Bound::Unbounded, Bound::Excluded);
+        let mut stale = Vec::new();
+        let mut seen = 0;
+        let mut last = None;
+        for (name, slot) in self.entries.range::<str, _>((lower, Bound::Unbounded)).take(limit) {
+            seen += 1;
+            last = Some(name.clone());
+            if !slot.kept && slot.entry.last_access < cutoff && crate::hls::is_manifest_url(&slot.key) {
+                stale.push((name.clone(), slot.version));
+            }
+        }
+        (stale, last.filter(|_| seen == limit))
+    }
+
     pub fn stats(&self) -> CacheStats {
         CacheStats {
             total_bytes: self.used,

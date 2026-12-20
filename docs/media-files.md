@@ -51,6 +51,8 @@ Durations are written `30.seconds`, `5.minutes`, `2.days`. Sizes are written `64
 | `timeout` | 30 seconds | Longest wait for a network response before a load fails |
 | `max_concurrent` | 2 | Prefetch loads that run at once. Loading what is playing never waits for them |
 | `max_playlist_concurrent` | 8 | HLS playlist requests that run at once. They use their own lane, so segment loads never delay a playlist |
+| `disk_reserve` | 500 MiB | Free device storage the cache leaves untouched. When free space falls below it, the cache shrinks its budget and removes old entries first. 0 turns the rule off |
+| `playlist_max_age` | 7 days | HLS playlists not opened for this long are removed from the disk. 0 turns the rule off |
 | `dedupe window:` | 60 seconds | Time during which a repeated prefetch of the same source is skipped |
 | `dedupe entries:` | 500 | Most sources remembered for that skip. The oldest are dropped |
 | `prefetch_budget` | 64 MiB | Hard limit for the bytes of prefetched stream chunks that were never played. 1 to 512 MiB. When a new chunk would go over it, the chunks of the farthest items are removed first. A chunk of the farthest item is not fetched at all, and that item settles as over budget |

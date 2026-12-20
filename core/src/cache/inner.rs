@@ -1,8 +1,9 @@
 use super::clock::Clock;
 use super::entry::Kind;
+use super::free_space::FreeSpace;
 use super::state::{Item, State};
 use crate::change::Change;
-use crate::limits::{EvictionStrategy, Limits};
+use crate::limits::{effective_limits, EvictionStrategy, Limits};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -53,6 +54,7 @@ pub struct CacheShared {
     pub save_pause: Mutex<Option<(tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>)>>,
     pub dir: PathBuf,
     pub clock: Arc<dyn Clock>,
+    pub free_space: Arc<dyn FreeSpace>,
     pub overrides: HashMap<Kind, EvictionStrategy>,
     pub chunk_size: usize,
     pub kind_priority: [Kind; 3],
@@ -125,6 +127,7 @@ impl CacheShared {
             save_pause: Mutex::new(None),
             dir,
             clock: options.clock,
+            free_space: options.free_space,
             overrides: options.overrides,
             chunk_size: options.chunk_size.max(1),
             kind_priority: options.kind_priority,
@@ -163,6 +166,17 @@ impl CacheShared {
 
     pub fn now(&self) -> u64 {
         self.clock.now_ms()
+    }
+
+    pub fn measure_free(&self) -> Option<u64> {
+        if self.state().limits.disk_reserve == 0 {
+            return None;
+        }
+        self.free_space.free_bytes(&self.dir)
+    }
+
+    pub fn effective_limits(&self, state: &State, free: Option<u64>) -> Limits {
+        effective_limits(&state.limits, state.used + state.retained_bytes + state.reserved, free)
     }
 
     pub fn is_ready(&self) -> bool {

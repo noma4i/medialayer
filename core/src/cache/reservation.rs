@@ -16,7 +16,11 @@ pub struct SpaceReservation {
 
 impl SpaceReservation {
     pub fn new(inner: Arc<CacheShared>, kind: Kind) -> SpaceReservation {
-        let limits = inner.state().limits;
+        let free = inner.measure_free();
+        let limits = {
+            let state = inner.state();
+            inner.effective_limits(&state, free)
+        };
         let budget = kind_budget(&limits, kind.index()).map_or(limits.budget, |cap| cap.min(limits.budget));
         let block = super::store::WRITE_CHUNK as u64;
         let step = if budget >= block { block } else { 1 };
@@ -36,11 +40,12 @@ impl SpaceReservation {
         let needed = next - self.held;
         let desired = needed.max(self.step);
         for attempt in 0..2 {
+            let free = self.inner.measure_free();
             let (limits, cap_short, global_short) = {
                 #[cfg(test)]
                 self.inner.reservation_checks.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let mut state = self.inner.state();
-                let limits = state.limits;
+                let limits = self.inner.effective_limits(&state, free);
                 let mut available = limits.budget.saturating_sub(state.used + state.retained_bytes + state.reserved);
                 let global_short = available < needed;
                 let cap = kind_budget(&limits, self.kind.index());

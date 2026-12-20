@@ -51,6 +51,8 @@ struct GeneratedSourcesTests {
     #expect(limits.memoryBudget == 192 * 1024 * 1024)
     #expect(limits.timeoutSeconds == 180)
     #expect(limits.maxConcurrent == 5)
+    #expect(limits.diskReserve == 256 * 1024 * 1024)
+    #expect(limits.playlistMaxAgeDays == 3)
     #expect(limits.dedupeWindowSeconds == 7200)
     #expect(limits.dedupeMaxEntries == 250)
     #expect(limits.prefetchBudgetMib == 80)

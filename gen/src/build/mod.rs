@@ -47,6 +47,10 @@ pub fn duration(node: &Node<Value>) -> Option<u32> {
     }
 }
 
+pub fn days(node: &Node<Value>) -> Option<u32> {
+    duration(node).map(|seconds| seconds.div_ceil(86400))
+}
+
 pub fn size(node: &Node<Value>) -> Option<u64> {
     match &node.item {
         Value::Quantity { amount, unit } => bytes(*amount, unit),
@@ -184,6 +188,8 @@ fn cache(body: &[Call]) -> CacheSpec {
         timeout: argument(body, "timeout", duration).unwrap_or(base.timeout),
         max_concurrent: argument(body, "max_concurrent", int).unwrap_or(base.max_concurrent),
         max_playlist_concurrent: argument(body, "max_playlist_concurrent", int).unwrap_or(base.max_playlist_concurrent),
+        disk_reserve: argument(body, "disk_reserve", size).unwrap_or(base.disk_reserve),
+        playlist_max_age_days: argument(body, "playlist_max_age", days).unwrap_or(base.playlist_max_age_days),
         dedupe_window: keyed(body, "dedupe", "window", duration).unwrap_or(base.dedupe_window),
         dedupe_entries: keyed(body, "dedupe", "entries", int).unwrap_or(base.dedupe_entries),
         prefetch_budget_mib: argument(body, "prefetch_budget", mib).unwrap_or(base.prefetch_budget_mib),
