@@ -12,6 +12,7 @@
 #define GIF_CLOCK_ARGUMENT (-1001)
 #define GIF_CLOCK_LENGTH (-1002)
 #define GIF_CLOCK_BITMAP (-1003)
+#define GIF_CLOCK_API (-1004)
 
 static void throw_illegal_state(JNIEnv *env, const char *call, int result) {
   char message[96];
@@ -21,8 +22,17 @@ static void throw_illegal_state(JNIEnv *env, const char *call, int result) {
 }
 
 // Opens a decoder over the direct `input`, which it borrows until delete, scaled to `width` x `height`. A failure throws and returns 0; a tagged pointer may be negative, so only 0 means none.
+// Rewind and advance exist from API 31; below it the Kotlin side paints GIF frames with Movie and never opens a decoder.
+static jlong open_decoder(JNIEnv *env, jobject input, jint width, jint height) __attribute__((availability(android, introduced = 31)));
+
 JNIEXPORT jlong JNICALL Java_com_noma4i_medialayer_ui_GifClockNative_open(JNIEnv *env, jobject self, jobject input, jint width, jint height) {
   (void)self;
+  if (__builtin_available(android 31, *)) return open_decoder(env, input, width, height);
+  throw_illegal_state(env, "AImageDecoder rewind", GIF_CLOCK_API);
+  return 0;
+}
+
+static jlong open_decoder(JNIEnv *env, jobject input, jint width, jint height) {
   void *bytes = input == NULL ? NULL : (*env)->GetDirectBufferAddress(env, input);
   jlong length = input == NULL ? -1 : (*env)->GetDirectBufferCapacity(env, input);
   if (bytes == NULL || length <= 0 || (uint64_t)length > SIZE_MAX || width <= 0 || height <= 0) {
@@ -55,7 +65,14 @@ JNIEXPORT void JNICALL Java_com_noma4i_medialayer_ui_GifClockNative_delete(JNIEn
 
 // Decodes every frame after `decoded` up to `index` into `pixels`, rewinding first when `index` is behind.
 // With `independent`, `index` equal to `decoded` rewinds too and draws it again: the target may hold another frame. Returns the decoded count.
+static jint decode_frames_31(AImageDecoder *decoder, jint decoded, jint index, bool independent, void *pixels, size_t stride, size_t size) __attribute__((availability(android, introduced = 31)));
+
 static jint decode_up_to(AImageDecoder *decoder, jint decoded, jint index, bool independent, void *pixels, size_t stride, size_t size) {
+  if (__builtin_available(android 31, *)) return decode_frames_31(decoder, decoded, index, independent, pixels, stride, size);
+  return GIF_CLOCK_API;
+}
+
+static jint decode_frames_31(AImageDecoder *decoder, jint decoded, jint index, bool independent, void *pixels, size_t stride, size_t size) {
   jint count = 0;
   if (index < decoded || (independent && index == decoded)) {
     int result = AImageDecoder_rewind(decoder);

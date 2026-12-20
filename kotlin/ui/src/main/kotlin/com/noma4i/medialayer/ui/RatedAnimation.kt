@@ -315,7 +315,7 @@ internal fun gifPlayback(bytes: ByteArray, multiplier: Double, rate: Double, rep
   val width = scaledSide(canvasWidth, multiplier)
   val height = scaledSide(canvasHeight, multiplier)
   check()
-  val painter = GifPixels(gif.bytes, width, height, gif.independent)
+  val painter = gifPainter(gif, width, height)
   // The painter opens again on its next paint, so a loaded image that never plays holds no native decoder.
   try {
     val first = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -324,7 +324,7 @@ internal fun gifPlayback(bytes: ByteArray, multiplier: Double, rate: Double, rep
     check()
     return GifPlayback(AnimationTimeline(gif.delaysMs), painter, first, spare, rate, repeats)
   } finally {
-    painter.close()
+    (painter as? AutoCloseable)?.close()
   }
 }
 
