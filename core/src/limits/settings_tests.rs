@@ -29,6 +29,7 @@ fn inv_limits_01_zero_in_forbidden_field_is_rejected() {
         ("prefetch_budget_mib", Limits { prefetch_budget_mib: 0, ..Limits::default() }),
         ("timeout_seconds", Limits { timeout_seconds: 0, ..Limits::default() }),
         ("max_concurrent", Limits { max_concurrent: 0, ..Limits::default() }),
+        ("max_playlist_concurrent", Limits { max_playlist_concurrent: 0, ..Limits::default() }),
         ("dedupe_window_seconds", Limits { dedupe_window_seconds: 0, ..Limits::default() }),
         ("dedupe_max_entries", Limits { dedupe_max_entries: 0, ..Limits::default() }),
         ("strategy", Limits { strategy: EvictionStrategy::ExpireAfter(0), ..Limits::default() }),
@@ -51,6 +52,15 @@ fn inv_limits_02_encode_decode_round_trip_for_every_strategy() {
         let limits = Limits { strategy, shrink_to: 0.75, slots: 9, ..Limits::default() };
         assert_eq!(Limits::decode(Limits::default(), &limits.encode()), Ok(limits));
     }
+}
+
+#[test]
+fn inv_proxy_45_playlist_limit_round_trips_and_a_text_without_the_key_decodes_to_eight() {
+    let limits = Limits { max_playlist_concurrent: 5, ..Limits::default() };
+    assert_eq!(Limits::decode(Limits::default(), &limits.encode()), Ok(limits));
+    let saved_by_3_71_0: String = Limits::default().encode().lines().filter(|line| !line.starts_with("max_playlist_concurrent=")).map(|line| format!("{line}\n")).collect();
+    assert!(!saved_by_3_71_0.contains("max_playlist_concurrent"));
+    assert_eq!(Limits::decode(Limits::default(), &saved_by_3_71_0).map(|limits| limits.max_playlist_concurrent), Ok(8));
 }
 
 #[test]

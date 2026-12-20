@@ -76,6 +76,7 @@ const CACHE: &[Rule] = &[
     Rule { word: "memory", args: &[Want::Size], keys: &[] },
     Rule { word: "timeout", args: &[Want::Duration], keys: &[] },
     Rule { word: "max_concurrent", args: &[Want::Int], keys: &[] },
+    Rule { word: "max_playlist_concurrent", args: &[Want::Int], keys: &[] },
     Rule { word: "dedupe", args: &[], keys: &[("window", Want::Duration), ("entries", Want::Int)] },
     Rule { word: "prefetch_budget", args: &[Want::Mib], keys: &[] },
     Rule { word: "namespace", args: &[], keys: &[("headers", Want::Headers)] },

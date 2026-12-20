@@ -56,3 +56,65 @@ async fn inv_proxy_20_a_burst_of_images_never_delays_a_video_request() {
         task.abort();
     }
 }
+
+const PLAYLISTS: usize = 8;
+
+async fn hold(proxy: &Proxy, fetcher: &MockFetcher, urls: &[String]) -> Vec<tokio::task::JoinHandle<()>> {
+    urls.iter()
+        .map(|url| {
+            fetcher.route(url, Script::ok(b"x".to_vec()).hanging());
+            let (proxy, url) = (proxy.clone(), url.clone());
+            tokio::spawn(async move {
+                let _ = proxy.fetch_into_store(&url, &HashMap::new(), Priority::Prefetch, None).await;
+            })
+        })
+        .collect()
+}
+
+async fn playlist_rig() -> (Proxy, Arc<MockFetcher>) {
+    let fetcher = Arc::new(MockFetcher::new());
+    let config = Config { max_concurrent: 2, playback_reserved: 0, header_read_timeout: None, ..Config::default() };
+    let proxy = Proxy::start(config, fetcher.clone(), Arc::new(MemoryStore::new())).await.expect("proxy start");
+    (proxy, fetcher)
+}
+
+fn segments() -> Vec<String> {
+    (0..2).map(|index| format!("https://o.test/seg{index}.ts")).collect()
+}
+
+fn playlists(count: usize) -> Vec<String> {
+    (0..count).map(|index| format!("https://o.test/list{index}.m3u8")).collect()
+}
+
+#[tokio::test]
+async fn inv_proxy_45_playlists_skip_segment_lane() {
+    let (proxy, fetcher) = playlist_rig().await;
+    let mut tasks = hold(&proxy, &fetcher, &segments()).await;
+    assert!(super::proxy_harness::eventually(|| proxy.inner.slots.in_use() == 2).await);
+
+    tasks.extend(hold(&proxy, &fetcher, &playlists(PLAYLISTS)).await);
+    assert!(super::proxy_harness::eventually(|| proxy.inner.playlist_slots.in_use() == PLAYLISTS).await);
+    assert_eq!(proxy.inner.slots.in_use(), 2);
+
+    tasks.extend(hold(&proxy, &fetcher, &["https://o.test/extra.m3u8".to_string()]).await);
+    assert!(super::proxy_harness::eventually(|| proxy.inner.playlist_slots.waiting() == 1).await);
+    for task in tasks {
+        task.abort();
+    }
+}
+
+#[tokio::test]
+async fn inv_proxy_45_set_limits_changes_playlist_lane_live() {
+    let (proxy, fetcher) = playlist_rig().await;
+    let mut tasks = hold(&proxy, &fetcher, &playlists(PLAYLISTS)).await;
+    assert!(super::proxy_harness::eventually(|| proxy.inner.playlist_slots.in_use() == PLAYLISTS).await);
+    tasks.extend(hold(&proxy, &fetcher, &["https://o.test/extra.m3u8".to_string()]).await);
+    assert!(super::proxy_harness::eventually(|| proxy.inner.playlist_slots.waiting() == 1).await);
+
+    proxy.set_limits(&crate::limits::Limits { max_playlist_concurrent: 9, ..crate::limits::Limits::default() });
+
+    assert!(super::proxy_harness::eventually(|| proxy.inner.playlist_slots.in_use() == PLAYLISTS + 1).await);
+    for task in tasks {
+        task.abort();
+    }
+}

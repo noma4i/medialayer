@@ -64,6 +64,7 @@ pub(super) struct ProxyShared {
     pub config: Config,
     pub slots: PrioritySlots,
     pub image_slots: PrioritySlots,
+    pub playlist_slots: PrioritySlots,
     pub live: Arc<AtomicUsize>,
     pub flights: Mutex<HashMap<String, Arc<Flight>>>,
     pub registered_headers: Mutex<Registry>,
@@ -163,6 +164,7 @@ impl ProxyShared {
         ProxyShared {
             slots: PrioritySlots::new(config.max_concurrent, config.playback_reserved, config.max_waiting),
             image_slots: PrioritySlots::new(config.max_concurrent, config.playback_reserved, config.max_waiting),
+            playlist_slots: PrioritySlots::new(config.max_playlist_concurrent, config.playback_reserved, config.max_waiting),
             fetcher,
             store,
             config,
@@ -205,8 +207,14 @@ impl ProxyShared {
         }
     }
 
-    pub fn gate(&self, priority: Priority) -> &PrioritySlots {
-        if priority.is_image() { &self.image_slots } else { &self.slots }
+    pub fn permits_for(&self, priority: Priority, url: &str) -> &PrioritySlots {
+        if priority.is_image() {
+            &self.image_slots
+        } else if is_manifest_url(url) {
+            &self.playlist_slots
+        } else {
+            &self.slots
+        }
     }
 
     pub fn timeout(&self) -> Duration {

@@ -18,6 +18,7 @@ fn inv_limits_06_every_limit_survives_the_trip_across_the_bridge_types() {
         prefetch_budget_mib: 96,
         timeout_seconds: 45,
         max_concurrent: 5,
+        max_playlist_concurrent: 11,
         dedupe_window_seconds: 90,
         dedupe_max_entries: 800,
         playback_chunks_ahead: 5,

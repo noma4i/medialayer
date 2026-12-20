@@ -183,6 +183,7 @@ fn cache(body: &[Call]) -> CacheSpec {
         memory: argument(body, "memory", size).unwrap_or(base.memory),
         timeout: argument(body, "timeout", duration).unwrap_or(base.timeout),
         max_concurrent: argument(body, "max_concurrent", int).unwrap_or(base.max_concurrent),
+        max_playlist_concurrent: argument(body, "max_playlist_concurrent", int).unwrap_or(base.max_playlist_concurrent),
         dedupe_window: keyed(body, "dedupe", "window", duration).unwrap_or(base.dedupe_window),
         dedupe_entries: keyed(body, "dedupe", "entries", int).unwrap_or(base.dedupe_entries),
         prefetch_budget_mib: argument(body, "prefetch_budget", mib).unwrap_or(base.prefetch_budget_mib),

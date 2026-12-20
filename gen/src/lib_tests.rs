@@ -174,6 +174,7 @@ pub(crate) fn runtime_spec() -> MediaSpec {
             memory: 192 * 1024 * 1024,
             timeout: 180,
             max_concurrent: 5,
+            max_playlist_concurrent: 8,
             dedupe_window: 7200,
             dedupe_entries: 250,
             prefetch_budget_mib: 80,

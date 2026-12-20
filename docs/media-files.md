@@ -50,6 +50,7 @@ Durations are written `30.seconds`, `5.minutes`, `2.days`. Sizes are written `64
 | `memory` | 256 MiB | One memory limit for players, proxy buffers and image memory. When it is exceeded, the library frees the least needed slots |
 | `timeout` | 30 seconds | Longest wait for a network response before a load fails |
 | `max_concurrent` | 2 | Prefetch loads that run at once. Loading what is playing never waits for them |
+| `max_playlist_concurrent` | 8 | HLS playlist requests that run at once. They use their own lane, so segment loads never delay a playlist |
 | `dedupe window:` | 60 seconds | Time during which a repeated prefetch of the same source is skipped |
 | `dedupe entries:` | 500 | Most sources remembered for that skip. The oldest are dropped |
 | `prefetch_budget` | 64 MiB | Hard limit for the bytes of prefetched stream chunks that were never played. 1 to 512 MiB. When a new chunk would go over it, the chunks of the farthest items are removed first. A chunk of the farthest item is not fetched at all, and that item settles as over budget |

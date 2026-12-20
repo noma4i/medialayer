@@ -256,10 +256,10 @@ pub(super) async fn download(inner: &ProxyShared, flight: &Arc<Flight>, headers:
             _ = wait_retired(inner, flight) => return FlightOutcome::Cancelled,
             _ = tokio::time::sleep_until(deadline) => {
                 crate::trace!("heal", "capacity permit-timeout");
-                return FlightOutcome::Busy(inner.gate(priority).capacity());
+                return FlightOutcome::Busy(inner.permits_for(priority, &flight.url).capacity());
             }
             _ = flight.promote.notified(), if priority.is_prefetch() => priority = priority.promoted(),
-            permit = inner.gate(priority).acquire(priority) => match permit {
+            permit = inner.permits_for(priority, &flight.url).acquire(priority) => match permit {
                 Ok(permit) => break permit,
                 Err(QueueFull) => return FlightOutcome::QueueFull,
             },

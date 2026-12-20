@@ -337,7 +337,7 @@ class MediaLayerBridgeTest {
     val plain = Limits(
       budget = base.budget, minBudget = base.minBudget, shrinkTo = base.shrinkTo, memoryBudget = base.memoryBudget,
       slots = base.slots, prefetchFrom = base.prefetchFrom, prefetchTo = base.prefetchTo, leadingChunks = base.leadingChunks,
-      prefetchBudgetMib = base.prefetchBudgetMib, timeoutSeconds = base.timeoutSeconds, maxConcurrent = base.maxConcurrent,
+      prefetchBudgetMib = base.prefetchBudgetMib, timeoutSeconds = base.timeoutSeconds, maxConcurrent = base.maxConcurrent, maxPlaylistConcurrent = base.maxPlaylistConcurrent,
       dedupeWindowSeconds = base.dedupeWindowSeconds, dedupeMaxEntries = base.dedupeMaxEntries,
       playbackChunksAhead = base.playbackChunksAhead, evict = base.evict
     )

@@ -166,6 +166,7 @@ impl Proxy {
         self.inner.set_timeout(Duration::from_secs(limits.timeout_seconds.into()));
         self.inner.slots.set_max(limits.max_concurrent as usize);
         self.inner.image_slots.set_max(limits.max_concurrent as usize);
+        self.inner.playlist_slots.set_max(limits.max_playlist_concurrent as usize);
         self.inner.windows.set_chunks_ahead(limits.playback_chunks_ahead);
     }
 
@@ -232,7 +233,7 @@ impl Proxy {
 
     async fn fetch_direct(&self, url: &str, headers: &HashMap<String, String>, limit: u64) -> Result<ImageFetchResult, ProxyError> {
         let upstream = self.inner.upstream_headers(url, headers);
-        let Ok(permit) = self.inner.gate(Priority::Image).acquire(Priority::Image).await else {
+        let Ok(permit) = self.inner.permits_for(Priority::Image, url).acquire(Priority::Image).await else {
             return Err(ProxyError::QueueFull);
         };
         let timeout = self.inner.timeout();
