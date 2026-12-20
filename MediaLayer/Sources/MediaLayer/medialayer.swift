@@ -8280,13 +8280,21 @@ public struct DownloadCapacity: Equatable, Hashable {
     public var occupied: UInt32
     public var limit: UInt32
     public var oldestActiveMs: UInt64?
+    /**
+     * The downloads that hold the lane, oldest first.
+     */
+    public var holders: [DownloadHolder]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(occupied: UInt32, limit: UInt32, oldestActiveMs: UInt64?) {
+    public init(occupied: UInt32, limit: UInt32, oldestActiveMs: UInt64?, 
+        /**
+         * The downloads that hold the lane, oldest first.
+         */holders: [DownloadHolder]) {
         self.occupied = occupied
         self.limit = limit
         self.oldestActiveMs = oldestActiveMs
+        self.holders = holders
     }
 
     
@@ -8307,7 +8315,8 @@ public struct FfiConverterTypeDownloadCapacity: FfiConverterRustBuffer {
             try DownloadCapacity(
                 occupied: FfiConverterUInt32.read(from: &buf), 
                 limit: FfiConverterUInt32.read(from: &buf), 
-                oldestActiveMs: FfiConverterOptionUInt64.read(from: &buf)
+                oldestActiveMs: FfiConverterOptionUInt64.read(from: &buf), 
+                holders: FfiConverterSequenceTypeDownloadHolder.read(from: &buf)
         )
     }
 
@@ -8315,6 +8324,7 @@ public struct FfiConverterTypeDownloadCapacity: FfiConverterRustBuffer {
         FfiConverterUInt32.write(value.occupied, into: &buf)
         FfiConverterUInt32.write(value.limit, into: &buf)
         FfiConverterOptionUInt64.write(value.oldestActiveMs, into: &buf)
+        FfiConverterSequenceTypeDownloadHolder.write(value.holders, into: &buf)
     }
 }
 
@@ -8331,6 +8341,64 @@ public func FfiConverterTypeDownloadCapacity_lift(_ buf: RustBuffer) throws -> D
 #endif
 public func FfiConverterTypeDownloadCapacity_lower(_ value: DownloadCapacity) -> RustBuffer {
     return FfiConverterTypeDownloadCapacity.lower(value)
+}
+
+
+public struct DownloadHolder: Equatable, Hashable {
+    public var urlTail: String
+    public var priority: DownloadPriority
+    public var ageMs: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(urlTail: String, priority: DownloadPriority, ageMs: UInt64) {
+        self.urlTail = urlTail
+        self.priority = priority
+        self.ageMs = ageMs
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension DownloadHolder: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDownloadHolder: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DownloadHolder {
+        return
+            try DownloadHolder(
+                urlTail: FfiConverterString.read(from: &buf), 
+                priority: FfiConverterTypeDownloadPriority.read(from: &buf), 
+                ageMs: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: DownloadHolder, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.urlTail, into: &buf)
+        FfiConverterTypeDownloadPriority.write(value.priority, into: &buf)
+        FfiConverterUInt64.write(value.ageMs, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDownloadHolder_lift(_ buf: RustBuffer) throws -> DownloadHolder {
+    return try FfiConverterTypeDownloadHolder.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDownloadHolder_lower(_ value: DownloadHolder) -> RustBuffer {
+    return FfiConverterTypeDownloadHolder.lower(value)
 }
 
 
@@ -14661,6 +14729,86 @@ public func FfiConverterTypeCropHandle_lower(_ value: CropHandle) -> RustBuffer 
 
 
 
+public enum DownloadPriority: Equatable, Hashable {
+    
+    case playback
+    case prefetch
+    case image
+    case imagePrefetch
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension DownloadPriority: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDownloadPriority: FfiConverterRustBuffer {
+    typealias SwiftType = DownloadPriority
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DownloadPriority {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .playback
+        
+        case 2: return .prefetch
+        
+        case 3: return .image
+        
+        case 4: return .imagePrefetch
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: DownloadPriority, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .playback:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .prefetch:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .image:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .imagePrefetch:
+            writeInt(&buf, Int32(4))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDownloadPriority_lift(_ buf: RustBuffer) throws -> DownloadPriority {
+    return try FfiConverterTypeDownloadPriority.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDownloadPriority_lower(_ value: DownloadPriority) -> RustBuffer {
+    return FfiConverterTypeDownloadPriority.lower(value)
+}
+
+
+
+
 public enum Evict: Equatable, Hashable {
     
     case lru
@@ -20321,6 +20469,31 @@ fileprivate struct FfiConverterSequenceTypeDominant: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeDominant.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeDownloadHolder: FfiConverterRustBuffer {
+    typealias SwiftType = [DownloadHolder]
+
+    public static func write(_ value: [DownloadHolder], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeDownloadHolder.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [DownloadHolder] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [DownloadHolder]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeDownloadHolder.read(from: &buf))
         }
         return seq
     }
