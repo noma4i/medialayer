@@ -40,6 +40,7 @@ pub struct State {
     pub used: u64,
     pub reserved: u64,
     pub retained_bytes: u64,
+    pub kind_reserved: [u64; 3],
     pub evictions: u64,
     pub live_parts: HashSet<PathBuf>,
     entries: BTreeMap<String, Slot>,
@@ -62,6 +63,7 @@ impl State {
             used: 0,
             reserved: 0,
             retained_bytes: 0,
+            kind_reserved: [0; 3],
             evictions: 0,
             live_parts: HashSet::new(),
             entries: BTreeMap::new(),
@@ -94,6 +96,10 @@ impl State {
     #[cfg(test)]
     pub fn is_kept(&self, key: &str) -> bool {
         self.entries.get(&super::naming::file_name(key)).is_some_and(|slot| slot.kept)
+    }
+
+    pub fn kind_bytes(&self, kind: Kind) -> u64 {
+        self.per_kind[kind.index()].bytes
     }
 
     pub fn contains(&self, name: &str) -> bool {

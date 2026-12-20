@@ -17,6 +17,9 @@ pub enum EvictionStrategy {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Limits {
     pub budget: u64,
+    pub image_budget: Option<u64>,
+    pub video_budget: Option<u64>,
+    pub audio_budget: Option<u64>,
     pub min_budget: u64,
     pub shrink_to: f64,
     pub memory_budget: u64,
@@ -37,6 +40,8 @@ pub struct Limits {
 pub enum LimitsError {
     #[error("budget {budget} is below min_budget {min_budget}")]
     BudgetBelowMin { budget: u64, min_budget: u64 },
+    #[error("{field} {value} is above budget {budget}")]
+    KindBudgetAboveBudget { field: &'static str, value: u64, budget: u64 },
     #[error("shrink_to must be in (0, 1]")]
     ShrinkToOutOfRange,
     #[error("prefetch window from {from} is above to {to}")]
@@ -61,6 +66,9 @@ impl Default for Limits {
     fn default() -> Self {
         Limits {
             budget: 4 * GIB,
+            image_budget: None,
+            video_budget: None,
+            audio_budget: None,
             min_budget: 64 * MIB,
             shrink_to: 0.9,
             memory_budget: 256 * MIB,
@@ -106,6 +114,13 @@ impl Limits {
         if self.budget < self.min_budget {
             return Err(LimitsError::BudgetBelowMin { budget: self.budget, min_budget: self.min_budget });
         }
+        for (field, cap) in [("image_budget", self.image_budget), ("video_budget", self.video_budget), ("audio_budget", self.audio_budget)] {
+            match cap {
+                Some(0) => return Err(LimitsError::Zero { field }),
+                Some(value) if value > self.budget => return Err(LimitsError::KindBudgetAboveBudget { field, value, budget: self.budget }),
+                _ => {}
+            }
+        }
         if !(self.shrink_to > 0.0 && self.shrink_to <= 1.0) {
             return Err(LimitsError::ShrinkToOutOfRange);
         }
@@ -116,6 +131,17 @@ impl Limits {
     }
 
     pub fn encode(&self) -> String {
+        let mut text = self.encode_base();
+        for (key, cap) in [("image_budget", self.image_budget), ("video_budget", self.video_budget), ("audio_budget", self.audio_budget)] {
+            match cap {
+                Some(cap) => text.push_str(&format!("{key}={cap}\n")),
+                None => text.push_str(&format!("{key}=\n")),
+            }
+        }
+        text
+    }
+
+    fn encode_base(&self) -> String {
         format!(
             "budget={}\nmin_budget={}\nshrink_to={}\nmemory_budget={}\nslots={}\nprefetch_from={}\nprefetch_to={}\n\
              leading_chunks={}\nprefetch_budget_mib={}\ntimeout_seconds={}\nmax_concurrent={}\ndedupe_window_seconds={}\ndedupe_max_entries={}\n\
@@ -154,6 +180,9 @@ impl Limits {
     fn apply(&mut self, key: &str, value: &str) -> Result<(), LimitsError> {
         match key {
             "budget" => self.budget = number("budget", value)?,
+            "image_budget" => self.image_budget = optional("image_budget", value)?,
+            "video_budget" => self.video_budget = optional("video_budget", value)?,
+            "audio_budget" => self.audio_budget = optional("audio_budget", value)?,
             "min_budget" => self.min_budget = number("min_budget", value)?,
             "shrink_to" => self.shrink_to = number("shrink_to", value)?,
             "memory_budget" => self.memory_budget = number("memory_budget", value)?,
@@ -203,6 +232,13 @@ impl EvictionStrategy {
 fn leading_chunks(value: &str) -> Result<LeadingChunks, LimitsError> {
     let values: Vec<u32> = value.split(',').map(|entry| entry.trim().parse().map_err(|_| LimitsError::InvalidValue { key: "leading_chunks" })).collect::<Result<_, _>>()?;
     LeadingChunks::new(&values)
+}
+
+fn optional(key: &'static str, value: &str) -> Result<Option<u64>, LimitsError> {
+    if value.is_empty() {
+        return Ok(None);
+    }
+    number(key, value).map(Some)
 }
 
 fn number<T: std::str::FromStr>(key: &'static str, value: &str) -> Result<T, LimitsError> {

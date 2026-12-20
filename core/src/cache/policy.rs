@@ -32,7 +32,7 @@ impl EvictionOrder {
         self.entries[slot.entry.kind.index()].remove(&ranked);
     }
 
-    pub fn candidates(&self, priority: &[Kind; 3], limit: usize, excluded: &HashSet<(String, u64)>) -> Vec<(String, u64)> {
+    pub fn candidates(&self, priority: &[Kind; 3], only: Option<Kind>, limit: usize, excluded: &HashSet<(String, u64)>) -> Vec<(String, u64)> {
         let mut result = Vec::new();
         for kept in [false, true] {
             let lower = (kept, [0, 0], String::new(), 0);
@@ -43,7 +43,7 @@ impl EvictionOrder {
                     .map(|other| priorities[other.index()]).min().unwrap_or(priority.len())
             });
             while result.len() < limit {
-                let selected = Kind::ALL.into_iter().filter_map(|kind| {
+                let selected = Kind::ALL.into_iter().filter(|kind| only.is_none_or(|only| only == *kind)).filter_map(|kind| {
                     iterators[kind.index()].peek().map(|entry| (group_priorities[kind.index()], entry.1, entry.2.clone(), kind.index()))
                 }).min();
                 let Some((_, _, _, index)) = selected else { break };

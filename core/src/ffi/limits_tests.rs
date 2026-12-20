@@ -5,6 +5,9 @@ use crate::limits::{EvictionStrategy, LeadingChunks, Limits as CoreLimits};
 fn inv_limits_06_every_limit_survives_the_trip_across_the_bridge_types() {
     let core = CoreLimits {
         budget: 2_000_000_000,
+        image_budget: Some(500_000_000),
+        video_budget: Some(1_500_000_000),
+        audio_budget: None,
         min_budget: 70_000_000,
         shrink_to: 0.75,
         memory_budget: 80_000_000,

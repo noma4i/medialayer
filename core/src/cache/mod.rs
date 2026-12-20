@@ -45,6 +45,8 @@ mod ready_reads_tests;
 #[cfg(test)]
 mod eviction_tests;
 #[cfg(test)]
+mod kind_budget_tests;
+#[cfg(test)]
 mod recovery_tests;
 #[cfg(test)]
 mod stand_tests;

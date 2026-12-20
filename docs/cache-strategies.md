@@ -94,6 +94,25 @@ hold.release()
 - **Reset.** Clear and purge cancel pending work and discard the remembered plan, byte accounting and completion state.
 - **Memory.** A `whole` load writes to disk in chunks and holds the same bounded proxy buffers as any download. The memory ceiling and the pool are unchanged.
 
+## Disk budgets
+
+`budget` is the shared disk ceiling for images, video and audio. Three optional caps add a limit for one kind each: `imageBudget`, `videoBudget`, `audioBudget` (bytes). A cap that is not set means no limit for that kind.
+
+| Variant | Settings | Behaviour |
+| --- | --- | --- |
+| Shared only | `budget` | All kinds share one ceiling. The eviction strategy picks the entries to remove from the whole cache. |
+| Per kind | `budget` plus all three caps | Each kind stays under its own cap. The total stays under `budget`. |
+| Mixed | `budget` plus one or two caps | The capped kinds stay under their caps. The other kinds share the rest of `budget`. |
+
+- **Cap reached.** A kind at or over its cap evicts only entries of that kind, with the cache strategy of that kind, down to `shrinkTo` times the cap. Other kinds keep their entries.
+- **Total reached.** Over `budget`, the global eviction order runs as before.
+- **Writes.** A write needs room under its kind cap and under `budget`. With no room under the cap, the library evicts inside that kind first. If there is still no room, the write fails with `NotEnoughSpace`.
+- **Live change.** `setLimits` applies new caps at once. A lowered cap evicts to `shrinkTo` times the new cap.
+- **Refused values.** A cap above `budget` or a cap of 0 is an invalid limit and `setLimits` throws.
+- **Protected entries.** Entries in use by a player or a writer are never evicted, with or without caps.
+
+Declare the caps in `Limits`. The three fields are optional and stay unset by default. In the media file, write them as keys of `budget`: `budget 2.gib, image: 200.mib, video: 1.gib`. Saved limits can clear a cap that the media file sets.
+
 ## Platforms
 
 Swift and Kotlin differ in no case: the names, the behaviour and the list of tested cases are the same.

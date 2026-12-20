@@ -174,6 +174,9 @@ fn cache(body: &[Call]) -> CacheSpec {
     let base = CacheSpec::default();
     CacheSpec {
         budget: argument(body, "budget", size).unwrap_or(base.budget),
+        image_budget: keyed(body, "budget", "image", size),
+        video_budget: keyed(body, "budget", "video", size),
+        audio_budget: keyed(body, "budget", "audio", size),
         min: keyed(body, "budget", "min", size).unwrap_or(base.min),
         shrink_to: argument(body, "shrink_to", percent).unwrap_or(base.shrink_to),
         evict: argument(body, "evict", evict).unwrap_or(base.evict),

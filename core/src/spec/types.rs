@@ -31,6 +31,12 @@ impl From<Evict> for EvictionStrategy {
 #[serde(default, deny_unknown_fields)]
 pub struct CacheSpec {
     pub budget: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_budget: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video_budget: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio_budget: Option<u64>,
     pub min: u64,
     pub shrink_to: u32,
     pub evict: Evict,
@@ -48,6 +54,9 @@ impl Default for CacheSpec {
         let limits = Limits::default();
         CacheSpec {
             budget: limits.budget,
+            image_budget: limits.image_budget,
+            video_budget: limits.video_budget,
+            audio_budget: limits.audio_budget,
             min: limits.min_budget,
             shrink_to: 90,
             evict: Evict::Lru,
@@ -218,6 +227,9 @@ impl MediaSpec {
         let playback = video.map(|video| video.playback.clone()).unwrap_or_default();
         Limits {
             budget: self.cache.budget,
+            image_budget: self.cache.image_budget,
+            video_budget: self.cache.video_budget,
+            audio_budget: self.cache.audio_budget,
             min_budget: self.cache.min,
             shrink_to: f64::from(self.cache.shrink_to) / 100.0,
             memory_budget: self.cache.memory,

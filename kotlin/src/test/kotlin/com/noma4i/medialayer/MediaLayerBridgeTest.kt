@@ -332,6 +332,29 @@ class MediaLayerBridgeTest {
   }
 
   @Test
+  fun inv_cache_37_kindBudgetCapsAreOptionalAndRoundTrip() = runBlocking {
+    val base = defaultLimits()
+    val plain = Limits(
+      budget = base.budget, minBudget = base.minBudget, shrinkTo = base.shrinkTo, memoryBudget = base.memoryBudget,
+      slots = base.slots, prefetchFrom = base.prefetchFrom, prefetchTo = base.prefetchTo, leadingChunks = base.leadingChunks,
+      prefetchBudgetMib = base.prefetchBudgetMib, timeoutSeconds = base.timeoutSeconds, maxConcurrent = base.maxConcurrent,
+      dedupeWindowSeconds = base.dedupeWindowSeconds, dedupeMaxEntries = base.dedupeMaxEntries,
+      playbackChunksAhead = base.playbackChunksAhead, evict = base.evict
+    )
+    assertEquals(null, plain.videoBudget)
+    val capped = plain.copy(videoBudget = 256uL * 1024uL * 1024uL)
+    val media = open(MemorySettings())
+
+    media.setLimits(capped)
+
+    val stored = media.limits()
+    assertEquals(capped, stored)
+    assertEquals(256uL * 1024uL * 1024uL, stored.videoBudget)
+    assertEquals(null, stored.imageBudget)
+    assertEquals(null, stored.audioBudget)
+  }
+
+  @Test
   fun invalidLimitsThrowAMediaExceptionWithDetail() = runBlocking {
     val media = open(MemorySettings())
 

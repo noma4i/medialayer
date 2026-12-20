@@ -54,6 +54,24 @@ fn inv_limits_02_encode_decode_round_trip_for_every_strategy() {
 }
 
 #[test]
+fn inv_cache_37_kind_budget_keys_round_trip_and_absent_is_none() {
+    let limits = Limits { image_budget: Some(100 * MIB), video_budget: Some(200 * MIB), ..Limits::default() };
+    let text = limits.encode();
+    assert!(text.contains("image_budget=104857600\n") && text.contains("video_budget=209715200\n"));
+    assert!(text.contains("audio_budget=\n"));
+    assert_eq!(Limits::decode(Limits::default(), &text), Ok(limits));
+    assert_eq!(Limits::decode(Limits::default(), &Limits::default().encode()).unwrap().image_budget, None);
+}
+
+#[test]
+fn inv_cache_37_saved_none_clears_a_default_cap_and_an_absent_key_keeps_it() {
+    let base = Limits { video_budget: Some(300 * MIB), ..Limits::default() };
+    let saved = Limits { video_budget: None, ..base }.encode();
+    assert_eq!(Limits::decode(base, &saved).unwrap().video_budget, None);
+    assert_eq!(Limits::decode(base, "slots=4\n").unwrap().video_budget, Some(300 * MIB));
+}
+
+#[test]
 fn inv_limits_02_decode_applies_only_present_keys_over_base() {
     let base = Limits { slots: 7, ..Limits::default() };
     let decoded = Limits::decode(base, "timeout_seconds=10\n").unwrap();

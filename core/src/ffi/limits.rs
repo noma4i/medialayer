@@ -16,6 +16,12 @@ pub enum Evict {
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct Limits {
     pub budget: u64,
+    #[uniffi(default = None)]
+    pub image_budget: Option<u64>,
+    #[uniffi(default = None)]
+    pub video_budget: Option<u64>,
+    #[uniffi(default = None)]
+    pub audio_budget: Option<u64>,
     pub min_budget: u64,
     pub shrink_to: f64,
     pub memory_budget: u64,
@@ -129,6 +135,9 @@ impl From<CoreLimits> for Limits {
     fn from(limits: CoreLimits) -> Self {
         Limits {
             budget: limits.budget,
+            image_budget: limits.image_budget,
+            video_budget: limits.video_budget,
+            audio_budget: limits.audio_budget,
             min_budget: limits.min_budget,
             shrink_to: limits.shrink_to,
             memory_budget: limits.memory_budget,
@@ -153,6 +162,9 @@ impl TryFrom<Limits> for CoreLimits {
     fn try_from(limits: Limits) -> Result<Self, LimitsError> {
         Ok(CoreLimits {
             budget: limits.budget,
+            image_budget: limits.image_budget,
+            video_budget: limits.video_budget,
+            audio_budget: limits.audio_budget,
             min_budget: limits.min_budget,
             shrink_to: limits.shrink_to,
             memory_budget: limits.memory_budget,

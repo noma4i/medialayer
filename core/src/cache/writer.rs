@@ -63,7 +63,7 @@ impl Writer {
         let name = file_name(key);
         let part = part_path(&inner.dir, &name, inner.part_sequence.fetch_add(1, Ordering::SeqCst));
         let registration = Registration::new(&inner, &name, key, kind, &part);
-        let reservation = SpaceReservation::new(inner.clone());
+        let reservation = SpaceReservation::new(inner.clone(), kind);
         let mut writer = Writer { inner, key: key.to_string(), name, kind, meta: Meta::default(), part, _registration: registration, file: None, reservation, hasher: Sha256::new(), filled: 0, sums: Vec::new(), renamed: false, #[cfg(test)] io_calls: Arc::default() };
         writer.file = Some(create_part(&writer.inner, &writer.part, kind).await?);
         Ok(writer)

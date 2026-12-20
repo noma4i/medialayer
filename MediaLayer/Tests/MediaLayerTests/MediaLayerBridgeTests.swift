@@ -122,6 +122,29 @@ struct MediaLayerBridgeTests {
   }
 
   @Test
+  func inv_cache_37_kindBudgetCapsAreOptionalAndRoundTrip() async throws {
+    let media = try open(settings: MemorySettings())
+    let base = defaultLimits()
+    let plain = Limits(
+      budget: base.budget, minBudget: base.minBudget, shrinkTo: base.shrinkTo, memoryBudget: base.memoryBudget,
+      slots: base.slots, prefetchFrom: base.prefetchFrom, prefetchTo: base.prefetchTo, leadingChunks: base.leadingChunks,
+      prefetchBudgetMib: base.prefetchBudgetMib, timeoutSeconds: base.timeoutSeconds, maxConcurrent: base.maxConcurrent,
+      dedupeWindowSeconds: base.dedupeWindowSeconds, dedupeMaxEntries: base.dedupeMaxEntries,
+      playbackChunksAhead: base.playbackChunksAhead, evict: base.evict)
+    #expect(plain.videoBudget == nil)
+    var capped = plain
+    capped.videoBudget = 256 * 1024 * 1024
+
+    try await media.setLimits(limits: capped)
+
+    let stored = try await media.limits()
+    #expect(stored == capped)
+    #expect(stored.videoBudget == 256 * 1024 * 1024)
+    #expect(stored.imageBudget == nil)
+    #expect(stored.audioBudget == nil)
+  }
+
+  @Test
   func limitsReachThePlatformSettingsAndStatsAnswer() async throws {
     let settings = MemorySettings()
     let media = try open(settings: settings)

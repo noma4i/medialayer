@@ -2,27 +2,40 @@ use super::entry::Kind;
 use super::inner::{scan, CacheShared};
 use super::naming::bin_path;
 use super::save::mark_dirty;
-use crate::limits::eviction_target;
+use super::state::State;
+use crate::limits::{eviction_target, kind_eviction_target};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 const YIELD_EVERY: usize = 128;
 
+fn kind_targets(state: &State) -> Vec<(Kind, u64)> {
+    Kind::ALL
+        .into_iter()
+        .filter_map(|kind| kind_eviction_target(&state.limits, kind.index(), state.kind_bytes(kind)).map(|target| (kind, target)))
+        .collect()
+}
+
 pub async fn evict_if_needed(inner: &Arc<CacheShared>) -> usize {
+    let kinds = kind_targets(&inner.state());
+    let mut evicted = 0;
+    for (kind, target) in kinds {
+        evicted += evict_scoped(inner, Some(kind), target).await;
+    }
     let target = {
         let state = inner.state();
         eviction_target(&state.limits, state.used + state.retained_bytes)
     };
-    match target {
-        Some(target) => evict_to(inner, target).await,
-        None => 0,
+    if let Some(target) = target {
+        evicted += evict_to(inner, target).await;
     }
+    evicted
 }
 
 pub fn trigger_eviction(inner: &Arc<CacheShared>) {
     let needed = {
         let state = inner.state();
-        eviction_target(&state.limits, state.used + state.retained_bytes).is_some()
+        eviction_target(&state.limits, state.used + state.retained_bytes).is_some() || !kind_targets(&state).is_empty()
     };
     if !needed || inner.evicting.swap(true, Ordering::SeqCst) {
         return;
@@ -47,21 +60,28 @@ impl Drop for BacklogReset<'_> {
     }
 }
 
-fn over(inner: &CacheShared, target: u64) -> bool {
+fn over(inner: &CacheShared, scope: Option<Kind>, target: u64) -> bool {
     let state = inner.state();
-    state.used + state.retained_bytes + state.reserved > target
+    match scope {
+        None => state.used + state.retained_bytes + state.reserved > target,
+        Some(kind) => state.kind_bytes(kind) + state.kind_reserved[kind.index()] > target,
+    }
 }
 
 pub async fn evict_to(inner: &Arc<CacheShared>, target: u64) -> usize {
-    if !over(inner, target) {
+    evict_scoped(inner, None, target).await
+}
+
+pub async fn evict_scoped(inner: &Arc<CacheShared>, scope: Option<Kind>, target: u64) -> usize {
+    if !over(inner, scope, target) {
         return 0;
     }
-    super::inner::retry_orphans(inner, None).await;
+    super::inner::retry_orphans(inner, scope).await;
     let _backlog = BacklogReset(&inner.eviction_backlog);
     let mut evicted = 0;
     let mut excluded = std::collections::HashSet::new();
-    while over(inner, target) {
-        let order = inner.state().order.candidates(&inner.kind_priority, YIELD_EVERY, &excluded);
+    while over(inner, scope, target) {
+        let order = inner.state().order.candidates(&inner.kind_priority, scope, YIELD_EVERY, &excluded);
         if order.is_empty() {
             break;
         }
@@ -69,7 +89,7 @@ pub async fn evict_to(inner: &Arc<CacheShared>, target: u64) -> usize {
         #[cfg(test)]
         crate::test_signal::fire();
         for (name, version) in order {
-            if !over(inner, target) {
+            if !over(inner, scope, target) {
                 break;
             }
             if evict_one(inner, &name, version).await {

@@ -9,6 +9,15 @@ fn inv_limits_09_dsl_has_no_free_space_word() {
     let spec = crate::parse_spec("cache do\n  budget 2.gib\nend\n").expect("valid budget");
     assert!(spec.limits().encode().starts_with("budget=2147483648\n"));
 }
+#[test]
+fn inv_cache_37_dsl_budget_takes_per_kind_caps() {
+    let spec = crate::parse_spec("cache do\n  budget 2.gib, image: 200.mib, video: 1.gib\nend\n").expect("valid caps");
+    let limits = spec.limits();
+    assert_eq!(limits.image_budget, Some(200 * 1024 * 1024));
+    assert_eq!(limits.video_budget, Some(1024 * 1024 * 1024));
+    assert_eq!(limits.audio_budget, None);
+    assert!(crate::parse_spec("cache do\n  budget 2.gib, text: 1.mib\nend\n").is_err());
+}
 use medialayer::spec::{AudioSpec, CacheSpec, Evict, ImageSpec, MediaSpec, PlaybackSpec, PoolSpec, PrefetchSpec, VideoSpec};
 
 use super::*;
@@ -156,6 +165,9 @@ pub(crate) fn runtime_spec() -> MediaSpec {
     MediaSpec {
         cache: CacheSpec {
             budget: 3 * 1024 * 1024 * 1024,
+            image_budget: None,
+            video_budget: None,
+            audio_budget: None,
             min: 96 * 1024 * 1024,
             shrink_to: 75,
             evict: Evict::ExpireAfter { seconds: 2 * 86400 },
