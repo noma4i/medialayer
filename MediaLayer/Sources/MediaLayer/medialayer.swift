@@ -9252,6 +9252,63 @@ public func FfiConverterTypeIngressLimits_lower(_ value: IngressLimits) -> RustB
 }
 
 
+/**
+ * A regular expression and its replacement (`$1` groups allowed).
+ */
+public struct KeyRewrite: Equatable, Hashable {
+    public var pattern: String
+    public var replacement: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(pattern: String, replacement: String) {
+        self.pattern = pattern
+        self.replacement = replacement
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension KeyRewrite: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKeyRewrite: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KeyRewrite {
+        return
+            try KeyRewrite(
+                pattern: FfiConverterString.read(from: &buf), 
+                replacement: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KeyRewrite, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.pattern, into: &buf)
+        FfiConverterString.write(value.replacement, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKeyRewrite_lift(_ buf: RustBuffer) throws -> KeyRewrite {
+    return try FfiConverterTypeKeyRewrite.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKeyRewrite_lower(_ value: KeyRewrite) -> RustBuffer {
+    return FfiConverterTypeKeyRewrite.lower(value)
+}
+
+
 public struct KindUsage: Equatable, Hashable {
     public var kind: Kind
     public var bytes: UInt64
@@ -9312,6 +9369,9 @@ public func FfiConverterTypeKindUsage_lower(_ value: KindUsage) -> RustBuffer {
 
 public struct Limits: Equatable, Hashable {
     public var budget: UInt64
+    public var imageBudget: UInt64?
+    public var videoBudget: UInt64?
+    public var audioBudget: UInt64?
     public var minBudget: UInt64
     public var shrinkTo: Double
     public var memoryBudget: UInt64
@@ -9329,8 +9389,11 @@ public struct Limits: Equatable, Hashable {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(budget: UInt64, minBudget: UInt64, shrinkTo: Double, memoryBudget: UInt64, slots: UInt32, prefetchFrom: UInt32, prefetchTo: UInt32, leadingChunks: [UInt32], prefetchBudgetMib: UInt32, timeoutSeconds: UInt32, maxConcurrent: UInt32, dedupeWindowSeconds: UInt32, dedupeMaxEntries: UInt32, playbackChunksAhead: UInt32, evict: Evict) {
+    public init(budget: UInt64, imageBudget: UInt64? = nil, videoBudget: UInt64? = nil, audioBudget: UInt64? = nil, minBudget: UInt64, shrinkTo: Double, memoryBudget: UInt64, slots: UInt32, prefetchFrom: UInt32, prefetchTo: UInt32, leadingChunks: [UInt32], prefetchBudgetMib: UInt32, timeoutSeconds: UInt32, maxConcurrent: UInt32, dedupeWindowSeconds: UInt32, dedupeMaxEntries: UInt32, playbackChunksAhead: UInt32, evict: Evict) {
         self.budget = budget
+        self.imageBudget = imageBudget
+        self.videoBudget = videoBudget
+        self.audioBudget = audioBudget
         self.minBudget = minBudget
         self.shrinkTo = shrinkTo
         self.memoryBudget = memoryBudget
@@ -9364,6 +9427,9 @@ public struct FfiConverterTypeLimits: FfiConverterRustBuffer {
         return
             try Limits(
                 budget: FfiConverterUInt64.read(from: &buf), 
+                imageBudget: FfiConverterOptionUInt64.read(from: &buf), 
+                videoBudget: FfiConverterOptionUInt64.read(from: &buf), 
+                audioBudget: FfiConverterOptionUInt64.read(from: &buf), 
                 minBudget: FfiConverterUInt64.read(from: &buf), 
                 shrinkTo: FfiConverterDouble.read(from: &buf), 
                 memoryBudget: FfiConverterUInt64.read(from: &buf), 
@@ -9383,6 +9449,9 @@ public struct FfiConverterTypeLimits: FfiConverterRustBuffer {
 
     public static func write(_ value: Limits, into buf: inout [UInt8]) {
         FfiConverterUInt64.write(value.budget, into: &buf)
+        FfiConverterOptionUInt64.write(value.imageBudget, into: &buf)
+        FfiConverterOptionUInt64.write(value.videoBudget, into: &buf)
+        FfiConverterOptionUInt64.write(value.audioBudget, into: &buf)
         FfiConverterUInt64.write(value.minBudget, into: &buf)
         FfiConverterDouble.write(value.shrinkTo, into: &buf)
         FfiConverterUInt64.write(value.memoryBudget, into: &buf)
@@ -9913,6 +9982,10 @@ public struct OpenConfig {
     public var defaults: Limits
     public var pool: PoolSettings
     public var namespaceHeaders: [String]
+    /**
+     * Rewrites applied in order to the url of a source to get its cache key. A playlist url is never rewritten. The origin still gets the real url.
+     */
+    public var cacheKeyRewrites: [KeyRewrite]
     public var imageWindows: [ImageWindow]
     public var forwardHeaders: [String]?
     public var evictVideo: Evict?
@@ -9925,7 +9998,10 @@ public struct OpenConfig {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(dir: String, fetcher: Fetcher, settings: SettingsStore, slots: PlayerSlotFactory?, device: DeviceMemory, defaults: Limits, pool: PoolSettings, namespaceHeaders: [String] = [], imageWindows: [ImageWindow] = [], forwardHeaders: [String]? = nil, evictVideo: Evict? = nil, evictImage: Evict? = nil, evictAudio: Evict? = nil, memoryReleaser: MemoryReleaser? = nil, silent: Bool = false, ingress: IngressLimits? = nil, audioFocus: AudioFocus) {
+    public init(dir: String, fetcher: Fetcher, settings: SettingsStore, slots: PlayerSlotFactory?, device: DeviceMemory, defaults: Limits, pool: PoolSettings, namespaceHeaders: [String] = [], 
+        /**
+         * Rewrites applied in order to the url of a source to get its cache key. A playlist url is never rewritten. The origin still gets the real url.
+         */cacheKeyRewrites: [KeyRewrite] = [], imageWindows: [ImageWindow] = [], forwardHeaders: [String]? = nil, evictVideo: Evict? = nil, evictImage: Evict? = nil, evictAudio: Evict? = nil, memoryReleaser: MemoryReleaser? = nil, silent: Bool = false, ingress: IngressLimits? = nil, audioFocus: AudioFocus) {
         self.dir = dir
         self.fetcher = fetcher
         self.settings = settings
@@ -9934,6 +10010,7 @@ public struct OpenConfig {
         self.defaults = defaults
         self.pool = pool
         self.namespaceHeaders = namespaceHeaders
+        self.cacheKeyRewrites = cacheKeyRewrites
         self.imageWindows = imageWindows
         self.forwardHeaders = forwardHeaders
         self.evictVideo = evictVideo
@@ -9969,6 +10046,7 @@ public struct FfiConverterTypeOpenConfig: FfiConverterRustBuffer {
                 defaults: FfiConverterTypeLimits.read(from: &buf), 
                 pool: FfiConverterTypePoolSettings.read(from: &buf), 
                 namespaceHeaders: FfiConverterSequenceString.read(from: &buf), 
+                cacheKeyRewrites: FfiConverterSequenceTypeKeyRewrite.read(from: &buf), 
                 imageWindows: FfiConverterSequenceTypeImageWindow.read(from: &buf), 
                 forwardHeaders: FfiConverterOptionSequenceString.read(from: &buf), 
                 evictVideo: FfiConverterOptionTypeEvict.read(from: &buf), 
@@ -9990,6 +10068,7 @@ public struct FfiConverterTypeOpenConfig: FfiConverterRustBuffer {
         FfiConverterTypeLimits.write(value.defaults, into: &buf)
         FfiConverterTypePoolSettings.write(value.pool, into: &buf)
         FfiConverterSequenceString.write(value.namespaceHeaders, into: &buf)
+        FfiConverterSequenceTypeKeyRewrite.write(value.cacheKeyRewrites, into: &buf)
         FfiConverterSequenceTypeImageWindow.write(value.imageWindows, into: &buf)
         FfiConverterOptionSequenceString.write(value.forwardHeaders, into: &buf)
         FfiConverterOptionTypeEvict.write(value.evictVideo, into: &buf)
@@ -20305,6 +20384,31 @@ fileprivate struct FfiConverterSequenceTypeImageWindow: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeImageWindow.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeKeyRewrite: FfiConverterRustBuffer {
+    typealias SwiftType = [KeyRewrite]
+
+    public static func write(_ value: [KeyRewrite], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeKeyRewrite.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [KeyRewrite] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [KeyRewrite]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeKeyRewrite.read(from: &buf))
         }
         return seq
     }
