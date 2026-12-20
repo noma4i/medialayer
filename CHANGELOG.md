@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Each busy download holder reports its waiting requests and whether it is on screen.
+
 ## 3.73.0 - 2026-12-21
 
 ### Added
