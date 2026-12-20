@@ -9382,6 +9382,9 @@ public struct Limits: Equatable, Hashable {
     public var prefetchBudgetMib: UInt32
     public var timeoutSeconds: UInt32
     public var maxConcurrent: UInt32
+    public var maxPlaylistConcurrent: UInt32
+    public var diskReserve: UInt64
+    public var playlistMaxAgeDays: UInt32
     public var dedupeWindowSeconds: UInt32
     public var dedupeMaxEntries: UInt32
     public var playbackChunksAhead: UInt32
@@ -9389,7 +9392,7 @@ public struct Limits: Equatable, Hashable {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(budget: UInt64, imageBudget: UInt64? = nil, videoBudget: UInt64? = nil, audioBudget: UInt64? = nil, minBudget: UInt64, shrinkTo: Double, memoryBudget: UInt64, slots: UInt32, prefetchFrom: UInt32, prefetchTo: UInt32, leadingChunks: [UInt32], prefetchBudgetMib: UInt32, timeoutSeconds: UInt32, maxConcurrent: UInt32, dedupeWindowSeconds: UInt32, dedupeMaxEntries: UInt32, playbackChunksAhead: UInt32, evict: Evict) {
+    public init(budget: UInt64, imageBudget: UInt64? = nil, videoBudget: UInt64? = nil, audioBudget: UInt64? = nil, minBudget: UInt64, shrinkTo: Double, memoryBudget: UInt64, slots: UInt32, prefetchFrom: UInt32, prefetchTo: UInt32, leadingChunks: [UInt32], prefetchBudgetMib: UInt32, timeoutSeconds: UInt32, maxConcurrent: UInt32, maxPlaylistConcurrent: UInt32, diskReserve: UInt64, playlistMaxAgeDays: UInt32, dedupeWindowSeconds: UInt32, dedupeMaxEntries: UInt32, playbackChunksAhead: UInt32, evict: Evict) {
         self.budget = budget
         self.imageBudget = imageBudget
         self.videoBudget = videoBudget
@@ -9404,6 +9407,9 @@ public struct Limits: Equatable, Hashable {
         self.prefetchBudgetMib = prefetchBudgetMib
         self.timeoutSeconds = timeoutSeconds
         self.maxConcurrent = maxConcurrent
+        self.maxPlaylistConcurrent = maxPlaylistConcurrent
+        self.diskReserve = diskReserve
+        self.playlistMaxAgeDays = playlistMaxAgeDays
         self.dedupeWindowSeconds = dedupeWindowSeconds
         self.dedupeMaxEntries = dedupeMaxEntries
         self.playbackChunksAhead = playbackChunksAhead
@@ -9440,6 +9446,9 @@ public struct FfiConverterTypeLimits: FfiConverterRustBuffer {
                 prefetchBudgetMib: FfiConverterUInt32.read(from: &buf), 
                 timeoutSeconds: FfiConverterUInt32.read(from: &buf), 
                 maxConcurrent: FfiConverterUInt32.read(from: &buf), 
+                maxPlaylistConcurrent: FfiConverterUInt32.read(from: &buf), 
+                diskReserve: FfiConverterUInt64.read(from: &buf), 
+                playlistMaxAgeDays: FfiConverterUInt32.read(from: &buf), 
                 dedupeWindowSeconds: FfiConverterUInt32.read(from: &buf), 
                 dedupeMaxEntries: FfiConverterUInt32.read(from: &buf), 
                 playbackChunksAhead: FfiConverterUInt32.read(from: &buf), 
@@ -9462,6 +9471,9 @@ public struct FfiConverterTypeLimits: FfiConverterRustBuffer {
         FfiConverterUInt32.write(value.prefetchBudgetMib, into: &buf)
         FfiConverterUInt32.write(value.timeoutSeconds, into: &buf)
         FfiConverterUInt32.write(value.maxConcurrent, into: &buf)
+        FfiConverterUInt32.write(value.maxPlaylistConcurrent, into: &buf)
+        FfiConverterUInt64.write(value.diskReserve, into: &buf)
+        FfiConverterUInt32.write(value.playlistMaxAgeDays, into: &buf)
         FfiConverterUInt32.write(value.dedupeWindowSeconds, into: &buf)
         FfiConverterUInt32.write(value.dedupeMaxEntries, into: &buf)
         FfiConverterUInt32.write(value.playbackChunksAhead, into: &buf)
