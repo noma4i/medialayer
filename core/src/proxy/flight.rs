@@ -165,6 +165,15 @@ impl Flight {
         self.progress.send_modify(|progress| progress.head = Some(Arc::new(head)));
     }
 
+    fn publish_progress(&self, head: Option<Head>, written: u64) {
+        self.progress.send_modify(|progress| {
+            if let Some(head) = head {
+                progress.head = Some(Arc::new(head));
+            }
+            progress.written = written;
+        });
+    }
+
     fn publish_written(&self, written: u64) {
         self.progress.send_modify(|progress| progress.written = written);
     }
@@ -360,8 +369,11 @@ pub(super) async fn download(inner: &ProxyShared, flight: &Arc<Flight>, headers:
         writer
     };
     let parks = range.is_some();
-    if !whole_body {
-        flight.publish_head(Head { total, content_type });
+    let mut pending_head = (!whole_body).then_some(Head { total, content_type });
+    if parked > 0 {
+        if let Some(head) = pending_head.take() {
+            flight.publish_head(head);
+        }
     }
 
     let (fetched_status, fetched_headers) = (fetched.status, fetched.headers);
@@ -410,7 +422,7 @@ pub(super) async fn download(inner: &ProxyShared, flight: &Arc<Flight>, headers:
                     return FlightOutcome::Unstorable(handoff);
                 }
                 written += chunk.len() as u64;
-                flight.publish_written(written);
+                flight.publish_progress(pending_head.take(), written);
                 if expected == Some(written) {
                     break;
                 }
@@ -421,6 +433,9 @@ pub(super) async fn download(inner: &ProxyShared, flight: &Arc<Flight>, headers:
     if expected.is_some_and(|expected| expected != written) {
         keep(inner, key, writer, written, parks).await;
         return FlightOutcome::Failed("origin body truncated".to_string());
+    }
+    if let Some(head) = pending_head.take() {
+        flight.publish_head(head);
     }
     let committed = match expected {
         Some(length) => writer.commit_exact(length).await,

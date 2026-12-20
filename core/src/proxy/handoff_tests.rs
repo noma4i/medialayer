@@ -47,6 +47,19 @@ async fn inv_proxy_46_refused_segment_without_range_makes_one_origin_request() {
 }
 
 #[tokio::test]
+async fn inv_proxy_46_first_append_refused_segment_makes_one_origin_request() {
+    let rig = rig_with(config(8)).await;
+    rig.store.fail_at(Some(Failure::Append(1)));
+    let data = pattern(3000, 8);
+    rig.fetcher.route(SEGMENT, Script::ok(data.clone()).chunked(500));
+
+    let reply = within(10, get(rig.proxy.port(), &target(&rig, SEGMENT))).await;
+
+    assert_eq!((reply.status, reply.body), (200, data));
+    assert_eq!(rig.fetcher.calls_for(SEGMENT), 1);
+}
+
+#[tokio::test]
 async fn inv_proxy_46_second_waiter_fetches_on_its_own() {
     let rig = refusing_rig(config(8)).await;
     let data = pattern(3000, 6);

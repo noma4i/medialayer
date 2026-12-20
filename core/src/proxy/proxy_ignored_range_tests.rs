@@ -98,12 +98,13 @@ async fn inv_proxy_21_a_range_of_an_origin_that_ignores_ranges_starts_answering_
     assert_eq!((first.status, first.body), (206, data[..2].to_vec()));
 
     let mut stream = open(port, "GET", &target, &[("Range", "bytes=2-")]).await;
-    read_at_least(&mut stream, 1).await;
+    let mut received = vec![0u8; 16 * 1024];
+    let first = tokio::io::AsyncReadExt::read(&mut stream, &mut received).await.unwrap();
+    received.truncate(first);
     let served = rig.fetcher.bytes_served();
     assert!(served < data.len() as u64 / 2, "the answer waited for {served} of {} origin bytes", data.len());
-    let mut rest = Vec::new();
-    tokio::io::AsyncReadExt::read_to_end(&mut stream, &mut rest).await.unwrap();
-    assert!(rest.ends_with(&data[2..]));
+    tokio::io::AsyncReadExt::read_to_end(&mut stream, &mut received).await.unwrap();
+    assert!(received.ends_with(&data[2..]));
 }
 
 #[tokio::test]
