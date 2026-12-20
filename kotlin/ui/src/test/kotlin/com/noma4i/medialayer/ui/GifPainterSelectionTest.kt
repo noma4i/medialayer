@@ -25,8 +25,14 @@ class GifPainterSelectionTest {
   }
 
   @Test
-  fun movieFrameIndexIsTheSumOfEarlierDelays() {
+  fun movieFrameTimeIsTheMiddleOfTheFrame() {
     val painter = MovieGifPainter(gif.bytes, gif.delaysMs)
-    assertEquals(listOf(0, 100, 150), (0..2).map { painter.startMs(it) })
+    assertEquals(listOf(50, 125, 250), (0..2).map { painter.frameTimeMs(it) })
+  }
+
+  @Test
+  fun movieFrameTimeOfAOneMillisecondFrameIsAfterItsStart() {
+    val painter = MovieGifPainter(gif.bytes, intArrayOf(1, 1))
+    assertEquals(listOf(1, 2), (0..1).map { painter.frameTimeMs(it) })
   }
 }
