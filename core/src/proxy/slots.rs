@@ -42,11 +42,35 @@ struct State {
     max: usize,
     max_waiting: usize,
     reserved: usize,
-    grants: Vec<(u64, tokio::time::Instant)>,
+    grants: Vec<Grant>,
     next_grant: u64,
     next: u64,
-    playback: BTreeMap<u64, oneshot::Sender<Permit>>,
-    prefetch: BTreeMap<u64, oneshot::Sender<Permit>>,
+    playback: BTreeMap<u64, Waiter>,
+    prefetch: BTreeMap<u64, Waiter>,
+}
+
+struct Grant {
+    id: u64,
+    since: tokio::time::Instant,
+    url_tail: String,
+    priority: Priority,
+}
+
+struct Waiter {
+    sender: oneshot::Sender<Permit>,
+    url_tail: String,
+    priority: Priority,
+}
+
+impl From<Priority> for crate::failures::DownloadPriority {
+    fn from(priority: Priority) -> Self {
+        match priority {
+            Priority::Playback => Self::Playback,
+            Priority::Prefetch => Self::Prefetch,
+            Priority::Image => Self::Image,
+            Priority::ImagePrefetch => Self::ImagePrefetch,
+        }
+    }
 }
 
 struct Waiting {
@@ -232,18 +256,22 @@ impl PrioritySlots {
     pub fn capacity(&self) -> crate::failures::DownloadCapacity {
         let state = lock(&self.state);
         let now = tokio::time::Instant::now();
+        let mut held: Vec<&Grant> = state.grants.iter().collect();
+        held.sort_by_key(|grant| grant.since);
+        let age = |grant: &Grant| now.duration_since(grant.since).as_millis().try_into().unwrap_or(u64::MAX);
         crate::failures::DownloadCapacity {
             occupied: state.grants.len().try_into().unwrap_or(u32::MAX),
             limit: state.max.try_into().unwrap_or(u32::MAX),
-            oldest_active_ms: state.grants.iter().map(|(_, instant)| instant).min().map(|instant| now.duration_since(*instant).as_millis().try_into().unwrap_or(u64::MAX)),
+            oldest_active_ms: held.first().map(|grant| age(grant)),
+            holders: held.iter().map(|grant| crate::failures::DownloadHolder { url_tail: grant.url_tail.clone(), priority: grant.priority.into(), age_ms: age(grant) }).collect(),
         }
     }
 
-    pub async fn acquire(&self, priority: Priority) -> Result<Permit, QueueFull> {
+    pub async fn acquire(&self, priority: Priority, url: &str) -> Result<Permit, QueueFull> {
         let (receiver, _waiting) = {
             let mut state = lock(&self.state);
             if state.can_take_now(priority) {
-                return Ok(state.grant(&self.state));
+                return Ok(state.grant(&self.state, crate::trace::tail(url).to_string(), priority));
             }
             let prefetch = priority.is_prefetch();
             if prefetch && state.prefetch.len() >= state.max_waiting {
@@ -253,10 +281,11 @@ impl PrioritySlots {
             crate::trace!("slots", "wait {priority:?} in_use={} playback={} prefetch={}", state.grants.len(), state.playback.len(), state.prefetch.len());
             let seq = state.next;
             state.next += 1;
+            let waiter = Waiter { sender, url_tail: crate::trace::tail(url).to_string(), priority };
             if prefetch {
-                state.prefetch.insert(seq, sender);
+                state.prefetch.insert(seq, waiter);
             } else {
-                state.playback.insert(seq, sender);
+                state.playback.insert(seq, waiter);
             }
             #[cfg(test)]
             crate::test_signal::fire();
@@ -270,16 +299,16 @@ impl PrioritySlots {
 }
 
 impl State {
-    fn grant(&mut self, shared: &Arc<Mutex<State>>) -> Permit {
+    fn grant(&mut self, shared: &Arc<Mutex<State>>, url_tail: String, priority: Priority) -> Permit {
         let now = tokio::time::Instant::now();
         let grant = self.next_grant;
         self.next_grant = self.next_grant.wrapping_add(1);
-        self.grants.push((grant, now));
+        self.grants.push(Grant { id: grant, since: now, url_tail, priority });
         Permit { state: Some(shared.clone()), grant }
     }
 
     fn release(&mut self, grant: u64) {
-        if let Some(index) = self.grants.iter().position(|(id, _)| *id == grant) {
+        if let Some(index) = self.grants.iter().position(|held| held.id == grant) {
             self.grants.swap_remove(index);
         }
     }
@@ -299,16 +328,16 @@ impl State {
     fn hand_out(&mut self, shared: &Arc<Mutex<State>>) {
         loop {
             let waiter = if self.grants.len() < self.max && !self.playback.is_empty() {
-                self.playback.pop_first().map(|(_, sender)| sender)
+                self.playback.pop_first().map(|(_, waiter)| waiter)
             } else if self.grants.len() < self.prefetch_limit() && self.playback.is_empty() {
-                self.prefetch.pop_first().map(|(_, sender)| sender)
+                self.prefetch.pop_first().map(|(_, waiter)| waiter)
             } else {
                 None
             };
-            let Some(sender) = waiter else { return };
+            let Some(waiter) = waiter else { return };
             #[cfg(test)]
             crate::test_signal::fire();
-            if let Err(mut returned) = sender.send(self.grant(shared)) {
+            if let Err(mut returned) = waiter.sender.send(self.grant(shared, waiter.url_tail, waiter.priority)) {
                 returned.state = None;
                 self.release(returned.grant);
             }

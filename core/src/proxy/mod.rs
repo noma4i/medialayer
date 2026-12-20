@@ -233,7 +233,7 @@ impl Proxy {
 
     async fn fetch_direct(&self, url: &str, headers: &HashMap<String, String>, limit: u64) -> Result<ImageFetchResult, ProxyError> {
         let upstream = self.inner.upstream_headers(url, headers);
-        let Ok(permit) = self.inner.permits_for(Priority::Image, url).acquire(Priority::Image).await else {
+        let Ok(permit) = self.inner.permits_for(Priority::Image, url).acquire(Priority::Image, url).await else {
             return Err(ProxyError::QueueFull);
         };
         let timeout = self.inner.timeout();

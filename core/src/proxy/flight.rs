@@ -296,7 +296,7 @@ pub(super) async fn download(inner: &ProxyShared, flight: &Arc<Flight>, headers:
                 return FlightOutcome::Busy(inner.permits_for(priority, &flight.url).capacity());
             }
             _ = flight.promote.notified(), if priority.is_prefetch() => priority = priority.promoted(),
-            permit = inner.permits_for(priority, &flight.url).acquire(priority) => match permit {
+            permit = inner.permits_for(priority, &flight.url).acquire(priority, &flight.url) => match permit {
                 Ok(permit) => break permit,
                 Err(QueueFull) => return FlightOutcome::QueueFull,
             },

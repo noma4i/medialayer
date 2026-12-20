@@ -7,7 +7,7 @@ async fn inv_heal_09_a_permit_wait_times_out_with_an_error() {
     config.permit_wait = std::time::Duration::from_secs(10);
     let rig = super::proxy_harness::rig_with(config).await;
     rig.fetcher.route("https://o.test/wait.mp4", Script::ok(vec![7]));
-    let permit = rig.proxy.inner.slots.acquire(Priority::Playback).await.unwrap();
+    let permit = rig.proxy.inner.slots.acquire(Priority::Playback, "https://o.test/held").await.unwrap();
     let target = super::proxy_harness::path_of(&rig.proxy.url_for("https://o.test/wait.mp4", &std::collections::HashMap::new()).unwrap());
     let port = rig.proxy.port();
     let path = target.clone();

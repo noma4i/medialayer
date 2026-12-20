@@ -28,6 +28,23 @@ pub struct DownloadCapacity {
     pub occupied: u32,
     pub limit: u32,
     pub oldest_active_ms: Option<u64>,
+    /// The downloads that hold the lane, oldest first.
+    pub holders: Vec<DownloadHolder>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DownloadHolder {
+    pub url_tail: String,
+    pub priority: DownloadPriority,
+    pub age_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum DownloadPriority {
+    Playback,
+    Prefetch,
+    Image,
+    ImagePrefetch,
 }
 
 #[uniffi::export(with_foreign)]
