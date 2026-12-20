@@ -187,6 +187,17 @@ private let plainEdit = PhotoEdit(maxSize: nil, enlarge: false, crop: nil, outpu
 
 @Suite(.serialized)
 struct MediaPreparerTests {
+  @Test
+  func inv_failures_10_platform_error_is_in_the_message() {
+    let error = NSError(domain: AVFoundationErrorDomain, code: -11800, userInfo: [NSLocalizedDescriptionKey: "The operation could not be completed"])
+    #expect(PrepareFailure.platform("the video cannot be written", error).message == "the video cannot be written: AVFoundationErrorDomain#-11800 The operation could not be completed")
+  }
+
+  @Test
+  func inv_failures_10_no_platform_error_keeps_the_message() {
+    #expect(PrepareFailure.platform("the video cannot be written", nil).message == "the video cannot be written")
+  }
+
   @Test(.timeLimit(.minutes(2)))
   func aSourceThatFitsReturnsUnchangedAndWritesNothing() async throws {
     let directory = try scratch()

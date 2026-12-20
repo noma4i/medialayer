@@ -153,7 +153,7 @@ final class PrepareEncodeJob: @unchecked Sendable {
   func run() async throws {
     guard reader.startReading(), writer.startWriting() else {
       if isCancelled { throw CancellationError() }
-      throw PrepareFailure(message: "the video cannot be read or written")
+      throw PrepareFailure.platform("the video cannot be read or written", writer.error ?? reader.error)
     }
     writer.startSession(atSourceTime: .zero)
     async let video: Void = pump(.video)
@@ -165,14 +165,14 @@ final class PrepareEncodeJob: @unchecked Sendable {
     }
     guard reader.status != .failed else {
       writer.cancelWriting()
-      throw PrepareFailure(message: "the video cannot be read")
+      throw PrepareFailure.platform("the video cannot be read", reader.error)
     }
     await writer.finishWriting()
     if isCancelled {
       await withCheckedContinuation { stopped.wait($0) }
       throw CancellationError()
     }
-    guard writer.status == .completed else { throw PrepareFailure(message: "the video cannot be written") }
+    guard writer.status == .completed else { throw PrepareFailure.platform("the video cannot be written", writer.error) }
   }
 
   private var isCancelled: Bool { state.update { $0.cancelled } }
@@ -307,4 +307,11 @@ private final class PreparePumpGate: @unchecked Sendable {
 struct PrepareFailure: LocalizedError {
   let message: String
   var errorDescription: String? { message }
+
+  /// The message with the platform error named as `<domain>#<code> <description>`; the bare message without one.
+  static func platform(_ message: String, _ error: Error?) -> PrepareFailure {
+    guard let error else { return PrepareFailure(message: message) }
+    let native = error as NSError
+    return PrepareFailure(message: "\(message): \(native.domain)#\(native.code) \(native.localizedDescription)")
+  }
 }
