@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- A busy download failure names the downloads that hold the download lane.
+- Video preparation failures on iOS name the platform error.
+
 ## 3.72.0 - 2026-12-21
 
 ### Added
