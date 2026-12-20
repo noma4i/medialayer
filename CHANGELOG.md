@@ -1,11 +1,13 @@
 # Changelog
 
-## Unreleased
+## 3.72.0 - 2026-12-21
 
 ### Added
 
 - HLS playlists load in their own parallel lane, eight at once by default.
 - A cache key pattern with a token group caches playlists and serves them with the current token.
+- The cache keeps 500 MB of device storage free and shrinks its budget itself.
+- Cached playlists unopened for seven days are removed.
 
 ### Fixed
 
