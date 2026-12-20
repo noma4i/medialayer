@@ -8348,13 +8348,29 @@ public struct DownloadHolder: Equatable, Hashable {
     public var urlTail: String
     public var priority: DownloadPriority
     public var ageMs: UInt64
+    /**
+     * Live requests that wait for this download (a direct request counts 1).
+     */
+    public var consumers: UInt32
+    /**
+     * `Some(true)` = a visible place holds this key now, `Some(false)` = none does, `None` = no layer keeps places.
+     */
+    public var onScreen: Bool?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(urlTail: String, priority: DownloadPriority, ageMs: UInt64) {
+    public init(urlTail: String, priority: DownloadPriority, ageMs: UInt64, 
+        /**
+         * Live requests that wait for this download (a direct request counts 1).
+         */consumers: UInt32, 
+        /**
+         * `Some(true)` = a visible place holds this key now, `Some(false)` = none does, `None` = no layer keeps places.
+         */onScreen: Bool?) {
         self.urlTail = urlTail
         self.priority = priority
         self.ageMs = ageMs
+        self.consumers = consumers
+        self.onScreen = onScreen
     }
 
     
@@ -8375,7 +8391,9 @@ public struct FfiConverterTypeDownloadHolder: FfiConverterRustBuffer {
             try DownloadHolder(
                 urlTail: FfiConverterString.read(from: &buf), 
                 priority: FfiConverterTypeDownloadPriority.read(from: &buf), 
-                ageMs: FfiConverterUInt64.read(from: &buf)
+                ageMs: FfiConverterUInt64.read(from: &buf), 
+                consumers: FfiConverterUInt32.read(from: &buf), 
+                onScreen: FfiConverterOptionBool.read(from: &buf)
         )
     }
 
@@ -8383,6 +8401,8 @@ public struct FfiConverterTypeDownloadHolder: FfiConverterRustBuffer {
         FfiConverterString.write(value.urlTail, into: &buf)
         FfiConverterTypeDownloadPriority.write(value.priority, into: &buf)
         FfiConverterUInt64.write(value.ageMs, into: &buf)
+        FfiConverterUInt32.write(value.consumers, into: &buf)
+        FfiConverterOptionBool.write(value.onScreen, into: &buf)
     }
 }
 
