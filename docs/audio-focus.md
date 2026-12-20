@@ -87,6 +87,8 @@ A call has the highest priority. While any call runs, every player pauses, a pla
 | Your own call without the system | MediaLayer activates `playAndRecord` with `voiceChat` | MediaLayer requests `AUDIOFOCUS_GAIN_TRANSIENT` and sets the communication mode |
 | A call of the phone or of another app | Seen through `CXCallObserver` | Seen through the phone call state and the communication mode of another app |
 
+On Android API 30 a VoIP call of another app is seen when it takes audio focus, at start and at refresh. API 31 and later see its communication mode at once.
+
 Ending your own call clears its communication mode. A later communication mode belongs to another app.
 
 ## Read the volume

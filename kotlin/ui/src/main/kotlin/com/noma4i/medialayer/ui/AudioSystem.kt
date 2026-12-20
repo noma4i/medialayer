@@ -11,7 +11,9 @@ import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.AudioRecordingConfiguration
+import android.os.Build
 import android.os.Handler
+import android.telephony.PhoneStateListener
 import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
@@ -26,27 +28,30 @@ internal class AudioSystem(private val context: Context) : AudioFocusPort, AutoC
   private var phoneRegistered = false
   @Volatile private var ownRecordings = 0
   private val executor = java.util.concurrent.Executor { handler.post(it) }
-  private val mode = AudioManager.OnModeChangedListener { value ->
-    sink(FocusSignal.CommunicationMode(value == AudioManager.MODE_IN_COMMUNICATION || value == AudioManager.MODE_IN_CALL))
-  }
+  private val modern = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+  private fun communicationMode(value: Int) { sink(FocusSignal.CommunicationMode(value == AudioManager.MODE_IN_COMMUNICATION || value == AudioManager.MODE_IN_CALL)) }
+  private val mode: AudioManager.OnModeChangedListener? = if (modern) AudioManager.OnModeChangedListener { value -> communicationMode(value) } else null
   private val recording = object : AudioManager.AudioRecordingCallback() {
     override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
       onRecordingConfigs(configs.size)
     }
   }
-  private val phoneListener = object : TelephonyCallback(), TelephonyCallback.CallStateListener {
+  private val phoneListener: TelephonyCallback? = if (modern) object : TelephonyCallback(), TelephonyCallback.CallStateListener {
     override fun onCallStateChanged(state: Int) { sink(FocusSignal.PhoneCall(state != TelephonyManager.CALL_STATE_IDLE)) }
-  }
+  } else null
+  /** API 30 has no TelephonyCallback: the same call state reaches the handler through a PhoneStateListener. */
+  @Suppress("DEPRECATION")
+  private var legacyPhoneListener: PhoneStateListener? = null
   private val noisy = object : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) { sink(FocusSignal.Noisy) }
   }
   override fun listen(sink: (FocusSignal) -> Unit) {
     this.sink = sink
-    audio.addOnModeChangedListener(executor, mode)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) mode?.let { audio.addOnModeChangedListener(executor, it) }
     audio.registerAudioRecordingCallback(recording, handler)
     ContextCompat.registerReceiver(context, noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), ContextCompat.RECEIVER_NOT_EXPORTED)
     refreshPhone()
-    mode.onModeChanged(audio.mode)
+    communicationMode(audio.mode)
     onRecordingConfigs(audio.activeRecordingConfigurations.size)
   }
   /** Every own input is one system recording: the recordings beyond their number belong to other apps. */
@@ -58,10 +63,26 @@ internal class AudioSystem(private val context: Context) : AudioFocusPort, AutoC
   }
   fun refreshPhone() {
     val allowed = context.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
-    if (phone != null && allowed && !phoneRegistered) { phone.registerTelephonyCallback(executor, phoneListener); phoneRegistered = true }
-    if (phone != null && !allowed && phoneRegistered) { phone.unregisterTelephonyCallback(phoneListener); phoneRegistered = false; sink(FocusSignal.PhoneCall(false)) }
+    if (phone != null && allowed && !phoneRegistered) { registerPhone(phone); phoneRegistered = true }
+    if (phone != null && !allowed && phoneRegistered) { unregisterPhone(phone); phoneRegistered = false; sink(FocusSignal.PhoneCall(false)) }
   }
-  fun refresh() { refreshPhone(); mode.onModeChanged(audio.mode) }
+  @Suppress("DEPRECATION")
+  private fun registerPhone(phone: TelephonyManager) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && phoneListener != null) { phone.registerTelephonyCallback(executor, phoneListener); return }
+    if (android.os.Looper.myLooper() == null) { handler.post { if (phoneRegistered && legacyPhoneListener == null) registerPhone(phone) }; return }
+    val legacy = object : PhoneStateListener() {
+      override fun onCallStateChanged(state: Int, phoneNumber: String?) { handler.post { sink(FocusSignal.PhoneCall(state != TelephonyManager.CALL_STATE_IDLE)) } }
+    }
+    legacyPhoneListener = legacy
+    phone.listen(legacy, PhoneStateListener.LISTEN_CALL_STATE)
+  }
+  @Suppress("DEPRECATION")
+  private fun unregisterPhone(phone: TelephonyManager) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && phoneListener != null) { phone.unregisterTelephonyCallback(phoneListener); return }
+    legacyPhoneListener?.let { phone.listen(it, PhoneStateListener.LISTEN_NONE) }
+    legacyPhoneListener = null
+  }
+  fun refresh() { refreshPhone(); communicationMode(audio.mode) }
   override fun request(plan: FocusPlan): FocusAnswer = focusOperation {
     val previous = active
     previous?.let {
@@ -91,6 +112,7 @@ internal class AudioSystem(private val context: Context) : AudioFocusPort, AutoC
           AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> FocusChange.LOSS_TRANSIENT_DUCK
           else -> FocusChange.LOSS
         }
+        if (!modern) communicationMode(audio.mode)
         sink(FocusSignal.Change(change))
       }, handler).build()
     val answer = when (audio.requestAudioFocus(request)) {
@@ -113,6 +135,10 @@ internal class AudioSystem(private val context: Context) : AudioFocusPort, AutoC
   override fun enterCommunication(speaker: Boolean) = focusOperation {
     communicationOwner = this
     audio.mode = AudioManager.MODE_IN_COMMUNICATION
+    if (!modern) {
+      @Suppress("DEPRECATION") run { audio.isSpeakerphoneOn = speaker; check(audio.isSpeakerphoneOn == speaker) { "Speaker device was refused" } }
+      return@focusOperation
+    }
     val device = audio.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
     if (speaker) {
       check(device != null && audio.setCommunicationDevice(device)) { "Speaker device was refused" }
@@ -123,7 +149,12 @@ internal class AudioSystem(private val context: Context) : AudioFocusPort, AutoC
     communicationOwner = null
     var failure: Exception? = null
     try { audio.mode = AudioManager.MODE_NORMAL } catch (error: Exception) { failure = error }
-    try { audio.clearCommunicationDevice() } catch (error: Exception) {
+    try {
+      if (modern) audio.clearCommunicationDevice() else @Suppress("DEPRECATION") run {
+        audio.isSpeakerphoneOn = false
+        check(!audio.isSpeakerphoneOn) { "Speaker device was refused" }
+      }
+    } catch (error: Exception) {
       if (failure == null) failure = error else failure.addSuppressed(error)
     }
     failure?.let { throw it }
@@ -131,9 +162,9 @@ internal class AudioSystem(private val context: Context) : AudioFocusPort, AutoC
   }
   override fun close() {
     listOf<() -> Unit>(
-      { audio.removeOnModeChangedListener(mode) },
+      { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) mode?.let { audio.removeOnModeChangedListener(it) } },
       { audio.unregisterAudioRecordingCallback(recording) },
-      { if (phoneRegistered) phone?.unregisterTelephonyCallback(phoneListener) },
+      { if (phoneRegistered) phone?.let { unregisterPhone(it) } },
       { context.unregisterReceiver(noisy) }
     ).forEach { step -> try { step() } catch (failure: Exception) { Media.recordNativeFailure(com.noma4i.medialayer.FailureSource.SESSION, failure) } }
   }
