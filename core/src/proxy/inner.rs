@@ -10,6 +10,7 @@ use super::slots::{Priority, PrioritySlots};
 use crate::fetch::Fetcher;
 use super::recent::Recent;
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -103,7 +104,26 @@ pub(super) struct ProxyShared {
     pub accept_error_limit: AtomicUsize,
 }
 
-pub(super) struct Registry(Recent<(HashMap<String, String>, bool)>);
+pub(super) const MAX_INHERITED: usize = MAX_REGISTERED * 16;
+
+type Headers = Arc<HashMap<String, String>>;
+
+/// The references one playlist passed its headers to.
+struct Inherited {
+    headers: Headers,
+    urls: Vec<String>,
+}
+
+/// Explicit headers (`register_headers`) and headers inherited through playlist references.
+/// An explicit entry wins. Inherited entries leave a whole playlist at a time.
+pub(super) struct Registry {
+    explicit: Recent<Headers>,
+    groups: Recent<Inherited>,
+    index: HashMap<String, Headers>,
+    inherited_total: usize,
+    #[cfg(test)]
+    keep_calls: std::cell::Cell<usize>,
+}
 
 pub(super) struct ProbeLock<'a> {
     shared: &'a ProxyShared,
@@ -125,31 +145,85 @@ impl Drop for ProbeLock<'_> {
 
 impl Registry {
     fn new() -> Self {
-        Registry(Recent::new(MAX_REGISTERED))
+        Registry {
+            explicit: Recent::new(MAX_REGISTERED),
+            groups: Recent::new(usize::MAX),
+            index: HashMap::new(),
+            inherited_total: 0,
+            #[cfg(test)]
+            keep_calls: std::cell::Cell::new(0),
+        }
     }
 
-    fn get(&mut self, url: &str) -> Option<&HashMap<String, String>> {
-        self.0.get(url).map(|(headers, _)| headers)
+    #[cfg(test)]
+    pub fn keep_calls(&self) -> usize {
+        self.keep_calls.get()
     }
 
-    fn insert(&mut self, url: &str, headers: &HashMap<String, String>, replace: bool, planned: impl Fn(&str) -> bool) {
-        let kept = match self.0.get(url) {
-            Some((existing, explicit)) if !replace && *explicit => Some((existing.clone(), true)),
-            _ => None,
-        };
-        let entry = kept.unwrap_or_else(|| (headers.clone(), replace));
-        self.0.insert(url, entry, |url, _| planned(url));
+    #[cfg(test)]
+    pub fn inherited_len(&self) -> usize {
+        self.index.len()
+    }
+
+    fn get(&mut self, url: &str) -> Option<Headers> {
+        match self.explicit.get(url) {
+            Some(headers) => Some(headers.clone()),
+            None => self.index.get(url).cloned(),
+        }
+    }
+
+    fn insert_explicit(&mut self, url: &str, headers: &HashMap<String, String>, planned: impl Fn(&str) -> bool) {
+        #[cfg(test)]
+        let calls = &self.keep_calls;
+        self.explicit.insert(url, Arc::new(headers.clone()), |url, _| {
+            #[cfg(test)]
+            calls.set(calls.get() + 1);
+            planned(url)
+        });
+    }
+
+    fn insert_inherited(&mut self, urls: &[String], headers: &HashMap<String, String>) {
+        if urls.is_empty() {
+            return;
+        }
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        urls.hash(&mut hasher);
+        let key = hasher.finish().to_string();
+        if let Some(old) = self.groups.remove(&key) {
+            self.drop_group(old);
+        }
+        let headers = Arc::new(headers.clone());
+        for url in urls {
+            self.index.insert(url.clone(), headers.clone());
+        }
+        self.inherited_total += urls.len();
+        self.groups.insert(&key, Inherited { headers, urls: urls.to_vec() }, |_, _| false);
+        while self.inherited_total > MAX_INHERITED {
+            let Some((_, oldest)) = self.groups.pop_oldest() else { break };
+            self.drop_group(oldest);
+        }
+    }
+
+    fn drop_group(&mut self, group: Inherited) {
+        self.inherited_total -= group.urls.len();
+        for url in &group.urls {
+            if self.index.get(url).is_some_and(|current| Arc::ptr_eq(current, &group.headers)) {
+                self.index.remove(url);
+            }
+        }
     }
 }
 
 #[cfg(test)]
 impl ProxyShared {
     pub fn registered_headers_of(&self, url: &str) -> Option<HashMap<String, String>> {
-        locked(&self.registered_headers).get(url).cloned()
+        locked(&self.registered_headers).get(url).map(|headers| (*headers).clone())
     }
 
     pub fn unregister_headers(&self, url: &str) {
-        locked(&self.registered_headers).0.remove(url);
+        let mut registry = locked(&self.registered_headers);
+        registry.explicit.remove(url);
+        registry.index.remove(url);
     }
 }
 
@@ -230,18 +304,15 @@ impl ProxyShared {
     }
 
     pub fn register_headers(&self, url: &str, headers: &HashMap<String, String>) {
-        locked(&self.registered_headers).insert(url, headers, true, |url| self.windows.is_planned(url));
+        locked(&self.registered_headers).insert_explicit(url, headers, |url| self.windows.is_planned(url));
     }
 
     pub fn inherit_headers(&self, urls: &[String], headers: &HashMap<String, String>) {
-        let mut registry = locked(&self.registered_headers);
-        for url in urls {
-            registry.insert(url, headers, false, |url| self.windows.is_planned(url));
-        }
+        locked(&self.registered_headers).insert_inherited(urls, headers);
     }
 
     pub fn upstream_headers(&self, url: &str, incoming: &HashMap<String, String>) -> HashMap<String, String> {
-        let mut merged = locked(&self.registered_headers).get(url).cloned().unwrap_or_default();
+        let mut merged = locked(&self.registered_headers).get(url).map(|headers| (*headers).clone()).unwrap_or_default();
         for (name, value) in incoming {
             merged.retain(|existing, _| !existing.eq_ignore_ascii_case(name));
             merged.insert(name.clone(), value.clone());

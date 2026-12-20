@@ -565,6 +565,8 @@ mod buffer_tests;
 #[cfg(test)]
 mod handoff_tests;
 #[cfg(test)]
+mod header_registry_tests;
+#[cfg(test)]
 mod hold_tests;
 #[cfg(test)]
 mod key_query_tests;
