@@ -245,6 +245,103 @@ fn inv_heal_01_a_user_play_after_an_interruption_without_end_plays() {
     assert_eq!(rig.plays(&slot), 2);
 }
 
+fn applies(actions: &[AudioAction]) -> Vec<u64> {
+    actions.iter().filter_map(|action| match action { AudioAction::Apply { generation, .. } => Some(*generation), _ => None }).collect()
+}
+
+/// A place whose first Play has not sounded yet when the interruption begins.
+fn interrupted_before_the_sound() -> (Rig, Watched, u32, Arc<MockSlot>) {
+    let rig = Rig::new();
+    let watched = rig.watched(PlaceInput { playing: true, ..PlaceInput::default() });
+    let (index, slot) = rig.slot();
+    rig.caller.block_on(eventually(|| rig.plays(&slot) == 1));
+    rig.audio(AudioInput::InterruptionBegan);
+    rig.until(&watched.seen, &state(false, true, Some(PauseReason::Interrupted), None));
+    (rig, watched, index, slot)
+}
+
+/// The late edge of the Play the pause overtook, and its end.
+fn echo(rig: &Rig, index: u32) {
+    for on in [true, false] {
+        let actions = rig.audio(AudioInput::Audible { slot: u64::from(index), on });
+        assert_eq!(applies(&actions), Vec::<u64>::new(), "an echo asked for a session: {actions:?}");
+    }
+    rig.settled();
+}
+
+#[test]
+fn inv_audio_122_an_interruption_before_the_first_sound_keeps_the_wish() {
+    let (rig, watched, index, slot) = interrupted_before_the_sound();
+
+    echo(&rig, index);
+
+    assert_eq!(watched.seen.last(), Some(state(false, true, Some(PauseReason::Interrupted), None)));
+    let end = rig.audio(AudioInput::InterruptionEnded { should_resume: true });
+    let asked = applies(&end);
+    assert_eq!(asked.len(), 1, "the resumed demand asks for its session once: {end:?}");
+    rig.audio(AudioInput::Applied { generation: asked[0], result: AppliedResult::Ok });
+    rig.until(&watched.seen, &playing_state());
+    rig.caller.block_on(eventually(|| rig.plays(&slot) == 2));
+}
+
+#[test]
+fn inv_audio_122_a_play_of_another_place_during_the_interruption_plays_it_alone() {
+    let (rig, watched, index, slot) = interrupted_before_the_sound();
+    echo(&rig, index);
+    let other_url = "https://o.test/other.mp4";
+    let other = rig.layer.open_place(MediaItem::bare_video(other_url)).unwrap();
+    let seen = Arc::new(Seen::default());
+    let _subscription = other.subscribe_playback(seen.clone()).unwrap();
+
+    other.update(PlaceInput { visible: true, playing: true, play_generation: 1, ..PlaceInput::default() }).unwrap();
+
+    rig.until(&seen, &playing_state());
+    rig.caller.block_on(eventually(|| rig.factory.slot_holding(other_url).is_some_and(|(_, other)| rig.plays(&other) == 1)));
+    let (other_index, _) = rig.factory.slot_holding(other_url).unwrap();
+    assert_eq!(applies(&rig.audio(AudioInput::Audible { slot: u64::from(other_index), on: true })).len(), 1, "the new Play asks for its session");
+    rig.settled();
+    assert_eq!(watched.seen.last(), Some(state(false, false, Some(PauseReason::Interrupted), None)));
+    assert_eq!(rig.plays(&slot), 1, "the paused place played: {:?}", slot.calls());
+}
+
+#[test]
+fn inv_audio_122_an_interruption_end_without_resume_forgets_the_wish_after_an_echo() {
+    let (rig, watched, index, slot) = interrupted_before_the_sound();
+    echo(&rig, index);
+
+    rig.audio(AudioInput::InterruptionEnded { should_resume: false });
+
+    rig.until(&watched.seen, &state(false, false, Some(PauseReason::Interrupted), None));
+    assert_eq!(rig.plays(&slot), 1, "{:?}", slot.calls());
+}
+
+#[test]
+fn inv_audio_122_a_reset_during_the_interruption_forgets_the_wish_after_an_echo() {
+    let (rig, watched, index, slot) = interrupted_before_the_sound();
+    assert_eq!(applies(&rig.audio(AudioInput::Audible { slot: u64::from(index), on: true })), Vec::<u64>::new());
+
+    rig.audio(AudioInput::MediaReset);
+
+    rig.until(&watched.seen, &state(false, false, Some(PauseReason::MediaReset), None));
+    rig.settled();
+    assert_eq!(rig.plays(&slot), 1, "{:?}", slot.calls());
+}
+
+#[test]
+fn inv_audio_122_a_muted_place_started_in_the_interruption_and_unmuted_later_sounds_as_a_new_demand() {
+    let rig = Rig::new();
+    let (index, slot) = rig.slot();
+    rig.audio(AudioInput::InterruptionBegan);
+    let watched = rig.watched(PlaceInput { playing: true, play_generation: 1, muted: Some(true), ..PlaceInput::default() });
+    rig.caller.block_on(eventually(|| rig.plays(&slot) == 1));
+    watched.place.update(PlaceInput { playing: true, play_generation: 1, muted: Some(false), ..PlaceInput::default() }).unwrap();
+    rig.settled();
+
+    let actions = rig.audio(AudioInput::Audible { slot: u64::from(index), on: true });
+
+    assert_eq!(applies(&actions).len(), 1, "the unmuted place asks for its session: {actions:?}");
+}
+
 #[test]
 fn inv_heal_audio_model() {
     use crate::audio::FocusChange;
@@ -253,6 +350,7 @@ fn inv_heal_audio_model() {
     let mut dice = crate::seeded::Dice::new("inv_heal_audio_model");
     let mut generation = 0;
     for sequence in 0..500_u64 {
+        let mut interrupted = false;
         for _ in 0..8 {
             let event = match dice.below(20) {
                 0 => AudioInput::InterruptionBegan,
@@ -276,7 +374,11 @@ fn inv_heal_audio_model() {
                 18 => AudioInput::Applied { generation, result: AppliedResult::ServicesLost },
                 _ => AudioInput::Applied { generation, result: AppliedResult::Busy },
             };
-            for action in rig.audio(event) {
+            let echoes = interrupted && matches!(event, AudioInput::Audible { on: true, .. });
+            interrupted = matches!(event, AudioInput::InterruptionBegan);
+            let actions = rig.audio(event);
+            assert!(!echoes || applies(&actions).is_empty(), "an echo right after the interruption asked for a session: {actions:?}");
+            for action in actions {
                 if let AudioAction::Apply { generation: next, .. } | AudioAction::Deactivate { generation: next } = action { generation = next; }
             }
         }

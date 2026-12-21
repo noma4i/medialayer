@@ -77,7 +77,11 @@ impl AudioInputs {
         let mut commands = Vec::new();
         let mut pauses = false;
         let mut barrier_position = None;
-        for action in next.step(input) {
+        let actions = match input {
+            AudioInput::Audible { slot, on: true } if closing.queue.pause_overtook_the_last_start() => next.echo(slot),
+            input => next.step(input),
+        };
+        for action in actions {
             match action {
                 AudioAction::PauseAll { reason } => { pauses = true; commands.push(AudioOp::PauseAll(reason)); }
                 AudioAction::ResumePaused => commands.push(AudioOp::ResumePaused),

@@ -343,6 +343,8 @@ fn inv_trace_06_an_audio_system_change_and_a_refusal_reach_the_trace_once() {
         let first = deny(&first_asked);
         let second_asked = rig.audio(AudioInput::Capture { id: 2, kind: RecordingKind::Video });
         let second = deny(&second_asked);
+        // Only the edge of a Play accepted after the pause is a sound that leaves the interruption (INV-AUDIO-122).
+        let _played = (label == "audible_on").then(|| rig.started());
         rig.audio(exit);
         let again = rig.audio(AudioInput::Capture { id: 3, kind: RecordingKind::Video });
         let seen: Vec<String> = lines.0.lock().unwrap().iter().filter(|(thread, _)| *thread == me).filter_map(|(_, line)| line.split_once(" audio ").map(|(_, tail)| tail.to_owned())).collect();

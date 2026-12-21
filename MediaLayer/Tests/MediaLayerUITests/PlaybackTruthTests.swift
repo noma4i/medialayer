@@ -154,6 +154,9 @@ private final class ProbeSlots: PlayerSlotFactory, @unchecked Sendable {
   /// Play commands of every native player, in creation order. The marker clip is not counted.
   var playsByPlayer: [Int] { lock.withLock { plays } }
   var markerPlays: Int { lock.withLock { marked } }
+  /// The pool slot of the last Play command.
+  var playedSlot: UInt32? { lock.withLock { slot } }
+  private var slot: UInt32?
 
   /// `sounds`: a playing player reports audibility as a native one does. The marker clip stays silent.
   init(sounds: Bool = false, markerUrl: String? = nil) {
@@ -171,8 +174,11 @@ private final class ProbeSlots: PlayerSlotFactory, @unchecked Sendable {
     return CreatedPlayer(player: Probe(owner: self, index: index, slot: slot))
   }
 
-  fileprivate func played(_ index: Int, marker: Bool) {
-    lock.withLock { if marker { marked += 1 } else { plays[index] += 1 } }
+  fileprivate func played(_ index: Int, slot: UInt32, marker: Bool) {
+    lock.withLock {
+      self.slot = slot
+      if marker { marked += 1 } else { plays[index] += 1 }
+    }
     TestSignal.shared.fire()
   }
   fileprivate func audible(_ slot: UInt32, _ on: Bool) { if sounds { Media.audio?.setAudible(slot: slot, on) } }
@@ -193,7 +199,7 @@ private final class ProbeSlots: PlayerSlotFactory, @unchecked Sendable {
       switch command {
       case let .load(_, route, _): marker = owner?.isMarker(route.url) ?? false
       case .play:
-        owner?.played(index, marker: marker)
+        owner?.played(index, slot: slot, marker: marker)
         if !marker { owner?.audible(slot, true) }
       case .pause, .unload: owner?.audible(slot, false)
       default: break
@@ -565,6 +571,47 @@ extension GlobalMedia {
       #expect(successfulApplies(screen.app.session).count == 2 && afterReset.last?.hasPrefix("apply ") == true, "\(afterReset)")
       try screen.player.pause()
       await eventually("the new player counted as audible: its pause releases the session") { screen.app.session.log.last == "deactivate" }
+      await screen.close()
+    }
+
+    /// The interruption overtakes the first sound: the late edge of that Play is not a new demand.
+    @Test
+    func inv_audio_122_an_interruption_before_the_first_sound_keeps_the_wish() async throws {
+      let slots = ProbeSlots()
+      let screen = try await Screen.open(slots: slots, mounts: false)
+      try screen.player.play()
+      await eventually("the native player plays") { screen.player.state.playing && slots.playCommands == 1 }
+      let slot = try #require(slots.playedSlot)
+      screen.app.session.send(.interruptionBegan)
+      await eventually("interrupted") { screen.player.state == shownState(false, true, .interrupted) }
+
+      Media.audio?.setAudible(slot: slot, true)
+      Media.audio?.setAudible(slot: slot, false)
+      await settleSoundingSession()
+      let mark = screen.app.session.log.count
+      screen.app.session.send(.interruptionEnded(shouldResume: true))
+
+      await eventually("plays again without a new Play") { screen.player.state == shownState(true, true) && slots.playCommands == 2 }
+      #expect(screen.player.state == shownState(true, true))
+      #expect(successfulApplies(screen.app.session, after: mark).count == 1, "\(screen.app.session.log)")
+      await screen.close()
+    }
+
+    @Test
+    func inv_audio_122_a_play_during_an_interruption_still_reclaims() async throws {
+      let slots = ProbeSlots(sounds: true)
+      let screen = try await Screen.open(slots: slots, mounts: false)
+      try screen.player.play()
+      await eventually("sounds") { screen.player.state.playing && successfulApplies(screen.app.session).count == 1 }
+      screen.app.session.send(.interruptionBegan)
+      await eventually("interrupted") { screen.player.state == shownState(false, true, .interrupted) }
+      let mark = screen.app.session.log.count
+
+      try screen.player.play()
+
+      await eventually("plays and asks for its session") { screen.player.state == shownState(true, true) && successfulApplies(screen.app.session, after: mark).count == 1 }
+      #expect(screen.player.state == shownState(true, true))
+      #expect(successfulApplies(screen.app.session, after: mark).count == 1, "\(screen.app.session.log)")
       await screen.close()
     }
 

@@ -25,14 +25,15 @@ impl Book {
         self.seq
     }
 
-    pub fn apply(&mut self, command: Declared, reserve: Reserve, slot: EntryPlace) {
+    /// `entry` is the arrival order of the command in the ingress queue.
+    pub fn apply(&mut self, entry: u64, command: Declared, reserve: Reserve, slot: EntryPlace) {
         if matches!(command, Declared::VideoWindow { sources: Some(_), .. } | Declared::ImageWindow { pages: Some(_), .. }) {
             self.known.observe(self.assembled.controls.revision());
         }
         let (command, wholes) = super::clean::declared(command, &mut self.known);
         match command {
             Declared::PlaceOpen { owner, item } => self.open_place(owner, item, reserve),
-            Declared::PlaceUpdate { owner, input } => self.update_place(owner, input, reserve),
+            Declared::PlaceUpdate { owner, input } => self.update_place(entry, owner, input, reserve),
             Declared::PlaceSeek { owner, fraction } => {
                 if let Some(place) = self.places.get(&owner) {
                     self.assembled.stage.seek_fraction(&place.item.url, fraction);
@@ -201,7 +202,7 @@ impl Book {
         self.places.insert(owner, Place { item, input: PlaceInput::default(), declared: 0, intent: 0, _opened: reserve, updated: Reserve::none(), emitted: state.clone(), state, forgotten: None, playback: Hub::new(self.handle.clone()), watchers: Vec::new() });
     }
 
-    pub(super) fn update_place(&mut self, owner: u64, mut input: PlaceInput, reserve: Reserve) {
+    pub(super) fn update_place(&mut self, entry: u64, owner: u64, mut input: PlaceInput, reserve: Reserve) {
         let starts = self.places.get(&owner).is_some_and(|place| input.playing && (!place.input.playing || input.play_generation != place.input.play_generation) && place.forgotten != Some(input.play_generation));
         if let Some(reason) = self.pause_reason.filter(|reason| starts && !self.in_call && matches!(reason, PauseReason::Capture | PauseReason::Interrupted)) {
             crate::trace!("heal", "audio cleared pause={reason:?}");
@@ -220,6 +221,8 @@ impl Book {
             place.state.reason = None;
             place.state.refused = None;
         }
+        // Recorded before the flush sends Play: the edge of this Play is never an echo.
+        if fresh && input.playing { self.queue.started(entry); }
         let key = place.item.url.clone();
         let keyed = self.keys.entry(key.clone()).or_default();
         let was_playing = keyed.applied.playing;

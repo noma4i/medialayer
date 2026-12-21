@@ -749,7 +749,16 @@ fn inv_audio_12_any_sequence_keeps_one_recording_of_a_kind_one_hold_and_ends_rel
             let noisy = matches!(input, I::Noisy);
             let label = format!("{input:?}");
             let silent_pause = !world.owner.paused_audible();
-            let actions = world.raw(input);
+            let echo = match input {
+                I::Audible { slot, on: true } if dice.percent(50) => Some(slot),
+                _ => None,
+            };
+            let blocked = matches!(world.owner.system(), System::Interrupted | System::FocusLost | System::Transient | System::WaitForeground);
+            let actions = match echo {
+                Some(slot) => world.owner.echo(slot),
+                None => world.raw(input),
+            };
+            assert!(!(echo.is_some() && blocked && actions.iter().any(|action| matches!(action, A::Apply { .. } | A::ForgetPaused))), "an echo in a blocked state asked for a session or lost a wish: {label} {actions:?}");
             track(&actions, &mut admitted, &mut hold, &mut session_active, &mut last_availability);
             for action in &actions {
                 match action {
@@ -808,6 +817,15 @@ fn inv_audio_12_any_sequence_keeps_one_recording_of_a_kind_one_hold_and_ends_rel
         assert!(!session_active, "the session stayed active after every demand ended");
         assert_eq!(last_availability, MicrophoneAvailability::Available);
         assert!(world.settle(I::Capture { id: 999, kind: RecordingKind::Voice }).contains(&A::Admit { id: 999 }), "the microphone is free at the end");
+    }
+}
+
+#[test]
+fn inv_audio_122_an_echo_after_a_focus_loss_asks_nothing() {
+    for change in [FocusChange::Loss, FocusChange::LossTransient] {
+        let mut world = World::new();
+        world.raw(I::Focus { change });
+        assert_eq!(plain(world.owner.echo(0)), vec![], "{change:?}");
     }
 }
 

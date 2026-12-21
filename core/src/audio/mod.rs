@@ -272,6 +272,15 @@ impl AudioOwner {
     #[cfg(test)]
     fn paused_audible(&self) -> bool { self.paused.is_some() && self.paused_audible }
     pub fn step(&mut self, input: AudioInput) -> Vec<AudioAction> {
+        self.advance(input, false)
+    }
+
+    /// `Audible{on}` of a Play that a pause already overtook: in a blocked system state the slot only counts as sounding.
+    pub(crate) fn echo(&mut self, slot: u64) -> Vec<AudioAction> {
+        self.advance(AudioInput::Audible { slot, on: true }, true)
+    }
+
+    fn advance(&mut self, input: AudioInput, echo: bool) -> Vec<AudioAction> {
         use AudioInput as I;
         if let I::Failure { failure } = input { return vec![AudioAction::Failure { failure }]; }
         if matches!(&input, I::FocusRequest { generation, .. } | I::Applied { generation, .. } if session::inflight(&self.session) != Some(*generation)) {
@@ -294,6 +303,11 @@ impl AudioOwner {
             I::Failure { failure } => actions.push(AudioAction::Failure { failure }),
             I::VolumeReadStarted { id } => { fresh = self.volume_readers.insert(id); }
             I::VolumeReadEnded { id } => { self.volume_readers.remove(&id); }
+            I::Audible { slot, .. } if echo && matches!(self.system(), System::Interrupted | System::FocusLost | System::Transient | System::WaitForeground) => {
+                self.audible.insert(slot);
+                // The paused place does sound, so its resume needs the session first.
+                if matches!(self.paused, Some(Paused::Interrupted { .. })) { self.paused_audible = true; }
+            }
             I::Audible { slot, on } => {
                 if on {
                     fresh = self.audible.insert(slot);

@@ -1,5 +1,5 @@
 use super::audio_compose::{compose, prepare};
-use super::command::{Answer, CoreAudio, Declared, Fold, Merge, OwnerKind, Query};
+use super::command::{Answer, AudioOp, CoreAudio, Declared, Fold, Merge, OwnerKind, Query};
 use super::limits::IngressLimits;
 use crate::api::MediaError;
 use std::collections::{BTreeMap, HashMap};
@@ -104,6 +104,7 @@ impl Inner {
 
 /// An entry taken for execution. Its reservation moves to the executor state that keeps the data.
 pub(crate) struct Popped {
+    pub seq: u64,
     pub command: Declared,
     pub reserve: Reserve,
     pub owner: Option<u64>,
@@ -125,6 +126,9 @@ pub(crate) struct InputQueue {
     ended: watch::Sender<bool>,
     pause_sequence: AtomicU64,
     pause_progress: watch::Sender<(u64, BTreeMap<u64, (u64, u64)>)>,
+    /// Arrival order of the last core pause and of the last fresh start the Book accepted, both as `seq + 1`; 0 = none yet.
+    paused_at: AtomicU64,
+    started_at: AtomicU64,
 }
 
 /// Reserved bytes of data an executor-owned record keeps. Released when the record drops or is replaced.
@@ -201,7 +205,19 @@ impl InputQueue {
             ended: watch::channel(false).0,
             pause_sequence: AtomicU64::new(1),
             pause_progress: watch::channel((0, BTreeMap::new())).0,
+            paused_at: AtomicU64::new(0),
+            started_at: AtomicU64::new(0),
         })
+    }
+
+    /// The Book accepted a fresh start carried by the entry `seq`.
+    pub fn started(&self, seq: u64) {
+        self.started_at.store(seq + 1, Ordering::SeqCst);
+    }
+
+    /// A core pause has no later fresh start: a sound that begins now is the late echo of a Play the pause overtook.
+    pub fn pause_overtook_the_last_start(&self) -> bool {
+        self.started_at.load(Ordering::SeqCst) < self.paused_at.load(Ordering::SeqCst)
     }
 
     fn inner(&self) -> MutexGuard<'_, Inner> {
@@ -320,6 +336,12 @@ impl InputQueue {
         for command in commands {
             let seq = inner.seq;
             inner.seq += 1;
+            let pauses = match &command {
+                Declared::Audio(CoreAudio::Op(op)) => matches!(op, AudioOp::PauseAll(_)),
+                Declared::Audio(CoreAudio::Barrier(ops, ..)) => ops.iter().any(|op| matches!(op, AudioOp::PauseAll(_))),
+                _ => false,
+            };
+            if pauses { self.paused_at.store(seq + 1, Ordering::SeqCst); }
             inner.entries.insert(seq, Entry { command, bytes: 0, fold: None, owner: None });
             inner.epoch += 1;
             inner.compose_audio(self.limits.entries as usize);
@@ -447,7 +469,7 @@ impl InputQueue {
             return Upcoming::Release(owner, kind);
         }
         let counted = !matches!(entry.command, Declared::Audio(_));
-        Upcoming::Apply(Box::new(Popped { command: entry.command, reserve: Reserve { queue: Some(self.clone()), bytes: entry.bytes }, owner: entry.owner, slot: EntryPlace(counted.then(|| self.clone())) }))
+        Upcoming::Apply(Box::new(Popped { seq, command: entry.command, reserve: Reserve { queue: Some(self.clone()), bytes: entry.bytes }, owner: entry.owner, slot: EntryPlace(counted.then(|| self.clone())) }))
     }
 
     /// Takes every queued entry out after the end so the executor can answer them, and writes their accounting off.

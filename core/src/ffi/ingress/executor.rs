@@ -86,7 +86,7 @@ pub(crate) async fn run(queue: Arc<InputQueue>, ready: Arc<Ready<Assembled>>, pa
             }
             Upcoming::Apply(popped) => {
                 if popped.owner.is_none_or(|owner| queue.is_live(owner)) {
-                    book.apply(popped.command, popped.reserve, popped.slot);
+                    book.apply(popped.seq, popped.command, popped.reserve, popped.slot);
                 }
             }
             Upcoming::Idle => tokio::select! {
