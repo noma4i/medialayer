@@ -263,4 +263,65 @@ with tempfile.TemporaryDirectory() as temporary:
     if "checks report does not match release" in result.stderr or "End-of-central-directory" not in result.stderr:
         raise AssertionError(f"package retry did not reach the archive check: {result.stderr}")
     print("ok package retry accepts the checked source tree")
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(source / "scripts"))
+import json
+from check_api_twins import swift_symbols
+
+def symbol(precise, kind, path, declaration="", parameters=(), returns=None):
+    fragments = lambda identifier: [{"kind": "typeIdentifier", "spelling": "T", "preciseIdentifier": identifier}]
+    result = {"identifier": {"precise": precise}, "kind": {"identifier": "swift." + kind}, "pathComponents": path.split("."), "declarationFragments": [{"kind": "text", "spelling": declaration}]}
+    if parameters:
+        result["functionSignature"] = {"parameters": [{"declarationFragments": fragments(item)} for item in parameters], "returns": fragments(returns) if returns else []}
+    return result
+
+def witnesses(owner, name):
+    return [
+        symbol(owner + "eq", "func.op", name + ".==(_:_:)", parameters=[owner, owner], returns="s:Sb"),
+        symbol(owner + "hash", "method", name + ".hash(into:)", "func hash(into hasher: inout Hasher)", ["s:s6HasherV"]),
+        symbol(owner + "value", "property", name + ".hashValue", "var hashValue: Int { get }"),
+    ]
+
+def graph(module, symbols, conforming):
+    relationships = [{"kind": "conformsTo", "source": owner, "target": target} for owner in conforming for target in ("s:SQ", "s:SH")]
+    for item in symbols:
+        precise = item["identifier"]["precise"]
+        for suffix in ("eq", "hash", "value"):
+            if precise.endswith(suffix):
+                relationships.append({"kind": "memberOf", "source": precise, "target": precise[: -len(suffix)]})
+    return json.dumps({"module": {"name": module}, "symbols": symbols, "relationships": relationships})
+
+imported = [
+    symbol("c:@F@ffi_call", "func", "ffi_call()"),
+    symbol("c:@S@Buffer", "struct", "Buffer"),
+    symbol("c:@S@Buffer@FI@len", "property", "Buffer.len"),
+    symbol("c:bridge.h@T@Callback", "typealias", "Callback"),
+    symbol("s:So6BufferVABycfc", "init", "Buffer.init()"),
+]
+kept = [
+    symbol("s:real", "method", "Record.send()"),
+    symbol("s:So6ObjectC4makeACycfc", "init", "Object.init()"),
+    symbol("c:@M@MediaLayerBridge@objc(cs)Player", "class", "Player"),
+    symbol("s:Plaineq", "func.op", "Plain.==(_:_:)", parameters=["s:Plain", "s:Plain"], returns="s:Sb"),
+    symbol("s:Plainhash", "method", "Plain.hash(into:)", "func hash(into hasher: inout Hasher)", ["s:s6HasherV"]),
+    symbol("s:Plainvalue", "property", "Plain.hashValue", "var hashValue: Int { get }"),
+    symbol("s:Mixedeq", "func.op", "Mixed.==(_:_:)", parameters=["s:Mixed", "s:Si"], returns="s:Sb"),
+    symbol("s:Mixedhash", "method", "Mixed.hash(into:)", "func hash(into value: Int)", ["s:Si"]),
+    symbol("s:Mixedvalue", "property", "Mixed.hashValue", "var hashValue: Int { get set }"),
+]
+def precise_of(*graphs):
+    return {entry.rsplit(" ", 1)[1] for _, entry in swift_symbols(graphs)}
+
+def identifiers(symbols):
+    return {item["identifier"]["precise"] for item in symbols}
+
+bridge = graph("MediaLayerBridge", imported + witnesses("s:Record", "Record") + kept, ["s:Record", "s:Mixed"])
+if precise_of(bridge) != identifiers(kept):
+    raise AssertionError(f"bridge filter kept {sorted(precise_of(bridge))}")
+print("ok Swift parity drops only C imports and protocol witnesses of the bridge module")
+other = imported + witnesses("s:Record", "Record")
+if precise_of(graph("MediaLayer", other, ["s:Record"])) != identifiers(other):
+    raise AssertionError("bridge filter reached another module")
+print("ok Swift parity keeps the same symbols of other modules")
 PY

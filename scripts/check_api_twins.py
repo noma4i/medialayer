@@ -23,12 +23,55 @@ def case_labels(labels):
     return len(labels) or ()
 
 
+def type_ids(fragments):
+    return [fragment.get("preciseIdentifier", fragment["spelling"]) for fragment in fragments if fragment["kind"] == "typeIdentifier"]
+
+
+def protocol_witness(symbol, owner, conformances):
+    member = symbol["pathComponents"][-1]
+    kind = symbol["kind"]["identifier"]
+    declaration = "".join(fragment["spelling"] for fragment in symbol.get("declarationFragments", []))
+    signature = symbol.get("functionSignature", {})
+    parameters = [type_ids(parameter["declarationFragments"]) for parameter in signature.get("parameters", [])]
+    if member == "==(_:_:)":
+        return (kind == "swift.func.op" and (owner, "s:SQ") in conformances and len(parameters) == 2
+                and all(types in ([owner], ["Self"]) for types in parameters) and type_ids(signature.get("returns", [])) == ["s:Sb"])
+    if (owner, "s:SH") not in conformances:
+        return False
+    if member == "hash(into:)":
+        return kind == "swift.method" and re.fullmatch(r"func hash\(into \w+: inout Hasher\)", declaration) is not None and parameters == [["s:s6HasherV"]]
+    return member == "hashValue" and kind == "swift.property" and declaration == "var hashValue: Int { get }"
+
+
+def public_symbols(graph):
+    """Drop what the bridge module imports from C or gets from Equatable and Hashable."""
+    symbols = graph["symbols"]
+    if graph.get("module", {}).get("name") != "MediaLayerBridge":
+        return symbols
+    relationships = graph.get("relationships", [])
+    owners = {item["source"]: item["target"] for item in relationships if item["kind"] == "memberOf"}
+    conformances = {(item["source"], item["target"]) for item in relationships if item["kind"] == "conformsTo"}
+    c_structs = {tuple(symbol["pathComponents"]) for symbol in symbols if symbol["identifier"]["precise"].startswith("c:@S@") and symbol["kind"]["identifier"] == "swift.struct"}
+    result = []
+    for symbol in symbols:
+        precise = symbol["identifier"]["precise"]
+        # "c:@M@" and "c:@CM@" are Swift declarations exposed to Objective-C, not C imports.
+        if precise.startswith("c:") and not precise.startswith(("c:@M@", "c:@CM@")):
+            continue
+        if precise.startswith("s:So") and symbol["kind"]["identifier"] == "swift.init" and tuple(symbol["pathComponents"][:-1]) in c_structs:
+            continue
+        if protocol_witness(symbol, owners.get(precise), conformances):
+            continue
+        result.append(symbol)
+    return result
+
+
 def swift_symbols(graphs):
     entries = []
     seen = set()
     shapes = set()
     for graph in graphs:
-        for symbol in json.loads(graph)["symbols"]:
+        for symbol in public_symbols(json.loads(graph)):
             precise = symbol["identifier"]["precise"]
             if "::SYNTHESIZED::" in precise or precise in seen:
                 continue
