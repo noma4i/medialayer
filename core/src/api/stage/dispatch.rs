@@ -108,16 +108,17 @@ impl Stage {
                 next_action(&mut recovery, Event::Source { key: key.clone(), via_proxy_hls }, self.now());
                 state.slot_keys.insert(*slot, key.clone());
                 let generation = state.next_generation();
-                state.loaded.insert(key.clone(), Loaded { held: held.clone(), slot: *slot, generation, recovery, source, route: route.clone(), seeked: None, failed: false, ready_generation: None, heal_due: None, healed: false, heal_bytes: 0 });
-                state.pending_wanted.remove(key);
                 let resume = state.positions.take(key);
+                state.loaded.insert(key.clone(), Loaded { held: held.clone(), slot: *slot, generation, recovery, source, route: route.clone(), seeked: None, resume, failed: false, ready_generation: None, heal_due: None, healed: false, heal_bytes: 0 });
+                state.pending_wanted.remove(key);
                 calls.extend(self.load_calls(state, key, resume));
             }
             Command::Unload { slot } => {
                 if let Some(key) = state.slot_keys.remove(slot) {
-                    if !state.is_playing(&key) {
-                        let seeked = state.loaded.get(&key).and_then(|loaded| loaded.seeked);
-                        parked.push(Parked { slot: *slot, key: key.clone(), releases: state.releases, seeked });
+                    let is_playing = state.is_playing(&key);
+                    let (seeked, resume) = state.loaded.get(&key).map_or((None, None), |loaded| (loaded.seeked, loaded.resume));
+                    if !is_playing || resume.is_some() {
+                        parked.push(Parked { slot: *slot, key: key.clone(), releases: state.releases, seeked, resume, is_playing });
                     }
                     if let Some(unloaded) = state.loaded.remove(&key) {
                         self.forget_seek_hint(state, &unloaded.source.url);
@@ -154,6 +155,9 @@ impl Stage {
         let fraction = state.positions.take_fraction(key)?;
         let position_ms = (duration as f64 * fraction) as u64;
         self.note_seek(&loaded.source.url, position_ms);
+        if let Some(loaded) = state.loaded.get_mut(key) {
+            loaded.resume = Some(position_ms);
+        }
         Some(SlotCall::Seek { position_ms })
     }
 
@@ -161,9 +165,15 @@ impl Stage {
         let positions: Vec<(Parked, u64)> = parked
             .into_iter()
             .filter_map(|parked| {
+                let sampled = || self.inner.runner.sample_now(parked.slot).map(|sample| sample.position_ms);
                 let position = match parked.seeked {
+                    // A playing position is not stored; only a position the player never reached is.
+                    _ if parked.is_playing => parked.resume.filter(|_| sampled().is_none_or(|position| position == 0))?,
                     Some(seeked) => seeked,
-                    None => self.inner.runner.sample_now(parked.slot)?.position_ms,
+                    None => match sampled() {
+                        Some(position) if position > 0 => position,
+                        other => parked.resume.or(other)?,
+                    },
                 };
                 Some((parked, position))
             })

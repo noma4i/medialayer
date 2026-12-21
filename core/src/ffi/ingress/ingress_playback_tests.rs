@@ -890,3 +890,70 @@ fn inv_ingress_56_a_folded_audio_run_leaves_every_place_as_the_original_run() {
         assert_eq!(after_audio(&prefix, folded), original, "prefix {prefix:?}, run {run:?}");
     }
 }
+
+#[test]
+fn inv_api_74_a_position_survives_a_dead_player_and_a_media_reset() {
+    for playing in [false, true] {
+        let rig = Rig::new();
+        let watched = rig.watched(PlaceInput { playing, ..PlaceInput::default() });
+        let (_, old) = rig.slot();
+        if playing {
+            rig.caller.block_on(eventually(|| rig.plays(&old) == 1));
+        }
+        old.sample.lock().unwrap().position_ms = 4200;
+        rig.layer.player_events().background();
+        rig.caller.block_on(eventually(|| old.calls().last() == Some(&SlotCall::Unload)));
+        rig.settled();
+        old.sample.lock().unwrap().position_ms = 0;
+        rig.layer.player_events().foreground();
+        let resumed = || rig.factory.slots.lock().unwrap().values().any(|slot| slot.calls().iter().skip_while(|call| **call != SlotCall::Unload).any(|call| *call == SlotCall::Seek { position_ms: 4200 }));
+        rig.caller.block_on(eventually(resumed));
+        rig.settled();
+        let before: Vec<Arc<MockSlot>> = rig.factory.slots.lock().unwrap().values().cloned().collect();
+
+        rig.audio(AudioInput::MediaReset);
+
+        let fresh = || rig.factory.slots.lock().unwrap().values().find(|slot| !before.iter().any(|known| Arc::ptr_eq(known, slot)) && slot.loads() > 0).cloned();
+        rig.caller.block_on(eventually(|| fresh().is_some()));
+        let new = fresh().unwrap();
+        if playing {
+            rig.caller.block_on(eventually(|| rig.plays(&new) > 0));
+        }
+        rig.settled();
+        let calls = new.calls();
+        let load = calls.iter().position(|call| matches!(call, SlotCall::Load { .. }));
+        let seek = calls.iter().position(|call| *call == SlotCall::Seek { position_ms: 4200 });
+        assert!(load.is_some() && seek > load, "playing={playing}: the reset lost the position: {calls:?}");
+        drop(watched);
+    }
+}
+
+#[test]
+fn inv_api_74_a_load_that_never_progressed_keeps_the_position_when_the_place_leaves_and_returns() {
+    let rig = Rig::new();
+    let _watched = rig.watched(PlaceInput::default());
+    let (_, slot) = rig.slot();
+    slot.sample.lock().unwrap().position_ms = 4200;
+    let seeks = || rig.factory.slots.lock().unwrap().values().map(|slot| slot.calls().iter().filter(|call| **call == SlotCall::Seek { position_ms: 4200 }).count()).sum::<usize>();
+    let leave = || {
+        rig._window.replace(0, Vec::new()).unwrap();
+        rig.caller.block_on(eventually(|| rig.factory.slot_holding(URL).is_none()));
+        rig.settled();
+    };
+    let enter = || {
+        rig._window.replace(0, vec![Some(MediaItem::bare_video(URL))]).unwrap();
+        rig.caller.block_on(eventually(|| rig.factory.slot_holding(URL).is_some()));
+        rig.settled();
+    };
+    leave();
+    for slot in rig.factory.slots.lock().unwrap().values() {
+        slot.sample.lock().unwrap().position_ms = 0;
+    }
+    enter();
+    rig.caller.block_on(eventually(|| seeks() == 1));
+
+    leave();
+    enter();
+
+    rig.caller.block_on(eventually(|| seeks() == 2));
+}

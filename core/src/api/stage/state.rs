@@ -20,6 +20,8 @@ pub(super) struct Loaded {
     pub(super) source: MediaItem,
     pub(super) route: PlaybackRoute,
     pub(super) seeked: Option<u64>,
+    /// The position handed over at this load; kept until a sample or a newer wish replaces it.
+    pub(super) resume: Option<u64>,
     pub(super) failed: bool,
     pub(super) ready_generation: Option<u64>,
     pub(super) heal_due: Option<u64>,
@@ -86,6 +88,8 @@ pub(super) struct Parked {
     pub(super) key: String,
     pub(super) releases: u64,
     pub(super) seeked: Option<u64>,
+    pub(super) resume: Option<u64>,
+    pub(super) is_playing: bool,
 }
 
 pub(super) struct StageState {

@@ -274,6 +274,7 @@ impl Stage {
         let is_playing = state.is_playing(key);
         if let Some(loaded) = state.loaded.get_mut(key) {
             loaded.seeked = (!is_playing).then_some(position_ms);
+            loaded.resume = None;
             self.note_seek(&loaded.source.url, position_ms);
             self.inner.runner.send(loaded.slot, SlotCall::Seek { position_ms });
         } else if position_ms > 0 {
@@ -299,11 +300,17 @@ impl Stage {
                 let is_playing = state.is_playing(key);
                 if let Some(loaded) = state.loaded.get_mut(key) {
                     loaded.seeked = (!is_playing).then_some(position_ms);
+                    loaded.resume = None;
                 }
                 self.note_seek(&state.loaded[key].source.url, position_ms);
                 self.inner.runner.send(slot, SlotCall::Seek { position_ms });
             }
-            _ => state.positions.remember_fraction(key, fraction),
+            _ => {
+                if let Some(loaded) = state.loaded.get_mut(key) {
+                    loaded.resume = None;
+                }
+                state.positions.remember_fraction(key, fraction);
+            }
         }
     }
 

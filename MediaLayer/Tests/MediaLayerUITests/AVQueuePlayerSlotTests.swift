@@ -239,6 +239,29 @@ struct AVQueuePlayerSlotTests {
   }
 
   @Test
+  func inv_api_74_aFailedPlayerKeepsTheLastPositionOfItsLoadAndAnUnloadClearsIt() async {
+    let dead = AVQueuePlayerSlot.sampledClock(failed: true, positionMs: 0, rate: 1, keptMs: 5883)
+    #expect(dead.positionMs == 5883)
+    #expect(dead.rate == 0)
+    let live = AVQueuePlayerSlot.sampledClock(failed: false, positionMs: 120, rate: 1, keptMs: 5883)
+    #expect(live.positionMs == 120)
+    #expect(live.rate == 1)
+
+    let log = PlayerEventLog()
+    let slot = await makeSlot(log)
+    await slot.load(key: "a", route: route(Self.silentClip))
+    await log.wait(for: "ready")
+    await slot.seek(positionMs: 300)
+    await drainMain()
+    #expect(slot.sample().positionMs > 0)
+
+    await slot.unload()
+    await drainMain()
+
+    #expect(slot.sample().positionMs == 0)
+  }
+
+  @Test
   func muteAndUnmuteTouchOnlyThePlayerFlag() async throws {
     let slot = await makeSlot(PlayerEventLog())
 

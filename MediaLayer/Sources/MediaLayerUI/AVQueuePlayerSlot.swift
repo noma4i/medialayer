@@ -584,21 +584,31 @@ public final class AVQueuePlayerSlot: NSObject, PlayerSlot, @unchecked Sendable 
     return seconds.isFinite && seconds > 0 ? UInt64(seconds * 1000) : 0
   }
 
+  // A failed player reports no clock: the load keeps the last position it read.
+  static func sampledClock(failed: Bool, positionMs: UInt64, rate: Double, keptMs: UInt64) -> (positionMs: UInt64, rate: Double) {
+    failed ? (keptMs, 0) : (positionMs, rate)
+  }
+
   private func refreshSample(atEnd: Bool = false) {
     var duration: UInt64?
     if itemReady, let seconds = item?.duration.seconds, seconds.isFinite, seconds > 0 { duration = UInt64(seconds * 1000) }
-    let sample = SlotSample(
+    let clock = Self.sampledClock(
+      failed: item != nil && player.status == .failed,
       positionMs: atEnd ? duration ?? positionMs() : item == nil ? 0 : positionMs(),
+      rate: player.timeControlStatus == .playing ? Double(player.rate) : 0,
+      keptMs: sampleLock.withLock { cachedSample.positionMs }
+    )
+    let sample = SlotSample(
+      positionMs: clock.positionMs,
       durationMs: duration,
       isLooping: looping,
       viewAttached: layer.superlayer != nil,
       frameRendered: item != nil && visualReadySent
     )
-    let rate = player.timeControlStatus == .playing ? Double(player.rate) : 0
     sampleLock.withLock {
       cachedSample = sample
       sampledAt = ProcessInfo.processInfo.systemUptime
-      sampledRate = rate
+      sampledRate = clock.rate
     }
     if let key { Task { @MainActor [slots] in slots.progress.changed(key) } }
   }

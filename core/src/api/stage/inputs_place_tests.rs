@@ -288,3 +288,83 @@ async fn inv_api_45_only_the_elected_intent_plays_when_the_sources_materialize_a
     assert_eq!(elected.iter().sum::<usize>(), 1, "exactly one intent is elected");
     assert_eq!([plays(&first), plays(&second)], [elected[0], elected[1]], "a suppressed intent played or the elected one did not");
 }
+
+const HELD: &str = "https://o.test/held.mp4";
+
+fn held() -> MediaItem {
+    MediaItem { looping: false, ..video(HELD) }
+}
+
+fn sample_at(rig: &crate::api::test_support::Rig, position_ms: u64) {
+    rig.holder(HELD).1.sample.lock().unwrap().position_ms = position_ms;
+}
+
+async fn seeks_of_the_last_load(rig: &crate::api::test_support::Rig) -> Vec<u64> {
+    eventually(|| rig.factory.slot_holding(HELD).is_some() && rig.parts.stage.commands_idle()).await;
+    let calls = rig.holder(HELD).1.calls();
+    let load = calls.iter().rposition(|call| matches!(call, SlotCall::Load { .. })).unwrap();
+    calls[load..].iter().filter_map(|call| if let SlotCall::Seek { position_ms } = call { Some(*position_ms) } else { None }).collect()
+}
+
+async fn returned(rig: &crate::api::test_support::Rig) -> Vec<u64> {
+    rig.parts.stage.visible(held(), false);
+    eventually(|| rig.factory.slot_holding(HELD).is_none()).await;
+    rig.parts.stage.visible(held(), true);
+    seeks_of_the_last_load(rig).await
+}
+
+#[tokio::test]
+async fn inv_api_74_a_reached_position_or_a_newer_wish_replaces_the_handed_one() {
+    let rig = rig().await;
+    let stage = &rig.parts.stage;
+    stage.visible(held(), true);
+    assert_eq!(seeks_of_the_last_load(&rig).await, Vec::<u64>::new());
+    sample_at(&rig, 4_200);
+    assert_eq!(returned(&rig).await, vec![4_200]);
+
+    sample_at(&rig, 5_000);
+    assert_eq!(returned(&rig).await, vec![5_000], "a reached position wins");
+
+    stage.seek(HELD, 7_000);
+    sample_at(&rig, 0);
+    assert_eq!(returned(&rig).await, vec![7_000], "a newer seek replaces the handed position");
+
+    stage.seek(HELD, 0);
+    sample_at(&rig, 0);
+    assert_eq!(returned(&rig).await, Vec::<u64>::new(), "a seek to the start cancels it");
+
+    sample_at(&rig, 4_200);
+    assert_eq!(returned(&rig).await, vec![4_200]);
+    let slot = rig.holder(HELD).0 as usize;
+    stage.ready(slot, stage.generation_at(slot));
+    stage.ended(slot, stage.generation_at(slot));
+    sample_at(&rig, 0);
+    assert_eq!(returned(&rig).await, Vec::<u64>::new(), "the end of the show cancels it");
+
+    sample_at(&rig, 4_200);
+    assert_eq!(returned(&rig).await, vec![4_200]);
+    sample_at(&rig, 0);
+    stage.release_all();
+    stage.visible(held(), true);
+    assert_eq!(seeks_of_the_last_load(&rig).await, Vec::<u64>::new(), "release_all keeps nothing");
+}
+
+#[tokio::test]
+async fn inv_api_74_a_reload_of_a_load_that_never_progressed_seeks_once() {
+    let rig = rig().await;
+    let stage = &rig.parts.stage;
+    stage.visible(held(), true);
+    seeks_of_the_last_load(&rig).await;
+    sample_at(&rig, 4_200);
+    assert_eq!(returned(&rig).await, vec![4_200]);
+    sample_at(&rig, 0);
+
+    for _ in 0..2 {
+        stage.reload_key(HELD);
+        assert_eq!(seeks_of_the_last_load(&rig).await, vec![4_200]);
+    }
+
+    sample_at(&rig, 5_000);
+    stage.reload_key(HELD);
+    assert_eq!(seeks_of_the_last_load(&rig).await, Vec::<u64>::new(), "a load the player reached keeps today's reload");
+}

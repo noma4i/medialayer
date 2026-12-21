@@ -235,6 +235,7 @@ impl Stage {
             state.positions.forget(&key);
             if let Some(loaded) = state.loaded.get_mut(&key) {
                 loaded.seeked = Some(0);
+                loaded.resume = None;
                 self.inner.seeks.lock().unwrap_or_else(PoisonError::into_inner).remove(&loaded.source.url);
             }
             let orders = match state.leases.get(&key).copied() {
@@ -413,6 +414,8 @@ impl Stage {
     }
 
     fn reload_inner(&self, id: &LoadId, is_heal: bool) -> Option<LoadId> {
+        let handed = self.with_id(id, |state| state.loaded.get(&id.key).and_then(|loaded| loaded.resume)).flatten();
+        let unreached = handed.filter(|_| self.inner.runner.sample_now(id.slot).is_none_or(|sample| sample.position_ms == 0));
         let (state, calls, current) = {
             let mut state = self.state();
             if !state.is_loaded_as(&id.key, id.slot, id.generation) {
@@ -434,7 +437,12 @@ impl Stage {
                 entries.retain(|armed| !armed.work.is_timer() || armed.generation == generation);
             }
             let mut calls = vec![(id.slot, SlotCall::Unload)];
-            let resume = state.positions.take(key);
+            // A seek given while the sample was read has already dropped `resume`.
+            let kept = unreached.filter(|_| state.loaded.get(key).is_some_and(|loaded| loaded.resume.is_some()));
+            let resume = state.positions.take(key).or(kept);
+            if let Some(loaded) = state.loaded.get_mut(key) {
+                loaded.resume = resume;
+            }
             calls.extend(self.load_calls(&state, key, resume));
             if is_playing {
                 calls.push((id.slot, SlotCall::Play));
