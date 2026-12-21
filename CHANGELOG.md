@@ -12,6 +12,7 @@
 - The Android library declares the ACCESS_NETWORK_STATE permission.
 - Rust `LoadError` has `reason` and `transient` fields.
 - Rust `Prefetcher.set_shown` replaces `unshow_whole`.
+- Rust `PlaceVisibility.set` is replaced by paired `enter` and `leave` calls.
 
 ### Fixed
 
