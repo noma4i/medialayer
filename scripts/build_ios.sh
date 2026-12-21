@@ -22,19 +22,16 @@ done
 
 bindgen="$(cargo build --manifest-path "$root/bindgen/Cargo.toml" --bin uniffi-bindgen --message-format=json-render-diagnostics | reported_artifact bin uniffi-bindgen)"
 rm -rf "$build" "$bridge/MediaLayerFFI.xcframework"
-mkdir -p "$build/headers/medialayerFFI" "$bridge/Sources/MediaLayer"
+mkdir -p "$build"
 
 (cd -- "$root/core" && "$bindgen" generate \
   --library "${libraries[0]}" --language swift --out-dir "$build/swift")
 
 python3 "$root/scripts/swift_cancellation.py" "$build/swift/medialayer.swift"
-cp "$build/swift/medialayerFFI.h" "$build/headers/medialayerFFI/"
-cp "$build/swift/medialayerFFI.modulemap" "$build/headers/medialayerFFI/module.modulemap"
-cp "$build/swift/medialayer.swift" "$bridge/Sources/MediaLayer/medialayer.swift"
 
-arguments=()
-for library in "${libraries[@]}"; do
-  arguments+=(-library "$library" -headers "$build/headers")
+slices=()
+for index in "${!targets[@]}"; do
+  slices+=("${targets[$index]}=${libraries[$index]}")
 done
-xcodebuild -create-xcframework "${arguments[@]}" -output "$bridge/MediaLayerFFI.xcframework"
+bash "$root/scripts/swift_bridge.sh" "$build" "$bridge/MediaLayerFFI.xcframework" "${slices[@]}"
 echo "xcframework: $bridge/MediaLayerFFI.xcframework"

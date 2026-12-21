@@ -89,13 +89,57 @@ elif tool == "uniffi-bindgen":
     if not library.is_file(): sys.exit(8)
     out = p(args[args.index("--out-dir") + 1])
     if args[args.index("--language") + 1] == "swift":
-        for name in ["medialayer.swift", "medialayerFFI.h", "medialayerFFI.modulemap"]: write(out / name)
+        write(out / "medialayer.swift", os.environ["BUILD_TEST_BINDING"])
+        for name in ["medialayerFFI.h", "medialayerFFI.modulemap"]: write(out / name)
     else: write(out / "com/noma4i/medialayer/medialayer.kt")
+elif tool == "xcrun":
+    command = args[2:]
+    if command == ["--show-sdk-path"]: print("/sdk/" + args[1])
+    elif command[0] == "swiftc":
+        if not p(command[-1]).is_file(): sys.exit(6)
+        for flag in ["-o", "-emit-module-path", "-emit-module-interface-path"]:
+            write(p(command[command.index(flag) + 1]))
+    elif command[0] == "libtool":
+        output = command.index("-o") + 1
+        if not all(p(item).is_file() for item in command[output + 1:]): sys.exit(5)
+        write(p(command[output]))
+    else: sys.exit(4)
 elif tool == "xcodebuild":
+    import shutil
+    output = p(args[args.index("-output") + 1])
+    output.mkdir(parents=True)
     for i, arg in enumerate(args):
-        if arg == "-library" and not p(args[i + 1]).is_file(): sys.exit(7)
-    p(args[args.index("-output") + 1]).mkdir()
+        if arg == "-framework":
+            framework = p(args[i + 1])
+            if not framework.is_dir(): sys.exit(7)
+            shutil.copytree(framework, output / framework.parent.name / framework.name, symlinks=True)
 '''
+
+binding = """import medialayerFFI
+public enum MediaState: Equatable, Hashable {
+}
+public
+indirect enum Split {
+}
+public enum RecordingRefusal: Equatable, Hashable {
+}
+fileprivate enum Hidden {
+}
+"""
+conformance = "extension RecordingRefusal: Error {}"
+cargo_manifest = '[package]\nname = "medialayer"\nversion = "9.8.7"\n\n[dependencies]\nother = { version = "1.0.0" }\n'
+slices = {
+    "aarch64-apple-darwin": ("macosx", "arm64-apple-macosx14.0", "arm64-apple-macos"),
+    "aarch64-apple-ios": ("iphoneos", "arm64-apple-ios17.0", "arm64-apple-ios"),
+    "aarch64-apple-ios-sim": ("iphonesimulator", "arm64-apple-ios17.0-simulator", "arm64-apple-ios-simulator"),
+}
+rejected = {
+    "frozen": ("@frozen " + binding, cargo_manifest, "already has @frozen"),
+    "conformance": (binding + conformance + "\n", cargo_manifest, "already has the error conformance"),
+    "refusal": (binding.replace("enum RecordingRefusal", "enum Other"), cargo_manifest, "no RecordingRefusal"),
+    "state": (binding.replace("enum MediaState", "enum Other"), cargo_manifest, "MediaState is not frozen"),
+    "version": (binding, '[package]\nname = "medialayer"\n\n[dependencies]\nversion = "1.0.0"\n', "no package version"),
+}
 
 import json
 ios = {
@@ -111,8 +155,32 @@ android = {
     "": ["arm64-v8a", "armeabi-v7a", "x86_64", "x86"],
 }
 failed = []
+if mode_name == "rejected":
+    for name, (bad_binding, bad_manifest, message) in rejected.items():
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory).resolve()
+            shutil.copytree(root / "scripts", work / "scripts")
+            (work / "scripts/swift_cancellation.py").write_text("")
+            (work / "core").mkdir()
+            (work / "core/Cargo.toml").write_text(bad_manifest)
+            (work / "bin").mkdir()
+            for tool in ["cargo", "uname", "sysctl", "nproc", "getconf", "xcodebuild", "xcrun"]:
+                path = work / "bin" / tool
+                path.write_text(stub)
+                path.chmod(0o755)
+            env = dict(os.environ, PATH=f"{work}/bin:{os.environ['PATH']}", BUILD_TEST_ROOT=str(work),
+                       BUILD_TEST_OS="Darwin", BUILD_TEST_LIB="target/debug/libmedialayer.dylib",
+                       BUILD_TEST_BINDING=bad_binding)
+            env.pop("CARGO_TARGET_DIR", None)
+            result = subprocess.run(["bash", str(work / "scripts/build_ios.sh")], cwd=work, env=env, capture_output=True, text=True)
+            if result.returncode != 0 and message in result.stderr and not (work / "MediaLayer/MediaLayerFFI.xcframework").exists():
+                print(f"ok rejected bridge input {name}")
+            else:
+                failed.append(name)
+                print(f"FAIL rejected bridge input {name}: rc={result.returncode} {result.stderr}")
+    sys.exit(bool(failed))
 cases = {
-    "cleanup": [("kotlin", {"--release": android["--release"]}, "Linux", None, None)],
+    "cleanup":[("kotlin", {"--release": android["--release"]}, "Linux", None, None)],
     "targetdir": [("ios", {"--ios": ios["--ios"]}, "Darwin", "elsewhere", None)],
     "targets": [
         ("ios", ios, "Darwin", None, None),
@@ -132,9 +200,10 @@ for platform, modes, host_os, target_dir, custom_library in cases:
             script = work / "scripts" / f"build_{platform}.sh"
             (work / "scripts/swift_cancellation.py").write_text("")
             (work / "core").mkdir()
+            (work / "core/Cargo.toml").write_text(cargo_manifest)
             (work / "bin").mkdir()
             (work / "kotlin").mkdir()
-            for tool in ["cargo", "uname", "sysctl", "nproc", "getconf", "xcodebuild"]:
+            for tool in ["cargo", "uname", "sysctl", "nproc", "getconf", "xcodebuild", "xcrun"]:
                 path = work / "bin" / tool
                 path.write_text(stub)
                 path.chmod(0o755)
@@ -145,7 +214,7 @@ for platform, modes, host_os, target_dir, custom_library in cases:
                     (jni / abi / "libmedialayer.so").write_text("stale")
             env = dict(os.environ, PATH=f"{work}/bin:{os.environ['PATH']}",
                        BUILD_TEST_ROOT=str(work), BUILD_TEST_OS=host_os, BUILD_TEST_LIB=library,
-                       ANDROID_NDK_HOME=str(work))
+                       ANDROID_NDK_HOME=str(work), BUILD_TEST_BINDING=binding)
             env.pop("CARGO_TARGET_DIR", None)
             if target_dir: env["CARGO_TARGET_DIR"] = str(work / target_dir)
             env.pop("CARGO_BUILD_JOBS", None)
@@ -173,11 +242,46 @@ for platform, modes, host_os, target_dir, custom_library in cases:
                     assert len(host) == 1 and "--bin" in host[0], host
                     assert str(work / "bindgen/Cargo.toml") in host[0], host
                     assert len(generators) == 1 and generators[0][generators[0].index("--library") + 1].endswith(f"/{targets[0]}/release/libmedialayer.a"), generators
-                    packaging = [call[2:] for call in calls if call[0] == "xcodebuild"]
-                    libraries = [packaging[0][i + 1] for i, arg in enumerate(packaging[0]) if arg == "-library"]
+                    xcrun = [call[2:] for call in calls if call[0] == "xcrun"]
+                    archives = [call for call in xcrun if call[2] == "libtool"]
+                    libraries = [call[-1] for call in archives]
                     built = work / (target_dir or "target")
                     assert libraries == [str(built / f"{target}/release/libmedialayer.a") for target in targets], libraries
                     assert generators[0][generators[0].index("--library") + 1] == libraries[0], generators
+
+                    bridge = work / "target/ios-build"
+                    assert (bridge / "swift/medialayer.swift").read_text() == binding
+                    copy = (bridge / "bridge/medialayer.swift").read_text()
+                    assert copy.count("@frozen public") == 3 and "fileprivate enum Hidden" in copy, copy
+                    assert copy.splitlines().count(conformance) == 1, copy
+                    assert not (work / "MediaLayer/Sources").exists()
+
+                    compiles = [call for call in xcrun if call[2] == "swiftc"]
+                    assert [call[1] for call in compiles] == [slices[target][0] for target in targets], compiles
+                    for call, target in zip(compiles, targets):
+                        assert call[call.index("-target") + 1] == slices[target][1], call
+                        assert call[call.index("-module-name") + 1] == "MediaLayerBridge", call
+                        assert call[-1] == str(bridge / "bridge/medialayer.swift"), call
+                        for flag in ["-O", "-whole-module-optimization", "-enable-library-evolution", "-import-underlying-module"]:
+                            assert flag in call, (flag, call)
+                        assert not {"-suppress-warnings", "-no-warnings", "-w"} & set(call), call
+
+                    packaging = [call[2:] for call in calls if call[0] == "xcodebuild"]
+                    assert len(packaging) == 1 and "-library" not in packaging[0], packaging
+                    frameworks = [packaging[0][i + 1] for i, arg in enumerate(packaging[0]) if arg == "-framework"]
+                    assert frameworks == [str(bridge / f"slices/{target}/MediaLayerBridge.framework") for target in targets], frameworks
+
+                    output = work / "MediaLayer/MediaLayerFFI.xcframework"
+                    assert not list(output.rglob("*.swift"))
+                    for target in targets:
+                        framework = output / target / "MediaLayerBridge.framework"
+                        mac = target == "aarch64-apple-darwin"
+                        assert (framework / "Versions/Current").is_symlink() == mac, framework
+                        plist = framework / ("Resources/Info.plist" if mac else "Info.plist")
+                        assert "<key>CFBundleShortVersionString</key><string>9.8.7</string>" in plist.read_text()
+                        assert (framework / f"Modules/MediaLayerBridge.swiftmodule/{slices[target][2]}.swiftinterface").is_file()
+                        for name in ["MediaLayerBridge", "Headers/MediaLayerBridge.h", "Modules/module.modulemap"]:
+                            assert (framework / name).is_file(), name
                 else:
                     assert all(call[1] == str(work / "core") for call in calls if call[0] == "uniffi-bindgen" or call[0] == "cargo" and len(call) > 2 and call[2] == "ndk"), calls
                     core_builds = [call for call in builds if call[0] != "ndk" and "--bin" not in call]
@@ -196,7 +300,7 @@ for platform, modes, host_os, target_dir, custom_library in cases:
                         assert (work / "kotlin/host-library.path").read_text().strip() == str(work / library).rsplit("/", 1)[0], (work / "kotlin/host-library.path").read_text()
                         assert generators[0][generators[0].index("--library") + 1] == str(work / library), generators
                 print(f"ok {label}")
-            except (AssertionError, IndexError) as error:
+            except (AssertionError, IndexError, OSError) as error:
                 failed.append(label)
                 print(f"FAIL {label}: {error}")
 sys.exit(bool(failed))
@@ -249,6 +353,7 @@ inv_build_04_ios_artifacts_follow_the_cargo_target_dir() {
 }
 
 artifact_cases
+check_modes rejected
 inv_build_01_selected_targets_and_bindings
 inv_build_02_release_removes_stale_x86_libraries
 inv_build_04_ios_artifacts_follow_the_cargo_target_dir
