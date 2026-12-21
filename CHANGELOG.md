@@ -1,5 +1,20 @@
 # Changelog
 
+## 3.75.0 - 2026-12-21
+
+### Changed
+
+- iOS playback that is still wanted resumes by itself after a media services reset.
+- An iOS audio activation refused by a dead media server pauses playback without a failure.
+- Android decoder failures name the decoder, codec error and surface state first.
+
+### Fixed
+
+- A cached image whose file the system deleted downloads again without a failure.
+- A disposed iOS player cannot silence a new player.
+- Playback keeps its position after a media services reset on iOS.
+- An interruption before the first sound keeps the play wish.
+
 ## 3.74.0 - 2026-12-21
 
 ### Added
