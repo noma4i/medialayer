@@ -14,7 +14,7 @@ use std::time::Duration;
 const IMAGE: &str = "https://o.test/a.jpg";
 
 #[derive(Default)]
-struct Collected(Mutex<Vec<MediaFailure>>);
+pub(super) struct Collected(Mutex<Vec<MediaFailure>>);
 
 impl FailureListener for Collected {
     fn failed(&self, failure: MediaFailure) {
@@ -25,7 +25,7 @@ impl FailureListener for Collected {
     fn closed(&self) {}
 }
 
-async fn watched_rig(mut config: Config) -> (Rig, Arc<Collected>, crate::api::Subscription) {
+pub(super) async fn watched_rig(mut config: Config) -> (Rig, Arc<Collected>, crate::api::Subscription) {
     let failures = Arc::new(Failures::default());
     let collected = Arc::new(Collected::default());
     let subscription = failures.subscribe(collected.clone());
@@ -74,20 +74,21 @@ async fn inv_failures_03_a_cancelled_subscription_stops_the_events() {
 async fn inv_heal_18_a_permit_timeout_is_reported_as_local_capacity_not_as_an_origin_status() {
     let mut config = config(1);
     config.permit_wait = Duration::from_secs(10);
+    config.policy = config.policy.with_timeout(Duration::from_secs(30));
     let (rig, collected, _subscription) = watched_rig(config).await;
     rig.fetcher.route(IMAGE, Script::ok(pattern(3000, 1)));
     let permit = rig.proxy.inner.image_slots.acquire(Priority::Image, IMAGE, IMAGE, None).await.unwrap();
     let proxy = rig.proxy.clone();
     let request = tokio::spawn(async move { proxy.fetch_bytes(IMAGE, &HashMap::new(), 1 << 20).await });
     assert!(eventually(|| rig.proxy.inner.image_slots.waiting() == 1).await);
-    tokio::time::advance(Duration::from_secs(10)).await;
+    tokio::time::advance(Duration::from_secs(40)).await;
     assert_eq!(request.await.unwrap(), Err(ProxyError::Busy));
     assert!(eventually(|| !collected.0.lock().unwrap().is_empty()).await);
     let reported = collected.0.lock().unwrap().clone();
     assert_eq!(reported.len(), 1);
     assert_eq!((reported[0].kind, reported[0].url.as_str(), reported[0].stage), (Kind::Image, IMAGE, FailureStage::Load));
     assert_eq!(reported[0].reason, "the proxy found no free download slot in time");
-    assert_eq!(reported[0].download, Some(crate::failures::DownloadCapacity { occupied: 1, limit: 1, oldest_active_ms: Some(10_000), holders: vec![holder(IMAGE, DownloadPriority::Image, 10_000)] }));
+    assert_eq!(reported[0].download, Some(crate::failures::DownloadCapacity { occupied: 1, limit: 1, oldest_active_ms: Some(40_000), holders: vec![holder(IMAGE, DownloadPriority::Image, 40_000)] }));
     drop(permit);
 }
 
@@ -136,7 +137,7 @@ async fn inv_failures_09_busy_failure_names_the_holders() {
         tokio::time::advance(Duration::from_secs(1)).await;
     }
     let proxy = rig.proxy.clone();
-    let request = tokio::spawn(async move { proxy.fetch_bytes(third, &HashMap::new(), 1 << 20).await });
+    let request = tokio::spawn(async move { proxy.fetch_into_store(third, &HashMap::new(), Priority::ImagePrefetch, None).await });
     assert!(eventually(|| rig.proxy.inner.image_slots.waiting() == 1).await);
     tokio::time::advance(Duration::from_secs(10)).await;
     assert_eq!(request.await.unwrap(), Err(ProxyError::Busy));
@@ -177,7 +178,7 @@ async fn inv_failures_11_consumers_count_waiting_requests() {
     assert!(eventually(|| rig.fetcher.calls_for(held) == 1).await);
     let busy = |url: &'static str| {
         let proxy = rig.proxy.clone();
-        tokio::spawn(async move { proxy.fetch_bytes(url, &HashMap::new(), 1 << 20).await })
+        tokio::spawn(async move { proxy.fetch_into_store(url, &HashMap::new(), Priority::ImagePrefetch, None).await })
     };
     let request = busy(others[0]);
     assert!(eventually(|| rig.proxy.inner.image_slots.waiting() == 1).await);
@@ -242,7 +243,7 @@ async fn inv_heal_18_player_gets_503_on_permit_timeout() {
 }
 
 /// Delivery is ordered per listener, so everything reported before the marker has arrived once the marker has.
-async fn reported_so_far(proxy: &Proxy, collected: &Collected) -> Vec<MediaFailure> {
+pub(super) async fn reported_so_far(proxy: &Proxy, collected: &Collected) -> Vec<MediaFailure> {
     let marker = MediaFailure { kind: Kind::Image, url: "marker".to_string(), stage: FailureStage::Load, reason: String::new(), download: None };
     proxy.failures().report(marker.clone());
     assert!(eventually(|| collected.0.lock().unwrap().contains(&marker)).await);

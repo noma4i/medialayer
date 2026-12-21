@@ -286,20 +286,39 @@ pub(super) async fn download(inner: &ProxyShared, flight: &Arc<Flight>, headers:
     }
     let mut priority = priority;
     let queued = std::time::Instant::now();
-    let deadline = tokio::time::Instant::now() + inner.config.permit_wait;
+    let waiting_since = tokio::time::Instant::now();
+    let deadline = waiting_since + inner.config.permit_wait;
+    let mut visible_since = waiting_since;
     let permit = loop {
+        let lane = inner.permits_for(priority, &flight.url);
+        // A visible image waits while its lane is alive; every other download has a fixed deadline.
+        let expired = async move {
+            if priority == Priority::Image {
+                lane.quiet_for(visible_since, || inner.timeout() + inner.config.permit_wait).await;
+            } else {
+                tokio::time::sleep_until(deadline).await;
+            }
+        };
         tokio::select! {
             biased;
             _ = wait_retired(inner, flight) => return FlightOutcome::Cancelled,
-            _ = tokio::time::sleep_until(deadline) => {
-                crate::trace!("heal", "capacity permit-timeout");
-                return FlightOutcome::Busy(inner.permits_for(priority, &flight.url).capacity(inner.config.failures.places()));
+            _ = flight.promote.notified(), if priority.is_prefetch() => {
+                priority = priority.promoted();
+                visible_since = tokio::time::Instant::now();
             }
-            _ = flight.promote.notified(), if priority.is_prefetch() => priority = priority.promoted(),
-            permit = inner.permits_for(priority, &flight.url).acquire(priority, &flight.url, &flight.key, Some(flight.subscribers.clone())) => match permit {
+            permit = lane.acquire(priority, &flight.url, &flight.key, Some(flight.subscribers.clone())) => match permit {
                 Ok(permit) => break permit,
                 Err(QueueFull) => return FlightOutcome::QueueFull,
             },
+            _ = expired => {
+                if priority.is_prefetch() && flight.promoted.load(Ordering::SeqCst) {
+                    priority = priority.promoted();
+                    visible_since = tokio::time::Instant::now();
+                    continue;
+                }
+                crate::trace!("heal", "capacity permit-timeout");
+                return FlightOutcome::Busy(lane.capacity(inner.config.failures.places()));
+            }
         }
     };
     crate::trace!("flight", "permit {} waited={}ms {priority:?}", crate::trace::tail(&flight.url), queued.elapsed().as_millis());

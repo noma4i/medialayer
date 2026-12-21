@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A visible image waits for a busy download lane while other downloads still progress.
+
 ## 3.75.0 - 2026-12-21
 
 ### Changed

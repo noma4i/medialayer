@@ -596,6 +596,8 @@ mod hold_tests;
 #[cfg(test)]
 mod key_query_tests;
 #[cfg(test)]
+mod lane_wait_tests;
+#[cfg(test)]
 mod lanes_tests;
 #[cfg(test)]
 mod limits_tests;

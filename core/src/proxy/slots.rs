@@ -44,6 +44,8 @@ struct State {
     max_waiting: usize,
     reserved: usize,
     grants: Vec<Grant>,
+    /// The last grant, release or body byte of the lane.
+    last_activity: tokio::time::Instant,
     next_grant: u64,
     next: u64,
     playback: BTreeMap<u64, Waiter>,
@@ -170,7 +172,13 @@ impl Stream for HeldBody {
     type Item = Result<Bytes, FetchError>;
 
     fn poll_next(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        self.body.as_mut().poll_next(context)
+        let next = self.body.as_mut().poll_next(context);
+        if matches!(&next, Poll::Ready(Some(Ok(chunk))) if !chunk.is_empty()) {
+            if let Some(permit) = &self.permit {
+                permit.record_activity();
+            }
+        }
+        next
     }
 }
 
@@ -189,6 +197,12 @@ impl Drop for HeldBody {
 }
 
 impl Permit {
+    fn record_activity(&self) {
+        if let Some(state) = &self.state {
+            lock(state).last_activity = tokio::time::Instant::now();
+        }
+    }
+
     pub fn hold(self, body: BodyStream) -> BodyStream {
         Box::pin(HeldBody { body, permit: Some(self) })
     }
@@ -226,6 +240,7 @@ impl PrioritySlots {
                 max_waiting,
                 reserved,
                 grants: Vec::new(),
+                last_activity: tokio::time::Instant::now(),
                 next_grant: 0,
                 next: 0,
                 playback: BTreeMap::new(),
@@ -281,6 +296,17 @@ impl PrioritySlots {
         }
     }
 
+    /// Returns when the lane had no activity for `window`, counted from `since` at the earliest.
+    pub async fn quiet_for(&self, since: tokio::time::Instant, window: impl Fn() -> Duration) {
+        loop {
+            let deadline = lock(&self.state).last_activity.max(since) + window();
+            if tokio::time::Instant::now() >= deadline {
+                return;
+            }
+            tokio::time::sleep_until(deadline).await;
+        }
+    }
+
     /// `key` is the cache key of the download; `consumers` counts the requests that wait for it (`None` = 1).
     pub async fn acquire(&self, priority: Priority, url: &str, key: &str, consumers: Option<Arc<AtomicUsize>>) -> Result<Permit, QueueFull> {
         let (receiver, _waiting) = {
@@ -317,6 +343,7 @@ impl State {
     fn grant(&mut self, shared: &Arc<Mutex<State>>, url_tail: String, key: String, consumers: Option<Arc<AtomicUsize>>, priority: Priority) -> Permit {
         let now = tokio::time::Instant::now();
         let grant = self.next_grant;
+        self.last_activity = now;
         self.next_grant = self.next_grant.wrapping_add(1);
         self.grants.push(Grant { id: grant, since: now, url_tail, key, consumers, priority });
         Permit { state: Some(shared.clone()), grant }
@@ -325,6 +352,7 @@ impl State {
     fn release(&mut self, grant: u64) {
         if let Some(index) = self.grants.iter().position(|held| held.id == grant) {
             self.grants.swap_remove(index);
+            self.last_activity = tokio::time::Instant::now();
         }
     }
 
