@@ -12,24 +12,33 @@ slot="bash $root/scripts/check_bounded.sh {limit}"
 # shellcheck source=check_steps.sh
 source "$root/scripts/check_steps.sh"
 
+# Step inputs key the report reuse and --fast: a step lists every script it runs, directly or through another one.
+# gen/ is a workspace member that no product build compiles, so ios-device leaves it out.
+build_inputs="core/ bindgen/ third_party/ Cargo."
+runner_inputs="scripts/build_common.sh scripts/check_medialayer.sh scripts/check_steps.sh scripts/check_bounded.sh"
+apple_inputs="$build_inputs $runner_inputs scripts/build_ios.sh scripts/swift_cancellation.py scripts/swift_async.swift"
+swift_inputs="MediaLayer/ gen/ $apple_inputs"
+kotlin_inputs="kotlin/ gen/ $build_inputs $runner_inputs scripts/build_kotlin.sh"
+doc_inputs="README.md docs/ scripts/doc_fences.py scripts/doc-fences/"
+
 steps=(
   "cheap|zoo|120|*|bash scripts/check_zoo.sh"
   "cheap|docs|120|*|bash scripts/check_docs.sh"
   "cheap|invariants|120|*|bash scripts/check_invariants.sh"
   "cheap|build-modes|120|*|bash scripts/check_build_modes.sh"
   "cheap|release-evidence|120|*|bash scripts/check_release_evidence.sh"
-  "cargo|cargo-test|900|core/ gen/ Cargo.|$slot cargo-step cargo test --workspace"
-  "swift|ios-slices|600|MediaLayer/ core/ gen/ Cargo.|$slot bash-step bash scripts/build_ios.sh --check"
-  "swift|swift-test|900|MediaLayer/ core/ gen/ Cargo.|$slot bash-step bash scripts/check_swift_test.sh \"\" -derivedDataPath $root/target/api-derived-data.noindex"
-  "swift|api-schema-swift|120|MediaLayer/ core/ gen/ Cargo.|bash scripts/api_schema.sh swift"
-  "swift|doc-fences-swift|300|README.md docs/ scripts/doc_fences.py scripts/doc-fences/ MediaLayer/ core/ gen/ Cargo.|$slot bash-step python3 scripts/doc_fences.py swift"
-  "swift|gen-consumer-swift|600|MediaLayer/ core/ gen/ Cargo.|$slot bash-step bash scripts/check_gen_consumers.sh swift"
-  "kotlin|kotlin-bindings|600|kotlin/ core/ gen/ Cargo.|$slot bash-step bash scripts/build_kotlin.sh --host"
-  "kotlin|gradle-test|1500|kotlin/ core/ gen/ Cargo.|$slot gradle-step bash scripts/check_gen_consumers.sh kotlin-run $gradle -p kotlin testDebugUnitTest --console=plain --no-watch-fs -Dorg.gradle.daemon.idletimeout=600000 -Dorg.gradle.jvmargs=\"-Xmx3g -XX:ErrorFile=$root/target/check-owner-\$CHECK_OWNER_ID-%p.log\" -Pkotlin.compiler.execution.strategy=in-process"
-  "kotlin|api-schema-kotlin|600|kotlin/ core/ gen/ Cargo.|$slot gradle-step bash scripts/api_schema.sh kotlin"
-  "kotlin|doc-fences-kotlin|600|README.md docs/ scripts/doc_fences.py scripts/doc-fences/ kotlin/ core/ gen/ Cargo.|$slot gradle-step python3 scripts/doc_fences.py kotlin $gradle -p kotlin :ui:compileDebugUnitTestKotlin --console=plain --no-watch-fs -Dorg.gradle.daemon.idletimeout=600000 -Dorg.gradle.jvmargs=\"-Xmx3g -XX:ErrorFile=$root/target/check-owner-\$CHECK_OWNER_ID-%p.log\" -Pkotlin.compiler.execution.strategy=in-process"
+  "cargo|cargo-test|900|$build_inputs gen/ $runner_inputs|$slot cargo-step cargo test --workspace"
+  "swift|ios-slices|600|$swift_inputs|$slot bash-step bash scripts/build_ios.sh --check"
+  "swift|swift-test|900|$swift_inputs scripts/check_swift_test.sh|$slot bash-step bash scripts/check_swift_test.sh \"\" -derivedDataPath $root/target/api-derived-data.noindex"
+  "swift|api-schema-swift|120|$swift_inputs scripts/api_schema.sh scripts/swift_products.py|bash scripts/api_schema.sh swift"
+  "swift|doc-fences-swift|300|$doc_inputs $swift_inputs scripts/swift_products.py|$slot bash-step python3 scripts/doc_fences.py swift"
+  "swift|gen-consumer-swift|600|$swift_inputs scripts/check_gen_consumers.sh scripts/check_swift_test.sh|$slot bash-step bash scripts/check_gen_consumers.sh swift"
+  "kotlin|kotlin-bindings|600|$kotlin_inputs scripts/release_android.sh|$slot bash-step bash scripts/build_kotlin.sh --host"
+  "kotlin|gradle-test|1500|$kotlin_inputs scripts/check_gen_consumers.sh|$slot gradle-step bash scripts/check_gen_consumers.sh kotlin-run $gradle -p kotlin testDebugUnitTest --console=plain --no-watch-fs -Dorg.gradle.daemon.idletimeout=600000 -Dorg.gradle.jvmargs=\"-Xmx3g -XX:ErrorFile=$root/target/check-owner-\$CHECK_OWNER_ID-%p.log\" -Pkotlin.compiler.execution.strategy=in-process"
+  "kotlin|api-schema-kotlin|600|$kotlin_inputs scripts/api_schema.sh|$slot gradle-step bash scripts/api_schema.sh kotlin"
+  "kotlin|doc-fences-kotlin|600|$doc_inputs $kotlin_inputs|$slot gradle-step python3 scripts/doc_fences.py kotlin $gradle -p kotlin :ui:compileDebugUnitTestKotlin --console=plain --no-watch-fs -Dorg.gradle.daemon.idletimeout=600000 -Dorg.gradle.jvmargs=\"-Xmx3g -XX:ErrorFile=$root/target/check-owner-\$CHECK_OWNER_ID-%p.log\" -Pkotlin.compiler.execution.strategy=in-process"
   "ship|android-release|900|-|$slot bash-step bash scripts/build_kotlin.sh --release"
-  "ship|ios-device|600|core/ bindgen/ Cargo. scripts/build_ios.sh scripts/build_common.sh scripts/swift_cancellation.py scripts/swift_async.swift|$slot bash-step bash scripts/build_ios.sh --device"
+  "ship|ios-device|600|$apple_inputs|$slot bash-step bash scripts/build_ios.sh --device"
 )
 
 select_lane_steps() {

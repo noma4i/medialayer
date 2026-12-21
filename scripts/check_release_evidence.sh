@@ -104,6 +104,59 @@ with tempfile.TemporaryDirectory() as temporary:
         evidence("inputhash", selector, success=False)
     print("ok ios-device evidence follows its inputs and empty selectors fail closed")
 
+    cheap = {"zoo", "docs", "invariants", "build-modes", "release-evidence"}
+    swift_steps = {"ios-slices", "swift-test", "api-schema-swift", "doc-fences-swift", "gen-consumer-swift"}
+    kotlin_steps = {"kotlin-bindings", "gradle-test", "api-schema-kotlin", "doc-fences-kotlin"}
+    apple_steps = swift_steps | {"ios-device"}
+    workspace_steps = apple_steps | {"cargo-test"}
+    cases = {
+        "scripts/check_swift_test.sh": ({"swift-test", "gen-consumer-swift"}, set()),
+        "scripts/check_gen_consumers.sh": ({"gen-consumer-swift"}, {"gradle-test"}),
+        "scripts/build_ios.sh": (apple_steps, set()),
+        "scripts/swift_cancellation.py": (apple_steps, set()),
+        "scripts/swift_async.swift": (apple_steps, set()),
+        "scripts/build_kotlin.sh": (set(), kotlin_steps),
+        "scripts/release_android.sh": (set(), {"kotlin-bindings"}),
+        "scripts/build_common.sh": (workspace_steps, kotlin_steps),
+        "scripts/check_medialayer.sh": (workspace_steps, kotlin_steps),
+        "scripts/check_steps.sh": (workspace_steps, kotlin_steps),
+        "scripts/check_bounded.sh": (workspace_steps, kotlin_steps),
+        "Cargo.toml": (workspace_steps, kotlin_steps),
+        "core/src/lib.rs": (workspace_steps, kotlin_steps),
+        "bindgen/src/main.rs": (workspace_steps, kotlin_steps),
+        "third_party/proc-macro-error2/src/lib.rs": (workspace_steps, kotlin_steps),
+        "gen/src/lib.rs": (swift_steps | {"cargo-test"}, kotlin_steps),
+        "scripts/api_schema.sh": ({"api-schema-swift"}, {"api-schema-kotlin"}),
+        "scripts/swift_products.py": ({"api-schema-swift", "doc-fences-swift"}, set()),
+        "MediaLayer/Tests/Example.swift": (swift_steps, set()),
+        "kotlin/ui/src/test/Example.kt": (set(), kotlin_steps),
+    }
+    for name in cases:
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.exists():
+            path.write_text("# base\n")
+    git("add", ".")
+    git("commit", "-m", "Add step inputs")
+    base_tree = evidence("tree")
+    lane("mac", base_tree)
+    lane("brick", base_tree)
+    for name, expected in cases.items():
+        path = root / name
+        original = path.read_text()
+        path.write_text(original + "# changed\n")
+        git("add", ".")
+        git("commit", "-m", "Change step input")
+        for lane_name, invalid in zip(("mac", "brick"), expected):
+            kept = set(evidence("reusable", lane_name, base / f"{lane_name}.json").split())
+            actual = set(evidence("steps", lane_name).split()) - kept - cheap
+            if actual != invalid:
+                raise AssertionError(f"{name}: {lane_name} invalidated {sorted(actual)}, expected {sorted(invalid)}")
+        path.write_text(original)
+        git("add", ".")
+        git("commit", "-m", "Restore step input")
+    print("ok each check step reruns only when its own inputs change")
+
 with tempfile.TemporaryDirectory() as temporary:
     base = Path(temporary)
     root, android = base / "repo", base / "android"
