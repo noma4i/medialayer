@@ -28,6 +28,77 @@ def check_android_build_arguments():
         assert (root / "scripts/arguments").read_text() == "0\n", "Android build must regenerate bindings"
         print("ok Android distribution regenerates bindings")
 
+SLICES = (
+    ("device", "ios-arm64", "", "arm64-apple-ios"),
+    ("simulator", "ios-arm64-simulator", "", "arm64-apple-ios-simulator"),
+    ("macOS", "macos-arm64", "Versions/A/", "arm64-apple-macos"),
+)
+
+BUILD_IOS_STUB = """#!/bin/bash
+set -euo pipefail
+xc=MediaLayer/MediaLayerFFI.xcframework
+rm -rf "$xc"
+mkdir -p "$xc" target/ios-build/swift
+printf bridge > target/ios-build/swift/medialayer.swift
+for spec in ios-arm64:arm64-apple-ios ios-arm64-simulator:arm64-apple-ios-simulator macos-arm64:arm64-apple-macos; do
+  framework="$xc/${spec%%:*}/MediaLayerBridge.framework"
+  content="$framework"
+  mkdir -p "$framework"
+  if [ "${spec%%:*}" = macos-arm64 ]; then
+    content="$framework/Versions/A"
+    mkdir -p "$content"
+    ln -s A "$framework/Versions/Current"
+    ln -s Versions/Current/MediaLayerBridge "$framework/MediaLayerBridge"
+    ln -s Versions/Current/Modules "$framework/Modules"
+  fi
+  mkdir -p "$content/Modules/MediaLayerBridge.swiftmodule"
+  printf binary > "$content/MediaLayerBridge"
+  printf interface > "$content/Modules/MediaLayerBridge.swiftmodule/${spec##*:}.swiftinterface"
+done
+cat > "$xc/Info.plist" <<'PLIST'
+<?xml version="1.0"?><plist version="1.0"><dict><key>AvailableLibraries</key><array><dict><key>LibraryIdentifier</key><string>ios-arm64</string><key>SupportedArchitectures</key><array><string>arm64</string></array><key>SupportedPlatform</key><string>ios</string></dict><dict><key>LibraryIdentifier</key><string>ios-arm64-simulator</string><key>SupportedArchitectures</key><array><string>arm64</string></array><key>SupportedPlatform</key><string>ios</string><key>SupportedPlatformVariant</key><string>simulator</string></dict><dict><key>LibraryIdentifier</key><string>macos-arm64</string><key>SupportedArchitectures</key><array><string>arm64</string></array><key>SupportedPlatform</key><string>macos</string></dict></array></dict></plist>
+PLIST
+"""
+
+def check_missing_slice_files(root, command, env):
+    xcframework = root / "MediaLayer/MediaLayerFFI.xcframework"
+    for label, identifier, versioned, interface in SLICES:
+        content = xcframework / identifier / "MediaLayerBridge.framework" / versioned
+        for kind, path in (("library", content / "MediaLayerBridge"), ("Swift interface", content / f"Modules/MediaLayerBridge.swiftmodule/{interface}.swiftinterface")):
+            hidden = root / "hidden-slice-file"
+            path.rename(hidden)
+            refused = subprocess.run(command, cwd="/", env=env, capture_output=True, text=True)
+            hidden.rename(path)
+            if refused.returncode == 0 or f"missing the {label} {kind}" not in refused.stderr:
+                raise AssertionError(f"release accepted a missing {label} {kind}: {refused.stderr}")
+    print("ok release requires a library and a Swift interface in every slice")
+
+def check_source_binding_untracked(root, command, env):
+    dirty = subprocess.run(command, cwd="/", env=dict(env, TEST_DIRTY_BINDING="1"), capture_output=True, text=True)
+    if dirty.returncode == 0 or "working tree is not clean" not in dirty.stderr:
+        raise AssertionError(f"release ignored a changed source binding: {dirty.stderr}")
+    resumed = subprocess.run(command, cwd="/", env=dict(env, TEST_PACKAGE_FILES="Package.swift"), capture_output=True, text=True)
+    if resumed.returncode:
+        raise AssertionError(f"resume of a manifest-only package commit failed: {resumed.stderr}")
+    tracked = subprocess.run(command, cwd="/", env=dict(env, TEST_PACKAGE_FILES="MediaLayer/Sources/MediaLayer/medialayer.swift\nPackage.swift"), capture_output=True, text=True)
+    if tracked.returncode == 0 or "unexpected changes" not in tracked.stderr:
+        raise AssertionError(f"resume accepted a package commit with the source binding: {tracked.stderr}")
+    print("ok release neither ignores nor resumes a tracked source binding")
+
+def check_stale_source_binding(root, android, env, event_file):
+    stale = root / "MediaLayer/Sources/MediaLayer/medialayer.swift"
+    stale.write_text("stale source binding")
+    for mode in (["--prepare"], ["--publish", "--report", "checks.json"]):
+        before = event_file.read_text() if event_file.exists() else ""
+        refused = subprocess.run(["bash", str(root / "scripts/release.sh"), "3.26.2", *mode, "--android", str(android)], cwd="/", env=env, capture_output=True, text=True)
+        events = (event_file.read_text() if event_file.exists() else "")[len(before):]
+        if refused.returncode == 0 or "stale source binding" not in refused.stderr:
+            raise AssertionError(f"release {mode[0]} accepted a stale source binding: {refused.stderr}")
+        if events or (root / "target/release-3.26.2").exists() or (root / "MediaLayer/MediaLayerFFI.xcframework").exists():
+            raise AssertionError(f"release {mode[0]} worked before it refused the stale source binding: {events}")
+    stale.unlink()
+    print("ok release refuses a stale source binding before prepare and publish")
+
 def run_case(publish):
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
@@ -40,8 +111,10 @@ def run_case(publish):
         (root / "scripts/release.sh").chmod(0o755)
         for name in ("check_docs.sh", "check_zoo.sh"):
             (root / "scripts" / name).write_text("#!/bin/sh\nexit 0\n")
-        (root / "scripts/build_ios.sh").write_text("#!/bin/sh\nmkdir -p MediaLayer/MediaLayerFFI.xcframework/ios-arm64 MediaLayer/MediaLayerFFI.xcframework/ios-arm64-simulator MediaLayer/MediaLayerFFI.xcframework/macos-arm64 MediaLayer/Sources/MediaLayer\nprintf bridge > MediaLayer/Sources/MediaLayer/medialayer.swift\nprintf '<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>AvailableLibraries</key><array><dict><key>LibraryIdentifier</key><string>ios-arm64</string><key>SupportedArchitectures</key><array><string>arm64</string></array><key>SupportedPlatform</key><string>ios</string></dict><dict><key>LibraryIdentifier</key><string>ios-arm64-simulator</string><key>SupportedArchitectures</key><array><string>arm64</string></array><key>SupportedPlatform</key><string>ios</string><key>SupportedPlatformVariant</key><string>simulator</string></dict><dict><key>LibraryIdentifier</key><string>macos-arm64</string><key>SupportedArchitectures</key><array><string>arm64</string></array><key>SupportedPlatform</key><string>macos</string></dict></array></dict></plist>\n' > MediaLayer/MediaLayerFFI.xcframework/Info.plist\nprintf binary > MediaLayer/MediaLayerFFI.xcframework/ios-arm64/libmedialayer.a\nprintf binary > MediaLayer/MediaLayerFFI.xcframework/ios-arm64-simulator/libmedialayer.a\nprintf binary > MediaLayer/MediaLayerFFI.xcframework/macos-arm64/libmedialayer.a\n")
+        (root / "scripts/build_ios.sh").write_text(BUILD_IOS_STUB)
         (root / "scripts/build_ios.sh").chmod(0o755)
+        (root / "MediaLayer/Sources/MediaLayer").mkdir(parents=True)
+        (root / "MediaLayer/Sources/MediaLayer/Media.swift").write_text("public struct Media {}\n")
         (root / "MediaLayer/Sources/MediaLayerUI").mkdir(parents=True)
         (root / "MediaLayer/Sources/MediaLayerTesting").mkdir(parents=True)
         (root / "MediaLayer/Sources/MediaLayerUI/MediaLayerUI.swift").write_text("public struct MediaLayerUI {}\n")
@@ -92,11 +165,15 @@ elif a[:3]==["commit", "-m", "Package release 3.26.2"]:
   dest=root/"committed"/name
   dest.parent.mkdir(parents=True, exist_ok=True)
   shutil.copy2(root/name, dest)
-if a[:2]==["status","--porcelain"]: pass
+package_files=os.environ.get("TEST_PACKAGE_FILES")
+if a[:2]==["status","--porcelain"]:
+ if os.environ.get("TEST_DIRTY_BINDING") and not any("medialayer.swift" in x for x in a): print(" M MediaLayer/Sources/MediaLayer/medialayer.swift")
 elif a[:2]==["branch","--show-current"]: print("master")
 elif a[:2]==["describe","--tags"]: print("3.26.1")
-elif a[:2]==["log","--format=%s"]: print("Release 3.26.2")
-elif a[:2]==["log","-1"]: print("Release 3.26.2")
+elif a[:2]==["log","--format=%s"]: print("Package release 3.26.2\\nRelease 3.26.2" if package_files else "Release 3.26.2")
+elif a[:2]==["log","-1"]: print("Package release 3.26.2" if package_files else "Release 3.26.2")
+elif a[:2]==["diff","--name-only"]: print(package_files)
+elif a[0]=="show": sys.stdout.write((root/"committed"/a[1].split(":",1)[1]).read_text())
 if a[:2]==["-C", str(root/"maven-branch")]:
  b=a[2:]
  if b[:2]==["commit","-m"] or b[:2]==["push","-u"]: pass
@@ -122,6 +199,7 @@ elif a[0]=="-archs":
 import os, pathlib, sys
 a=sys.argv[1:]
 with open(os.environ["TEST_EVENTS"],"a") as f: f.write("zip\\n")
+if "y" not in a[0]: sys.exit("zip does not preserve framework symlinks")
 pathlib.Path(a[-2]).write_text("archive")
 ''',
             "unzip": '''#!/usr/bin/env python3
@@ -130,13 +208,10 @@ a=sys.argv[1:]
 with open(os.environ["TEST_EVENTS"],"a") as f: f.write("unzip " + " ".join(a) + "\\n")
 if "-Z1" in a:
  if a[-1].endswith("classes.jar"): print("com/noma4i/medialayer/Media.class")
- else: print("MediaLayerFFI.xcframework/Info.plist\\nMediaLayerFFI.xcframework/ios-arm64/libmedialayer.a\\nMediaLayerFFI.xcframework/ios-arm64-simulator/libmedialayer.a\\nMediaLayerFFI.xcframework/macos-arm64/libmedialayer.a")
+ else: print("\\n".join("MediaLayerFFI.xcframework/"+n for n in ("Info.plist","ios-arm64/MediaLayerBridge.framework/MediaLayerBridge","ios-arm64-simulator/MediaLayerBridge.framework/MediaLayerBridge","macos-arm64/MediaLayerBridge.framework/Versions/A/MediaLayerBridge")))
 elif "-d" in a:
  d=pathlib.Path(a[a.index("-d")+1])
- for n in ("Info.plist","ios-arm64/libmedialayer.a","ios-arm64-simulator/libmedialayer.a","macos-arm64/libmedialayer.a"):
-  p=d/"MediaLayerFFI.xcframework"/n; p.parent.mkdir(parents=True,exist_ok=True)
-  if n == "Info.plist": shutil.copy2(pathlib.Path(os.environ["TEST_ROOT"])/"MediaLayer/MediaLayerFFI.xcframework/Info.plist", p)
-  else: p.write_text("binary")
+ shutil.copytree(pathlib.Path(os.environ["TEST_ROOT"])/"MediaLayer/MediaLayerFFI.xcframework", d/"MediaLayerFFI.xcframework", symlinks=True)
 elif a[0]=="-q" and a[-1].endswith("medialayer-android.zip"):
  for n in ("src/main/jniLibs/arm64-v8a/libmedialayer.so","src/main/jniLibs/armeabi-v7a/libmedialayer.so","src/main/jniLibs/x86_64/libmedialayer.so","src/main/jniLibs/x86/libmedialayer.so","src/main/kotlin/com/noma4i/medialayer/medialayer.kt"):
   p=pathlib.Path(n); p.parent.mkdir(parents=True,exist_ok=True); p.write_text("artifact")
@@ -181,10 +256,15 @@ if a[:2]==["release","download"]:
             raise AssertionError("release accepted a missing --android argument")
         if event_file.exists() and "gh " in event_file.read_text():
             raise AssertionError("gh ran without Android artifacts")
+        check_stale_source_binding(root, android, env, event_file)
         prepared = subprocess.run(["bash", str(root / "scripts/release.sh"), "3.26.2", "--prepare", "--android", str(android)], cwd="/", env=env, capture_output=True, text=True)
         if prepared.returncode:
             raise AssertionError(f"prepare failed: {prepared.stderr}")
-        cmd = ["bash", str(root / "scripts/release.sh"), "3.26.2"] + (["--publish"] if publish else []) + ["--android", str(android), "--report", "checks.json"]
+        if (root / "target/release-3.26.2/medialayer.swift").read_text() != "bridge":
+            raise AssertionError("standalone Swift binding is not the generated one")
+        if not publish:
+            check_missing_slice_files(root, ["bash", str(root / "scripts/release.sh"), "3.26.2", "--android", str(android), "--report", "checks.json"], env)
+        cmd =["bash", str(root / "scripts/release.sh"), "3.26.2"] + (["--publish"] if publish else []) + ["--android", str(android), "--report", "checks.json"]
         result = subprocess.run(cmd, cwd="/", env=env, capture_output=True, text=True)
         if result.returncode:
             raise AssertionError(f"rc={result.returncode}\nstdout={result.stdout}\nstderr={result.stderr}")
@@ -192,8 +272,8 @@ if a[:2]==["release","download"]:
         events = event_file.read_text().splitlines()
         if publish:
             manifest = (root / "committed/Package.swift").read_text()
-            if (root / "committed/MediaLayer/Sources/MediaLayer/medialayer.swift").read_text() != "bridge":
-                raise AssertionError("committed Swift bindings differ from release artifact")
+            if (root / "staged").read_text().splitlines() != ["Package.swift"]:
+                raise AssertionError("package commit must contain Package.swift only")
             sequence = [next(i for i, e in enumerate(events) if e.startswith(prefix)) for prefix in ("git commit ", "git tag ", "git push origin master", "git push origin 3.26.2")]
             sequence.append(next(i for i, e in enumerate(events) if e.startswith("git -C ") and e.endswith("push -u origin maven")))
             sequence.append(next(i for i, e in enumerate(events) if e.startswith("gh release create ")))
@@ -209,6 +289,7 @@ if a[:2]==["release","download"]:
             if gh_index <= last_archive_check:
                 raise AssertionError("gh ran before archive architecture checks")
             print("ok release publish order follows archive checks")
+            check_source_binding_untracked(root, cmd, env)
         else:
             manifest = output
             if any(e.startswith("gh ") or e.startswith("git commit ") or e.startswith("git tag ") or e.startswith("git push ") for e in events):

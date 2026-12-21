@@ -25,7 +25,8 @@ done
 [ -n "$prepare" ] || [ -n "$report" ] || fail 'checks report is required'
 [ -n "$android_dir" ] || fail 'Android release result is required: pass --android <result-dir>'
 android_dir="$(cd -- "$android_dir" && pwd -P)" || fail 'Android release result directory not found'
-[ -z "$(git status --porcelain -- . ':(exclude)MediaLayer/Sources/MediaLayer/medialayer.swift')" ] || fail 'working tree is not clean'
+[ ! -e MediaLayer/Sources/MediaLayer/medialayer.swift ] || fail 'stale source binding: remove MediaLayer/Sources/MediaLayer/medialayer.swift'
+[ -z "$(git status --porcelain)" ] || fail 'working tree is not clean'
 [ "$(git branch --show-current)" = master ] || fail 'branch must be master'
 previous_tag="$(git describe --tags --abbrev=0 --exclude "$version")" || fail 'previous tag not found'
 subjects="$(git log --format=%s "$previous_tag"..HEAD)" || fail 'cannot read commits since previous tag'
@@ -75,7 +76,7 @@ else
   mkdir -p "$stage"
   cp "$android_archive" "$stage/medialayer-android.zip"
   (cd MediaLayer && zip -qry "$stage/MediaLayerFFI.xcframework.zip" MediaLayerFFI.xcframework)
-  cp MediaLayer/Sources/MediaLayer/medialayer.swift "$stage/medialayer.swift"
+  cp target/ios-build/swift/medialayer.swift "$stage/medialayer.swift"
   for target in aarch64-apple-darwin x86_64-apple-darwin; do
     cargo build --release --manifest-path gen/Cargo.toml --target "$target"
   done
@@ -90,7 +91,7 @@ if [ "$(git log -1 --format=%s)" = "Package release $version" ]; then
   package_files="$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)"
   [ -n "$package_files" ] || fail 'package commit is empty'
   while IFS= read -r file; do
-    case "$file" in MediaLayer/Sources/MediaLayer/medialayer.swift | Package.swift) ;; *) fail 'package commit contains unexpected changes' ;; esac
+    [ "$file" = Package.swift ] || fail 'package commit contains unexpected changes'
   done <<< "$package_files"
   source_ref='HEAD^'
 fi
@@ -125,15 +126,16 @@ check_archs() {
   actual="$(lipo -archs "$file" | tr ' ' '\n' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
   [ "$actual" = "$expected" ] || fail "unexpected architectures in $file: $actual"
 }
-device_binary="$tmp/archive/MediaLayerFFI.xcframework/ios-arm64/libmedialayer.a"
-simulator_binary="$tmp/archive/MediaLayerFFI.xcframework/ios-arm64-simulator/libmedialayer.a"
-macos_binary="$tmp/archive/MediaLayerFFI.xcframework/$macos_slice/libmedialayer.a"
-[ -s "$device_binary" ] || fail 'xcframework archive is missing the device library'
-[ -s "$simulator_binary" ] || fail 'xcframework archive is missing the simulator library'
-[ -s "$macos_binary" ] || fail 'xcframework archive is missing the macOS library'
-check_archs "$device_binary" 'arm64'
-check_archs "$simulator_binary" 'arm64'
-check_archs "$macos_binary" 'arm64'
+check_slice() {
+  local label="$1" interface="$3"
+  local framework="$tmp/archive/MediaLayerFFI.xcframework/$2/MediaLayerBridge.framework"
+  [ -s "$framework/MediaLayerBridge" ] || fail "xcframework archive is missing the $label library"
+  [ -s "$framework/Modules/MediaLayerBridge.swiftmodule/$interface.swiftinterface" ] || fail "xcframework archive is missing the $label Swift interface"
+  check_archs "$framework/MediaLayerBridge" 'arm64'
+}
+check_slice device ios-arm64 arm64-apple-ios
+check_slice simulator ios-arm64-simulator arm64-apple-ios-simulator
+check_slice macOS "$macos_slice" arm64-apple-macos
 check_archs "$stage/medialayer-gen-macos-universal" 'arm64 x86_64'
 for file in "${attachments[@]}"; do [ -s "$stage/$file" ] || fail "missing release attachment: $file"; done
 checksum="$(swift package compute-checksum "$stage/MediaLayerFFI.xcframework.zip")"
@@ -184,13 +186,10 @@ if [ "$publish" = --publish ]; then
   if [ "$package_commits" = 0 ]; then
     cp "$tmp/Package.swift" Package.swift
     git add Package.swift
-    git add -f MediaLayer/Sources/MediaLayer/medialayer.swift
     git commit -m "Package release $version"
   elif [ "$package_commits" = 1 ] && [ "$(git log -1 --format=%s)" = "Package release $version" ]; then
     git show HEAD:Package.swift > "$tmp/committed-Package.swift"
-    git show HEAD:MediaLayer/Sources/MediaLayer/medialayer.swift > "$tmp/committed-medialayer.swift"
     cmp -s "$tmp/Package.swift" "$tmp/committed-Package.swift" || fail 'existing Package.swift differs from the release package'
-    cmp -s "$stage/medialayer.swift" "$tmp/committed-medialayer.swift" || fail 'existing medialayer.swift differs from the release package'
   else
     fail "unexpected Package release $version commit state"
   fi
