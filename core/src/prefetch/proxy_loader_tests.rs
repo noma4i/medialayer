@@ -68,6 +68,36 @@ async fn inv_prefetch_06_an_hls_source_lands_in_the_disk_cache_through_the_proxy
 }
 
 #[tokio::test]
+async fn inv_proxy_51_prefetch_of_a_master_asks_only_the_first_variant_playlist() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = Cache::open(dir.path(), Limits::default());
+    cache.ready().await;
+    let store: Arc<dyn ByteStore> = Arc::new(CacheStore::new(cache.clone(), Arc::new(classify_kind)));
+    let fetcher = Arc::new(MockFetcher::new());
+    let others = ["https://o.test/hls/v1/index.m3u8", "https://o.test/hls/v2/index.m3u8"];
+    fetcher.route(MASTER, Script::ok(format!("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=900\nv0/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=600\n{}\n#EXT-X-STREAM-INF:BANDWIDTH=300\n{}\n", others[0], others[1]).into_bytes()));
+    fetcher.route(MEDIA, Script::ok(b"#EXTM3U\n#EXTINF:2.0,\ns0.m4s\n#EXT-X-ENDLIST\n".to_vec()));
+    fetcher.route(SEGMENT_0, Script::ok(vec![2; 4000]));
+    let config = Config { adaptive_bitrate: true, ..Config::default() };
+    let proxy = Proxy::start(config, fetcher.clone(), store).await.unwrap();
+    let prefetcher = Prefetcher::new(
+        Arc::new(ProxyLoader::new(proxy)),
+        &Limits::default(),
+        PrefetchLedger::new(Duration::from_secs(60), 100),
+        Arc::new(SystemClock),
+    );
+    let mut events = prefetcher.settled();
+
+    let video = Source { url: MASTER.to_string(), headers: HashMap::new(), kind: SourceKind::Video, strategy: CacheStrategy::Window };
+    prefetcher.set_window(0, vec![None, None, Some(video)]);
+    let settled = tokio::time::timeout(Duration::from_secs(5), events.recv()).await.unwrap().unwrap();
+
+    assert_eq!(settled.outcome, Outcome::Loaded);
+    assert_eq!(fetcher.calls_for(MEDIA), 1);
+    assert_eq!(others.map(|url| fetcher.calls_for(url)), [0, 0]);
+}
+
+#[tokio::test]
 async fn inv_prefetch_06_the_first_block_of_an_mp4_lands_as_one_ranged_block_not_the_whole_file() {
     let dir = tempfile::tempdir().unwrap();
     let cache = Cache::open(dir.path(), Limits::default());

@@ -13,6 +13,7 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 
 const MAX_STREAMS: usize = 16;
+const MAX_DECLARED_VARIANTS: usize = 16;
 const WARM_CHUNKS_AHEAD: usize = 1;
 const RECHECK_MIN: Duration = Duration::from_millis(100);
 const FULL_PERCENT: u32 = 100;
@@ -32,6 +33,7 @@ struct Registered {
 
 pub(super) struct Stream {
     root: String,
+    playlist: String,
     registered: Option<Registered>,
     starts_ms: Vec<u64>,
     target_ms: u64,
@@ -47,14 +49,31 @@ impl Stream {
 
 struct Table {
     by_segment: HashMap<String, (Arc<Stream>, usize)>,
-    by_root: HashMap<String, Arc<Stream>>,
+    /// 1 stream per variant playlist of a root, never empty; the last one was registered or restarted last.
+    by_root: HashMap<String, Vec<Arc<Stream>>>,
     order: VecDeque<String>,
     variants: Recent<String>,
+    declared: Recent<Vec<String>>,
 }
 
 impl Table {
     fn new() -> Self {
-        Table { by_segment: HashMap::new(), by_root: HashMap::new(), order: VecDeque::new(), variants: Recent::new(MAX_STREAMS * 2) }
+        Table {
+            by_segment: HashMap::new(),
+            by_root: HashMap::new(),
+            order: VecDeque::new(),
+            variants: Recent::new(MAX_STREAMS * MAX_DECLARED_VARIANTS),
+            declared: Recent::new(MAX_STREAMS * 2),
+        }
+    }
+
+    fn current(&self, root: &str) -> Option<Arc<Stream>> {
+        self.by_root.get(root).and_then(|streams| streams.last()).cloned()
+    }
+
+    fn drop_segments(&mut self, streams: &[Arc<Stream>]) {
+        if streams.is_empty() { return; }
+        self.by_segment.retain(|_, (owner, _)| !streams.iter().any(|stream| Arc::ptr_eq(owner, stream)));
     }
 }
 
@@ -102,10 +121,12 @@ impl Windows {
 
     pub fn set_scale_percent(&self, percent: u32) {
         self.scale_percent.store(percent, Ordering::SeqCst);
-        let streams: Vec<Arc<Stream>> = locked(&self.table).by_root.values().cloned().collect();
-        for stream in streams {
-            stream.nudge.notify_waiters();
-            self.announce(&stream);
+        let roots: Vec<Vec<Arc<Stream>>> = locked(&self.table).by_root.values().cloned().collect();
+        for streams in roots {
+            streams.iter().for_each(|stream| stream.nudge.notify_waiters());
+            if let Some(current) = streams.last() {
+                self.announce(current);
+            }
         }
     }
 
@@ -134,12 +155,18 @@ impl Windows {
     }
 
     pub fn hint_for(&self, root: &str) -> Option<u64> {
-        let stream = locked(&self.table).by_root.get(root).cloned()?;
+        let stream = locked(&self.table).current(root)?;
         Some(self.hint_ms(&stream))
     }
 
-    pub fn remember_variant(&self, variant: &str, root: &str) {
-        locked(&self.table).variants.insert(variant, root.to_string(), |_, _| false);
+    /// The last master of a root declares its variant playlists; those past the cap are served but not remembered.
+    pub fn declare_variants(&self, root: &str, variants: &[String]) {
+        let declared: Vec<String> = variants.iter().take(MAX_DECLARED_VARIANTS).cloned().collect();
+        let mut table = locked(&self.table);
+        for variant in &declared {
+            table.variants.insert(variant, root.to_string(), |_, _| false);
+        }
+        table.declared.insert(root, declared, |_, _| false);
     }
 
     #[cfg(test)]
@@ -173,11 +200,14 @@ impl Windows {
         let stream = {
             let mut table = locked(&self.table);
             let root = table.variants.get(playlist).cloned().unwrap_or_else(|| playlist.to_string());
-            let Some(stream) = table.by_root.get(&root).cloned() else { return false };
-            let Some(registered) = stream.registered.as_ref() else { return false };
+            let Some(streams) = table.by_root.get_mut(&root) else { return false };
+            let Some(at) = streams.iter().position(|stream| stream.playlist == playlist) else { return false };
+            let Some(registered) = streams[at].registered.as_ref() else { return false };
             if !Weak::ptr_eq(&registered.plan, &Arc::downgrade(stored)) || registered.headers != *headers {
                 return false;
             }
+            let stream = streams.remove(at);
+            streams.push(stream.clone());
             stream
         };
         stream.grown.store(0, Ordering::SeqCst);
@@ -187,7 +217,17 @@ impl Windows {
 
     #[cfg(test)]
     pub fn stream_id(&self, root: &str) -> Option<usize> {
-        locked(&self.table).by_root.get(root).map(|stream| Arc::as_ptr(stream) as usize)
+        locked(&self.table).current(root).map(|stream| Arc::as_ptr(&stream) as usize)
+    }
+
+    #[cfg(test)]
+    pub fn stream_count(&self, root: &str) -> usize {
+        locked(&self.table).by_root.get(root).map_or(0, Vec::len)
+    }
+
+    #[cfg(test)]
+    pub fn root_count(&self) -> usize {
+        locked(&self.table).by_root.len()
     }
 
     fn register(&self, playlist: &str, plan: &crate::hls::Playlist, registered: Option<Registered>) {
@@ -203,28 +243,30 @@ impl Windows {
             starts_ms.push(elapsed);
             elapsed += duration;
         }
-        let root = locked(&self.table).variants.get(playlist).cloned().unwrap_or_else(|| playlist.to_string());
-        let stream = Arc::new(Stream { root: root.clone(), registered, starts_ms, target_ms, grown: AtomicU32::new(0), nudge: Notify::new() });
-        {
+        let stream = {
             let mut table = locked(&self.table);
-            Self::forget(&mut table, &root);
+            let root = table.variants.get(playlist).cloned().unwrap_or_else(|| playlist.to_string());
+            let stream = Arc::new(Stream { root: root.clone(), playlist: playlist.to_string(), registered, starts_ms, target_ms, grown: AtomicU32::new(0), nudge: Notify::new() });
+            let declared = table.declared.get(&root).cloned().unwrap_or_default();
+            let (mut streams, dropped): (Vec<_>, Vec<_>) = table.by_root.remove(&root).unwrap_or_default()
+                .into_iter()
+                .partition(|old| old.playlist != playlist && declared.contains(&old.playlist));
+            table.drop_segments(&dropped);
             for (index, (url, _)) in segments.into_iter().enumerate() {
                 table.by_segment.insert(url, (stream.clone(), index));
             }
-            table.by_root.insert(root.clone(), stream.clone());
-            table.order.push_back(root.clone());
+            streams.push(stream.clone());
+            table.by_root.insert(root.clone(), streams);
+            table.order.retain(|queued| *queued != root);
+            table.order.push_back(root);
             while table.order.len() > MAX_STREAMS {
                 let Some(oldest) = table.order.pop_front() else { break };
-                Self::forget(&mut table, &oldest);
+                let streams = table.by_root.remove(&oldest).unwrap_or_default();
+                table.drop_segments(&streams);
             }
-        }
+            stream
+        };
         self.announce(&stream);
-    }
-
-    fn forget(table: &mut Table, root: &str) {
-        let Some(stream) = table.by_root.remove(root) else { return };
-        table.by_segment.retain(|_, (owner, _)| !Arc::ptr_eq(owner, &stream));
-        table.order.retain(|queued| queued != root);
     }
 
     fn announce(&self, stream: &Stream) {
@@ -243,13 +285,13 @@ impl Windows {
     }
 
     pub fn nudge(&self, root: &str) {
-        if let Some(stream) = locked(&self.table).by_root.get(root) {
+        for stream in locked(&self.table).by_root.get(root).into_iter().flatten() {
             stream.nudge.notify_waiters();
         }
     }
 
     pub fn grow(&self, root: &str) {
-        let Some(stream) = locked(&self.table).by_root.get(root).cloned() else { return };
+        let Some(stream) = locked(&self.table).current(root) else { return };
         if self.cap(&stream) as u32 >= MAX_CHUNKS_AHEAD || self.ahead(&stream) != self.cap(&stream) {
             return;
         }

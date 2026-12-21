@@ -584,6 +584,8 @@ async fn rebind(inner: &Arc<ProxyShared>, listener: &mut Option<inner::Listener>
 }
 
 #[cfg(test)]
+mod adaptive_tests;
+#[cfg(test)]
 mod bounds_tests;
 #[cfg(test)]
 mod buffer_tests;

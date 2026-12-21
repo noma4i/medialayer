@@ -191,7 +191,7 @@ async fn playlist_direct(inner: &ProxyShared, target: &str, headers: Upstream, h
 
 fn playlist_response(inner: &ProxyShared, target: &str, bytes: &[u8], headers: &Upstream, head_only: bool) -> Response<ProxyBody> {
     let source = String::from_utf8_lossy(bytes);
-    let plan = Playlist::parse(&source, target);
+    let plan = Playlist::parse_with(&source, target, inner.config.adaptive_bitrate);
     register_plan(inner, target, &plan, headers, head_only, None);
     let body = plan.body;
     let headers = vec![("content-type", PLAYLIST_TYPE.to_string()), ("content-length", body.len().to_string())];
@@ -201,12 +201,13 @@ fn playlist_response(inner: &ProxyShared, target: &str, bytes: &[u8], headers: &
 fn register_plan(inner: &ProxyShared, target: &str, plan: &Playlist, headers: &Upstream, head_only: bool, stored: Option<&Arc<StoredPlaylist>>) {
     inner.inherit_headers(&plan.references, headers);
     if !head_only {
-        match plan.variant.as_ref() {
-            Some(variant) => inner.windows.remember_variant(variant, target),
-            None => match stored {
+        if !plan.variants.is_empty() {
+            inner.windows.declare_variants(target, &plan.variants);
+        } else {
+            match stored {
                 Some(stored) => inner.windows.register_stored(target, stored, headers),
                 None => inner.windows.register_plan(target, plan),
-            },
+            }
         }
     }
 }

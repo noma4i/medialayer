@@ -8,7 +8,8 @@ use url::Url;
 pub struct Playlist {
     pub body: Bytes,
     pub references: Vec<String>,
-    pub variant: Option<String>,
+    /// Served variants of a master in order: at most 1 without adaptive bitrate.
+    pub variants: Vec<String>,
     pub chunks: Vec<Chunk>,
     pub durations: Vec<u64>,
     pub target_ms: u64,
@@ -19,10 +20,14 @@ pub struct Playlist {
 
 impl Playlist {
     pub fn parse(text: &str, base: &str) -> Self {
+        Self::parse_with(text, base, false)
+    }
+
+    pub fn parse_with(text: &str, base: &str, adaptive_bitrate: bool) -> Self {
         #[cfg(test)]
         { super::work::url(); super::work::pass(); }
         let base = Url::parse(base).ok();
-        let mut result = Self { body: Bytes::new(), references: Vec::new(), variant: None, chunks: Vec::new(), durations: Vec::new(), target_ms: 0, is_master: false, is_static: false, is_vod: false };
+        let mut result = Self { body: Bytes::new(), references: Vec::new(), variants: Vec::new(), chunks: Vec::new(), durations: Vec::new(), target_ms: 0, is_master: false, is_static: false, is_vod: false };
         let mut body = String::with_capacity(text.len());
         let mut first_line = true;
         let mut streams = 0;
@@ -42,7 +47,9 @@ impl Playlist {
             if is_uri {
                 let url = resolve(&base, trimmed);
                 if is_http(&url) { result.references.push(url.clone()); }
-                if variant_next && result.variant.is_none() { result.variant = Some(url.clone()); }
+                if variant_next && (result.variants.is_empty() || adaptive_bitrate) && !result.variants.contains(&url) {
+                    result.variants.push(url.clone());
+                }
                 if !dropping && !variant_next {
                     result.chunks.push(Chunk { segment: url.clone(), init: init.clone() });
                     match duration.take() {
@@ -74,7 +81,7 @@ impl Playlist {
             if trimmed.starts_with("#EXT-X-STREAM-INF") {
                 streams += 1;
                 result.is_master = true;
-                dropping = streams > 1;
+                dropping = streams > 1 && !adaptive_bitrate;
                 variant_next = true;
                 let groups = if dropping { &mut cut_groups } else { &mut kept_groups };
                 groups.extend(named_groups(trimmed));
@@ -116,7 +123,7 @@ impl Playlist {
     pub fn memory_bytes(&self) -> usize {
         std::mem::size_of::<Self>() + self.body.len()
             + self.references.capacity() * std::mem::size_of::<String>() + self.references.iter().map(String::capacity).sum::<usize>()
-            + self.variant.as_ref().map_or(0, String::capacity)
+            + self.variants.capacity() * std::mem::size_of::<String>() + self.variants.iter().map(String::capacity).sum::<usize>()
             + self.chunks.capacity() * std::mem::size_of::<Chunk>() + self.chunks.iter().map(|chunk| chunk.segment.capacity()).sum::<usize>()
             + self.map_bytes()
             + self.durations.capacity() * std::mem::size_of::<u64>()

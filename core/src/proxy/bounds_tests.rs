@@ -97,11 +97,11 @@ async fn inv_proxy_33_stored_plans_evict_the_oldest_plan_and_keep_the_rest() {
 #[tokio::test]
 async fn inv_proxy_33_variant_links_evict_the_oldest_link_and_keep_the_rest() {
     let proxy = proxy_with(MemoryStore::new()).await;
-    for number in 0..33 {
-        proxy.inner.windows.remember_variant(&format!("https://o.test/v{number}.m3u8"), &format!("https://o.test/root{number}.m3u8"));
+    for number in 0..257 {
+        proxy.inner.windows.declare_variants(&format!("https://o.test/root{number}.m3u8"), &[format!("https://o.test/v{number}.m3u8")]);
     }
 
-    assert_eq!(proxy.inner.windows.variant_count(), 32);
+    assert_eq!(proxy.inner.windows.variant_count(), 256);
     assert_eq!(proxy.inner.windows.variant_root("https://o.test/v0.m3u8"), None);
-    assert_eq!(proxy.inner.windows.variant_root("https://o.test/v32.m3u8").as_deref(), Some("https://o.test/root32.m3u8"));
+    assert_eq!(proxy.inner.windows.variant_root("https://o.test/v256.m3u8").as_deref(), Some("https://o.test/root256.m3u8"));
 }

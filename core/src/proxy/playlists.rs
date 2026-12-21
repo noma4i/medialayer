@@ -96,7 +96,7 @@ impl ProxyShared {
             Some(token) => self.config.key_rule.retoken_playlist(&stored_text, token),
             None => Cow::Borrowed(&*stored_text),
         };
-        let plan = Playlist::parse(&text, target);
+        let plan = Playlist::parse_with(&text, target, self.config.adaptive_bitrate);
         drop(text);
         drop(stored_text);
         drop(bytes);

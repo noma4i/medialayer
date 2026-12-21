@@ -11,18 +11,18 @@ fn inv_hls_05_detects_multivariant_manifest() {
 
 #[test]
 fn inv_hls_05_variants_keep_order() {
-    assert_eq!(Playlist::parse(MULTIVARIANT, "").variant, Some("low/index.m3u8".into()));
+    assert_eq!(Playlist::parse(MULTIVARIANT, "").variants, ["low/index.m3u8"]);
 }
 
 #[test]
 fn inv_hls_05_variants_skip_comments_after_stream_inf() {
     let manifest = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\n#comment\n#EXT-X-STREAM-INF:BANDWIDTH=2\nhigh.m3u8\n";
-    assert_eq!(Playlist::parse(manifest, "").variant, Some("high.m3u8".into()));
+    assert_eq!(Playlist::parse(manifest, "").variants, ["high.m3u8"]);
 }
 
 #[test]
 fn inv_hls_05_variants_handle_stream_inf_on_the_last_line() {
-    assert!(Playlist::parse("#EXT-X-STREAM-INF:BANDWIDTH=1", "").variant.is_none());
+    assert!(Playlist::parse("#EXT-X-STREAM-INF:BANDWIDTH=1", "").variants.is_empty());
 }
 
 fn segments(manifest: &str, max: usize) -> Vec<String> {

@@ -46,7 +46,7 @@ pub(super) async fn read_plan(loader: &dyn Loader, source: &Source, timeout: Dur
     let mut playlists = vec![playlist_url.clone()];
     let mut stored = playlist_plan(loader, source, &playlist_url, timeout).await?;
     if stored.plan.is_master {
-        let variant = stored.plan.variant.as_ref()
+        let variant = stored.plan.variants.first()
             .ok_or_else(|| Outcome::Failed("master playlist lists no variants".to_string()))?;
         playlist_url = variant.clone();
         playlists.push(playlist_url.clone());
