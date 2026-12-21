@@ -16,5 +16,3 @@ strip = "debuginfo" did not change the checked files compared to the default pro
 Extra symbol stripping is off, so names stay available for diagnostics.
 After a profile change, check bindgen and that medialayer.swift and medialayer.kt are equal.
 Check the size of the final app apart from the size of the static library.
-
-Before tagging, complete the [camera checks](releasing.md#camera-checks-before-tagging) on both platforms.

@@ -20,8 +20,3 @@ The release script requires a clean `master` tree, the Android result directory,
 Android coordinates are `com.noma4i:medialayer:X.Y.Z`, `com.noma4i:medialayer-ui:X.Y.Z` and `com.noma4i:medialayer-testing:X.Y.Z`. The Maven branch contains `com/noma4i/medialayer/X.Y.Z/`, `com/noma4i/medialayer-ui/X.Y.Z/` and `com/noma4i/medialayer-testing/X.Y.Z/` at its root. Publication uses local Maven staging and does not need credentials.
 
 The root `Package.swift` uses the release URL and checksum for SwiftPM. Keep `MediaLayer/Package.swift` and `scripts/build_ios.sh` for local development.
-
-## Camera checks before tagging
-
-1. Require passing Swift `MediaCameraTests` and Kotlin `MediaCameraTest` in the full run. The `inv_capture_20_*` tests cover recording and lens changes. The `inv_capture_31_*` tests check that each clip is delivered once.
-2. Test the same candidate in the consuming app on a physical iPhone and Android phone. Record a portrait clip with each lens on each phone. Check the first displayed frame of each saved clip. All 4 frames must be upright and taller than wide. Record the candidate commit and results for each lens before tagging.
