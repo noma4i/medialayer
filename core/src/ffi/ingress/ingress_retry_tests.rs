@@ -1,12 +1,14 @@
 use super::ingress_harness::config;
 use super::{Pause, PlaceInput};
-use crate::api::test_support::eventually;
+use crate::api::test_support::{eventually, eventually_async};
 use crate::api::{ImageRetryConfig, Kind, MediaError, MediaItem, MediaState, PlaybackState};
 use crate::ffi::{BodyReader, FetchRequest, FetchResponse, Fetcher, MediaLayer, MediaPlace, PlaybackListener, StateListener};
 use crate::prefetch::{CacheStrategy, Outcome};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::sync::Notify;
 
 const SHORT: ImageRetryConfig = ImageRetryConfig { delays_ms: [80; 4], gap_ms: 150 };
 
@@ -18,7 +20,33 @@ enum Network {
     Serving,
 }
 
-struct Web(Mutex<Network>);
+struct Web(Mutex<Network>, AtomicUsize, Barrier);
+
+/// Holds every `blocker` request until opened; such a request is not counted as an origin request of the test.
+#[derive(Default)]
+struct Barrier {
+    held: AtomicUsize,
+    open: AtomicBool,
+    opened: Notify,
+}
+
+impl Barrier {
+    async fn pass(&self) {
+        let opened = self.opened.notified();
+        tokio::pin!(opened);
+        opened.as_mut().enable();
+        self.held.fetch_add(1, Ordering::SeqCst);
+        crate::test_signal::fire();
+        if !self.open.load(Ordering::SeqCst) {
+            opened.await;
+        }
+    }
+
+    fn lift(&self) {
+        self.open.store(true, Ordering::SeqCst);
+        self.opened.notify_waiters();
+    }
+}
 
 struct Chunks(Mutex<Vec<Vec<u8>>>);
 
@@ -33,7 +61,12 @@ impl BodyReader for Chunks {
 
 #[async_trait::async_trait]
 impl Fetcher for Web {
-    async fn fetch(&self, _: FetchRequest) -> Result<FetchResponse, MediaError> {
+    async fn fetch(&self, request: FetchRequest) -> Result<FetchResponse, MediaError> {
+        if request.url.contains("blocker") {
+            self.2.pass().await;
+            return Ok(FetchResponse { status: 200, headers: HashMap::from([("Content-Type".to_string(), "image/jpeg".to_string())]), body: Arc::new(Chunks(Mutex::new(vec![b"image bytes".to_vec()]))) });
+        }
+        self.1.fetch_add(1, Ordering::SeqCst);
         let (status, chunks) = match *self.0.lock().unwrap() {
             Network::Offline => return Err(MediaError::Fetch { detail: "offline".to_string() }),
             Network::Status(status) => (status, Vec::new()),
@@ -88,7 +121,7 @@ fn visible() -> PlaceInput {
 impl Screen {
     fn new(network: Network, retry: ImageRetryConfig) -> Screen {
         let dir = tempfile::tempdir().unwrap();
-        let web = Arc::new(Web(Mutex::new(network)));
+        let web = Arc::new(Web(Mutex::new(network), AtomicUsize::new(0), Barrier::default()));
         let mut open = config(dir.path(), None, None);
         open.fetcher = web.clone();
         let layer = MediaLayer::build_retrying(open, Pause::new(), retry).unwrap();
@@ -362,6 +395,71 @@ fn inv_image_122_same_whole_held_image_that_failed_for_good_is_not_requested_aga
     let fresh = screen.place(item);
     screen.settle();
     assert_eq!((requested() - before, Screen::attempt(&fresh)), (1, 0), "a new identity after the last release");
+}
+
+#[test]
+fn inv_image_122_a_shown_whole_image_asks_the_origin_once_per_try() {
+    let screen = Screen::new(Network::Status(503), SHORT);
+    let counters = || screen.layer.controlled(|assembled| async move { (assembled.stage.prefetch_counters().failed, assembled.stage.prefetch_live_tasks()) });
+    let gets = || screen.web.1.load(Ordering::SeqCst);
+    let whole = |url: &str| screen.place(MediaItem { strategy: CacheStrategy::Whole, ..MediaItem::bare(url, Kind::Image) });
+    // The order of the trace: the whole load settles before the platform asks.
+    let settled = |failed: u64| screen.caller.block_on(eventually_async(|| async { counters().await.unwrap().0 == failed }));
+
+    let tile = whole("https://o.test/a.jpg");
+    for tried in 0..5 {
+        settled(tried + 1);
+        screen.load(&tile);
+        assert_eq!(gets() as u64, tried + 1, "one origin request per try");
+        if tried < 4 {
+            screen.attempt_is(&tile, tried + 1);
+        }
+    }
+    let live = screen.caller.block_on(counters()).unwrap().1;
+    assert_eq!((screen.due(), live, gets()), (None, 0, 5), "spent tries leave no timed repeat");
+
+    screen.layer.player_events().background();
+    screen.layer.player_events().foreground();
+    screen.attempt_is(&tile, 5);
+    settled(6);
+    assert_eq!(gets(), 6, "one foreground retry");
+    screen.network(Network::Serving);
+    screen.load(&tile);
+    screen.attempt_is(&tile, 6);
+    screen.load(&tile);
+    screen.state_is(&tile.states, MediaState::Ready);
+    assert_eq!(gets(), 7, "503 then 200");
+
+    screen.network(Network::Status(404));
+    let missing = whole("https://o.test/missing.jpg");
+    settled(7);
+    screen.load(&missing);
+    screen.state_is_failed(&missing);
+    assert_eq!((gets(), screen.due()), (8, None), "a fast 404 is not asked twice");
+}
+
+#[test]
+fn inv_image_122_queued_whole_demand_first() {
+    let screen = Screen::new(Network::Status(503), SLOW);
+    let limits = screen.caller.block_on(screen.layer.limits()).unwrap();
+    screen.caller.block_on(screen.layer.set_limits(crate::ffi::Limits { max_concurrent: 8, ..limits })).unwrap();
+    let whole = |name: &str| screen.place(MediaItem { strategy: CacheStrategy::Whole, ..MediaItem::bare(&format!("https://o.test/{name}.jpg"), Kind::Image) });
+    let live = || screen.layer.controlled(|assembled| async move { assembled.stage.prefetch_live_tasks() });
+    let gets = || screen.web.1.load(Ordering::SeqCst);
+    // Both whole image permits are taken before the poster is declared.
+    let _blockers = [whole("blocker-a"), whole("blocker-b")];
+    screen.caller.block_on(eventually(|| screen.web.2.held.load(Ordering::SeqCst) == 2));
+
+    let poster = whole("poster");
+    screen.settle();
+    assert_eq!(gets(), 0, "the poster waits in the whole queue");
+    screen.load(&poster);
+    screen.state_is_failed(&poster);
+    assert_eq!(gets(), 1, "the demand does not wait for the queue");
+
+    screen.web.2.lift();
+    screen.caller.block_on(eventually_async(|| async { live().await.unwrap() == 0 }));
+    assert_eq!((gets(), Screen::attempt(&poster)), (1, 0), "one origin request for this try");
 }
 
 #[test]

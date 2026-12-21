@@ -1,4 +1,4 @@
-use crate::proxy::{Priority, Proxy, ProxyError};
+use crate::proxy::{Attempt, Priority, Proxy, ProxyError};
 use async_trait::async_trait;
 use std::collections::HashMap;
 use tokio::sync::Notify;
@@ -22,6 +22,10 @@ pub trait Loader: Send + Sync {
     fn cache_key(&self, url: &str, headers: &HashMap<String, String>) -> String;
     // Notify progress only after writing bytes or completing a stored block.
     async fn load(&self, url: &str, headers: &HashMap<String, String>, priority: Priority, progress: &Notify) -> Result<u64, LoadError>;
+    /// `load` of a shown image: one `attempt` is one request, whoever of its loads came first.
+    async fn load_shown(&self, url: &str, headers: &HashMap<String, String>, priority: Priority, progress: &Notify, _attempt: &Attempt) -> Result<u64, LoadError> {
+        self.load(url, headers, priority, progress).await
+    }
     async fn load_first_block(
         &self,
         url: &str,
@@ -59,6 +63,11 @@ impl Loader for ProxyLoader {
 
     async fn load(&self, url: &str, headers: &HashMap<String, String>, priority: Priority, progress: &Notify) -> Result<u64, LoadError> {
         self.proxy.fetch_into_store(url, headers, priority, Some(progress)).await?;
+        Ok(self.proxy.stored_len(url, headers).await.unwrap_or(0))
+    }
+
+    async fn load_shown(&self, url: &str, headers: &HashMap<String, String>, priority: Priority, progress: &Notify, attempt: &Attempt) -> Result<u64, LoadError> {
+        self.proxy.fetch_shown_into_store(url, headers, priority, Some(progress), Some(attempt)).await?;
         Ok(self.proxy.stored_len(url, headers).await.unwrap_or(0))
     }
 

@@ -51,7 +51,8 @@ pub(super) async fn load_whole_source(shared: &Arc<Shared>, run: &Run) -> Ended 
     let gate = &shared.whole_gates[usize::from(run.source.kind == SourceKind::Image)];
     let _permit = gate.acquire(None, &run.distance, 0).await;
     mark_started(shared, &run.active);
-    let ended = load_whole(shared.loader.as_ref(), &run.source, run.tuning.timeout).await;
+    let shown = || shared.state().wholes.get(&run.key).filter(|held| held.is_shown_image()).and_then(|held| held.attempt.clone());
+    let ended = load_whole(shared.loader.as_ref(), &run.source, run.tuning.timeout, &shown).await;
     if ended.outcome == Outcome::Loaded {
         let mut state = shared.state();
         if !state.owns(&run.key, run.id) {
@@ -190,6 +191,9 @@ pub(super) fn settle(state: &mut PrefetchState, url: &str, id: u64, ended: &Ende
             state.set_whole_pending(url, false);
             if let Some(held) = state.wholes.get_mut(url) {
                 held.rejected = ended.rejected;
+                if let Some(attempt) = held.attempt.as_ref().filter(|_| held.is_shown_image()) {
+                    attempt.settle();
+                }
             }
             state.set_rejected(url, ended.rejected);
             for jobs in state.windows.values_mut() {

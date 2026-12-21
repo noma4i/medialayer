@@ -2,32 +2,47 @@ use super::load_source::{bounded, is_hls, read_plan, Ended};
 use super::loader::Loader;
 use super::settled::Outcome;
 use super::source::{Source, SourceKind};
-use crate::proxy::Priority;
+use crate::proxy::{Attempt, Priority};
 use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Notify;
 
 const RETRY_WAITS: [Duration; 2] = [Duration::from_millis(500), Duration::from_millis(1000)];
 
-async fn retried<T, Call: Future<Output = Result<T, Ended>>>(mut call: impl FnMut() -> Call) -> Result<T, Ended> {
+async fn retried<T, Call: Future<Output = Result<T, Ended>>>(call: impl FnMut() -> Call) -> Result<T, Ended> {
+    retried_unless(&|| false, call).await
+}
+
+async fn retried_unless<T, Call: Future<Output = Result<T, Ended>>>(single: &(dyn Fn() -> bool + Sync), mut call: impl FnMut() -> Call) -> Result<T, Ended> {
     let mut waits = RETRY_WAITS.into_iter();
     loop {
         let result = call().await;
-        if !matches!(result, Err(Ended { outcome: Outcome::Failed(_) | Outcome::TimedOut, rejected: false })) {
+        if !matches!(result, Err(Ended { outcome: Outcome::Failed(_) | Outcome::TimedOut, rejected: false })) || single() {
             return result;
         }
         match waits.next() {
-            Some(wait) => tokio::time::sleep(wait).await,
+            Some(wait) => {
+                tokio::time::sleep(wait).await;
+                if single() {
+                    return result;
+                }
+            }
             None => return result,
         }
     }
 }
 
-pub(super) async fn load_whole(loader: &dyn Loader, source: &Source, timeout: Duration) -> Ended {
+/// `shown` gives the try of an image a place shows now: its tries belong to the retry schedule of the places.
+pub(super) async fn load_whole(loader: &dyn Loader, source: &Source, timeout: Duration, shown: &(dyn Fn() -> Option<Arc<Attempt>> + Sync)) -> Ended {
     let loaded = match source.kind {
-        SourceKind::Image => retried(|| async {
+        SourceKind::Image => retried_unless(&|| shown().is_some(), || async {
             let progress = Notify::new();
-            bounded(timeout, &progress, loader.load(&source.url, &source.headers, Priority::ImagePrefetch, &progress)).await
+            let (url, headers) = (&source.url, &source.headers);
+            match shown() {
+                Some(attempt) => bounded(timeout, &progress, loader.load_shown(url, headers, Priority::ImagePrefetch, &progress, &attempt)).await,
+                None => bounded(timeout, &progress, loader.load(url, headers, Priority::ImagePrefetch, &progress)).await,
+            }
         }).await,
         SourceKind::Audio | SourceKind::Video if !is_hls(source) => {
             retried(|| async {

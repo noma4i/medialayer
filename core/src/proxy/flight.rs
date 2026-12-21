@@ -1,4 +1,5 @@
 use super::inner::{ParkedWriter, ProxyShared, Representation};
+use super::ProxyError;
 use super::route::{answered_length, content_range_total, strong_etag};
 use crate::hls::is_manifest_url;
 use super::slots::Priority;
@@ -188,6 +189,74 @@ impl Flight {
 
     fn publish_written(&self, written: u64) {
         self.progress.send_modify(|progress| progress.written = written);
+    }
+}
+
+/// What a try holds: the flight until its result is typed, then only a failure.
+enum Held {
+    Running(Arc<Flight>),
+    Failed { key: String, epoch: u64, error: ProxyError },
+}
+
+/// One try of a shown image: its place and its whole load take the answer of the same flight.
+pub struct Attempt {
+    held: Mutex<Option<Held>>,
+    settled: AtomicBool,
+}
+
+impl Attempt {
+    pub(crate) fn new() -> Attempt {
+        Attempt { held: Mutex::new(None), settled: AtomicBool::new(false) }
+    }
+
+    #[cfg(test)]
+    pub(super) fn retained_body(&self) -> usize {
+        match self.held.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
+            Some(Held::Running(flight)) => match &flight.progress.borrow().outcome {
+                FlightOutcome::Rejected(rejection) => rejection.body.len(),
+                _ => 0,
+            },
+            _ => 0,
+        }
+    }
+
+    /// The whole load of this try ended in a failure: a restart does not repeat it.
+    pub(crate) fn settle(&self) {
+        self.settled.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) fn is_settled(&self) -> bool {
+        self.settled.load(Ordering::SeqCst)
+    }
+
+    /// Answers a load of `key` with the failure of this try or with its flight, else with the one `start` gives.
+    /// A cancelled flight answers nothing, and a successful one is answered by the store.
+    pub(super) fn join(&self, key: &str, epoch: u64, priority: Priority, start: impl FnOnce() -> FlightSubscription) -> Result<FlightSubscription, ProxyError> {
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        match held.as_ref() {
+            Some(Held::Failed { key: failed, epoch: at, error }) if failed == key && *at == epoch => return Err(error.clone()),
+            Some(Held::Running(flight)) if flight.key == key && flight.epoch == epoch && !flight.is_retired()
+                && !matches!(flight.progress.borrow().outcome, FlightOutcome::Cancelled | FlightOutcome::Complete | FlightOutcome::StoredWhole) =>
+            {
+                if !priority.is_prefetch() {
+                    flight.promote();
+                }
+                return Ok(flight.subscribe());
+            }
+            _ => {}
+        }
+        let subscription = start();
+        *held = Some(Held::Running(subscription.flight.clone()));
+        Ok(subscription)
+    }
+
+    /// Lets the flight of a finished load go, keeping its failure. A newer flight of this try stays.
+    pub(super) fn conclude(&self, subscription: &FlightSubscription, failure: Option<&ProxyError>) {
+        let flight = &subscription.flight;
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        if matches!(held.as_ref(), Some(Held::Running(running)) if Arc::ptr_eq(running, flight)) {
+            *held = failure.map(|error| Held::Failed { key: flight.key.clone(), epoch: flight.epoch, error: error.clone() });
+        }
     }
 }
 

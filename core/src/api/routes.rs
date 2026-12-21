@@ -167,15 +167,15 @@ impl Routes {
     }
 
     pub async fn image_bytes(&self, url: &str, headers: &HashMap<String, String>, limit: u64) -> Result<crate::proxy::ImageFetchResult, MediaError> {
-        self.image_load(url, headers, limit).await.map_err(|(error, _)| error)
+        self.image_load(url, headers, limit, None).await.map_err(|(error, _)| error)
     }
 
     /// `image_bytes` with the class of a failure: true when the same request may succeed later. A local file never does.
-    pub(crate) async fn image_load(&self, url: &str, headers: &HashMap<String, String>, limit: u64) -> Result<crate::proxy::ImageFetchResult, (MediaError, bool)> {
+    pub(crate) async fn image_load(&self, url: &str, headers: &HashMap<String, String>, limit: u64, attempt: Option<&crate::proxy::Attempt>) -> Result<crate::proxy::ImageFetchResult, (MediaError, bool)> {
         if is_local_url(url) {
             return read_local_file(url, limit).await.map(|bytes| crate::proxy::ImageFetchResult { bytes, source: crate::proxy::ImageOrigin::Local }).map_err(|error| (error, false));
         }
-        self.proxy.fetch_bytes(url, headers, limit).await.map_err(|error| (MediaError::Fetch { detail: error.to_string() }, error.is_transient()))
+        self.proxy.fetch_shown_bytes(url, headers, limit, attempt).await.map_err(|error| (MediaError::Fetch { detail: error.to_string() }, error.is_transient()))
     }
 
     pub async fn reserve_decode(&self, bytes: u64) -> Result<crate::memory::Reservation, MediaError> {

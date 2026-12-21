@@ -24,6 +24,7 @@ pub(crate) mod test_client;
 
 pub use byte_store::{ByteStore, Meta, StoreReader, StoreWriter};
 pub use config::{Config, BLOCK_SIZE};
+pub use flight::Attempt;
 pub use route::block_key;
 pub use slots::Priority;
 pub(crate) use slots::closing_inline;
@@ -224,9 +225,13 @@ impl Proxy {
     }
 
     pub async fn fetch_bytes(&self, url: &str, headers: &HashMap<String, String>, limit: u64) -> Result<ImageFetchResult, ProxyError> {
+        self.fetch_shown_bytes(url, headers, limit, None).await
+    }
+
+    pub(crate) async fn fetch_shown_bytes(&self, url: &str, headers: &HashMap<String, String>, limit: u64, attempt: Option<&Attempt>) -> Result<ImageFetchResult, ProxyError> {
         let mut downloaded_again = false;
         let reason = loop {
-            let source = match self.fetch_into_store(url, headers, Priority::Image, None).await {
+            let source = match self.fetch_shown_into_store(url, headers, Priority::Image, None, attempt).await {
                 Ok(source) => source,
                 Err(ProxyError::StoreRefused) => return self.fetch_direct(url, headers, limit).await,
                 Err(error) => return Err(error),
@@ -440,6 +445,18 @@ impl Proxy {
         priority: Priority,
         progress: Option<&Notify>,
     ) -> Result<ImageOrigin, ProxyError> {
+        self.fetch_shown_into_store(url, headers, priority, progress, None).await
+    }
+
+    /// `fetch_into_store` that shares its flight with the other loads of one `attempt`.
+    pub(crate) async fn fetch_shown_into_store(
+        &self,
+        url: &str,
+        headers: &HashMap<String, String>,
+        priority: Priority,
+        progress: Option<&Notify>,
+        attempt: Option<&Attempt>,
+    ) -> Result<ImageOrigin, ProxyError> {
         let upstream = self.inner.upstream_headers(url, headers);
         let key = self.inner.key(url, &upstream);
         if crate::hls::is_manifest_url(url) && self.inner.store.contains(&key).await {
@@ -449,7 +466,7 @@ impl Proxy {
                 self.inner.forget_playlist(&key);
             }
         }
-        self.download_into_store(&key, progress, || self.inner.get_or_start(url, upstream.clone(), priority)).await
+        self.download_into_store(&key, progress, attempt.map(|attempt| (attempt, priority)), || self.inner.get_or_start(url, upstream.clone(), priority)).await
     }
 
     pub async fn fetch_block_into_store(
@@ -462,7 +479,7 @@ impl Proxy {
         let upstream = self.inner.upstream_headers(url, headers);
         let base = self.inner.key(url, &upstream);
         let key = route::block_key(&base, block_index);
-        self.download_into_store(&key, None, || self.inner.get_or_start_block(url, block_index, None, upstream.clone(), priority))
+        self.download_into_store(&key, None, None, || self.inner.get_or_start_block(url, block_index, None, upstream.clone(), priority))
             .await.map(|_| ())
     }
 
@@ -481,7 +498,7 @@ impl Proxy {
         let upstream = self.inner.upstream_headers(url, headers);
         let base = self.inner.key(url, &upstream);
         let first = route::block_key(&base, 0);
-        let started = self.download_into_store(&first, Some(progress), || self.inner.get_or_start_block(url, 0, None, upstream.clone(), priority)).await;
+        let started = self.download_into_store(&first, Some(progress), None, ||self.inner.get_or_start_block(url, 0, None, upstream.clone(), priority)).await;
         if let Err(error) = started {
             if !self.inner.ignores_range(&base) {
                 return Err(error);
@@ -494,7 +511,7 @@ impl Proxy {
         self.inner.store.keep(&first).await;
         for block in 1..total.div_ceil(self.inner.config.chunk_size) {
             let key = route::block_key(&base, block);
-            self.download_into_store(&key, Some(progress), || self.inner.get_or_start_block(url, block, Some(total), upstream.clone(), priority)).await?;
+            self.download_into_store(&key, Some(progress), None, ||self.inner.get_or_start_block(url, block, Some(total), upstream.clone(), priority)).await?;
             self.inner.store.keep(&key).await;
         }
         for block in 0..total.div_ceil(self.inner.config.chunk_size) {
@@ -525,6 +542,7 @@ impl Proxy {
         &self,
         key: &str,
         progress: Option<&Notify>,
+        attempt: Option<(&Attempt, Priority)>,
         start: impl Fn() -> flight::FlightSubscription,
     ) -> Result<ImageOrigin, ProxyError> {
         for _ in 0..FETCH_ATTEMPTS {
@@ -532,17 +550,25 @@ impl Proxy {
                 if let Some(progress) = progress { progress.notify_one(); }
                 return Ok(ImageOrigin::Cache);
             }
-            match start().wait_finished(progress).await.outcome {
-                FlightOutcome::Complete | FlightOutcome::StoredWhole => {
-                    if let Some(progress) = progress { progress.notify_one(); }
-                    return Ok(ImageOrigin::Network);
-                }
-                FlightOutcome::Rejected(rejection) => return Err(ProxyError::Status(rejection.status)),
-                FlightOutcome::Failed(message) => return Err(ProxyError::Fetch(message)),
-                FlightOutcome::Unstorable(_) => return Err(ProxyError::StoreRefused),
-                FlightOutcome::QueueFull => return Err(ProxyError::QueueFull),
-                FlightOutcome::Busy(_) => return Err(ProxyError::Busy),
-                FlightOutcome::Cancelled | FlightOutcome::Running => {}
+            let mut subscription = match attempt {
+                Some((attempt, priority)) => attempt.join(key, self.inner.epoch(), priority, &start)?,
+                None => start(),
+            };
+            let result = match subscription.wait_finished(progress).await.outcome {
+                FlightOutcome::Complete | FlightOutcome::StoredWhole => Some(Ok(ImageOrigin::Network)),
+                FlightOutcome::Rejected(rejection) => Some(Err(ProxyError::Status(rejection.status))),
+                FlightOutcome::Failed(message) => Some(Err(ProxyError::Fetch(message))),
+                FlightOutcome::Unstorable(_) => Some(Err(ProxyError::StoreRefused)),
+                FlightOutcome::QueueFull => Some(Err(ProxyError::QueueFull)),
+                FlightOutcome::Busy(_) => Some(Err(ProxyError::Busy)),
+                FlightOutcome::Cancelled | FlightOutcome::Running => None,
+            };
+            if let Some((attempt, _)) = attempt {
+                attempt.conclude(&subscription, result.as_ref().and_then(|result| result.as_ref().err()));
+            }
+            if let Some(result) = result {
+                if let Some(progress) = progress.filter(|_| result.is_ok()) { progress.notify_one(); }
+                return result;
             }
         }
         Err(ProxyError::Fetch("download cancelled".to_string()))

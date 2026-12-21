@@ -108,8 +108,9 @@ impl Book {
             Query::Capture(bytes) => self.running(reserve, slot, async move { Finished::Capture(assembled.routes.reserve_capture(bytes).await) }),
             Query::Image { url, headers } => {
                 let (outcomes, queue) = (self.outcomes.clone(), self.queue.clone());
+                let attempt = assembled.stage.whole_attempt(&url, &headers);
                 self.running(reserve, slot, async move {
-                    let result = assembled.routes.image_load(&url, &headers, crate::memory::InputLimits::default().response_bytes).await;
+                    let result = assembled.routes.image_load(&url, &headers, crate::memory::InputLimits::default().response_bytes, attempt.as_deref()).await;
                     match &result {
                         Ok(fetched) => {
                             let from_network = fetched.source == crate::proxy::ImageOrigin::Network;
@@ -441,6 +442,7 @@ impl Book {
         if self.keys.get(&key).is_some_and(|keyed| keyed.owners == 0) {
             self.keys.remove(&key);
             self.outcomes.forget(&key);
+            self.assembled.stage.renew_whole_attempt(&key, &place.item.headers);
             // The last owner of a shared url can be of another kind than the image that held it.
             self.feed_retry(&key, RetryEvent::Released);
             self.assembled.places.release_hold(&key);

@@ -1,6 +1,7 @@
 use super::gate::Gate;
 use super::ledger::{Counters, PrefetchLedger};
 use super::loader::Loader;
+use crate::proxy::Attempt;
 use super::settled::{Outcome, Settled};
 use super::source::Source;
 use super::strategy::CacheStrategy;
@@ -186,6 +187,22 @@ impl Prefetcher {
             state.set_whole_pending(&key, false);
         }
         state.ledger.forget_loaded(url);
+        for held in state.wholes.values_mut().filter(|held| url.is_none_or(|url| held.source.url == url)) {
+            held.renew_attempt();
+        }
+    }
+
+    /// The current try of an image a place has shown.
+    pub(crate) fn shown_attempt(&self, url: &str, headers: &HashMap<String, String>) -> Option<Arc<Attempt>> {
+        let key = self.shared.loader.cache_key(url, headers);
+        self.shared.state().wholes.get(&key)?.attempt.clone()
+    }
+
+    pub(crate) fn renew_attempt(&self, url: &str, headers: &HashMap<String, String>) {
+        let key = self.shared.loader.cache_key(url, headers);
+        if let Some(held) = self.shared.state().wholes.get_mut(&key) {
+            held.renew_attempt();
+        }
     }
 
     pub fn stop_all(&self) {
@@ -280,6 +297,9 @@ impl Prefetcher {
         held.shown = shown;
         if shown {
             held.owners.insert(WINDOW_OWNER);
+            if held.attempt.is_none() {
+                held.renew_attempt();
+            }
         }
         true
     }
@@ -313,7 +333,7 @@ impl Prefetcher {
             self.refuse_whole(state, key, source);
             return;
         }
-        let held = state.wholes.entry(key.clone()).or_insert_with(|| WholeHold { source: source.clone(), owners: HashSet::new(), pending: false, rejected: false, shown: false, traced: false });
+        let held = state.wholes.entry(key.clone()).or_insert_with(|| WholeHold { source: source.clone(), owners: HashSet::new(), pending: false, rejected: false, shown: false, traced: false, attempt: None });
         held.owners.insert(owner);
         held.shown |= shown;
         state.set_whole_pending(&key, true);
@@ -368,10 +388,13 @@ impl Prefetcher {
 
     fn start_whole(&self, state: &mut PrefetchState, key: String, source: Source, now: Duration, entering: bool) {
         if let Some(held) = state.wholes.get_mut(&key) {
-            if held.rejected && !entering {
+            if (held.rejected || held.attempt.as_ref().is_some_and(|attempt| attempt.is_settled())) && !entering {
                 return;
             }
             held.rejected = false;
+            if entering {
+                held.renew_attempt();
+            }
         }
         // A failed hold gave its place back: without a free one it waits for a later restart.
         if !state.has_whole_room(&key, false, self.shared.tuning().max_entries) {

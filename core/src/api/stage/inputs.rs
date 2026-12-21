@@ -60,6 +60,14 @@ impl Stage {
         self.inner.prefetcher.release_owner(owner);
     }
 
+    pub(crate) fn whole_attempt(&self, url: &str, headers: &HashMap<String, String>) -> Option<Arc<crate::proxy::Attempt>> {
+        self.inner.prefetcher.shown_attempt(url, headers)
+    }
+
+    pub(crate) fn renew_whole_attempt(&self, url: &str, headers: &HashMap<String, String>) {
+        self.inner.prefetcher.renew_attempt(url, headers);
+    }
+
     pub fn settled(&self) -> tokio::sync::broadcast::Receiver<crate::prefetch::Settled> {
         self.inner.prefetcher.settled()
     }
@@ -67,6 +75,11 @@ impl Stage {
     #[cfg(test)]
     pub(crate) fn prefetch_counters(&self) -> crate::prefetch::Counters {
         self.inner.prefetcher.counters()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn prefetch_live_tasks(&self) -> usize {
+        self.inner.prefetcher.live_tasks()
     }
 
     #[cfg(test)]

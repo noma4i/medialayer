@@ -3,8 +3,9 @@ use super::gate::Gate;
 use super::ledger::PrefetchLedger;
 use super::load_source::is_hls;
 use super::loader::Loader;
+use crate::proxy::Attempt;
 use super::settled::Settled;
-use super::source::Source;
+use super::source::{Source, SourceKind};
 use super::window::{PageWindow, PrefetchJob, PrefetchWindow};
 use crate::cache::Clock;
 use crate::limits::{LeadingChunks, Limits, MIB};
@@ -30,6 +31,18 @@ pub(super) struct WholeHold {
     /// A place shows the source: the entry limit does not refuse it.
     pub(super) shown: bool,
     pub(super) traced: bool,
+    /// The current try of an image a place has shown, shared with the load of that place.
+    pub(super) attempt: Option<Arc<Attempt>>,
+}
+
+impl WholeHold {
+    pub(super) fn is_shown_image(&self) -> bool {
+        self.shown && self.source.kind == SourceKind::Image
+    }
+
+    pub(super) fn renew_attempt(&mut self) {
+        self.attempt = self.is_shown_image().then(|| Arc::new(Attempt::new()));
+    }
 }
 
 pub(super) struct Job {

@@ -6,6 +6,7 @@
 
 - An opening option lets the player switch HLS quality; it is off by default.
 - A visible image that failed on a network error loads again by itself.
+- Rust `Loader.load_shown` and `proxy::Attempt` let loads of one image share requests.
 
 ### Changed
 
@@ -20,7 +21,7 @@
 - A visible image waits for a busy download lane while other downloads still progress.
 - HLS films with many audio tracks start without loading each track on Android.
 - A cancelled playback download keeps up to one block and can resume it.
-- A visible `whole` image makes one origin request per retry attempt.
+- A visible `whole` image asks once per retry after an HTTP failure.
 
 ## 3.75.0 - 2026-12-21
 
