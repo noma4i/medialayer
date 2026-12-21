@@ -26,6 +26,8 @@ mod leading_chunks_tests;
 #[cfg(test)]
 mod manifest_url_tests;
 #[cfg(test)]
+mod playlist_tests;
+#[cfg(test)]
 mod rewrite_tests;
 #[cfg(test)]
 mod startup_error_tests;

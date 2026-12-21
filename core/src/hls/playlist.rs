@@ -1,5 +1,7 @@
 use super::Chunk;
 use bytes::Bytes;
+use std::collections::HashSet;
+use std::ops::Range;
 use std::sync::Arc;
 use url::Url;
 
@@ -30,6 +32,9 @@ impl Playlist {
         let mut duration = None;
         let mut timing_valid = true;
         let mut has_segments = false;
+        let mut media = Vec::new();
+        let mut kept_groups = HashSet::new();
+        let mut cut_groups = HashSet::new();
         for line in text.split('\n') {
             let trimmed = line.trim();
             let is_uri = !trimmed.is_empty() && !trimmed.starts_with('#');
@@ -71,6 +76,8 @@ impl Playlist {
                 result.is_master = true;
                 dropping = streams > 1;
                 variant_next = true;
+                let groups = if dropping { &mut cut_groups } else { &mut kept_groups };
+                groups.extend(named_groups(trimmed));
             } else {
                 variant_next = false;
                 if let Some(value) = trimmed.strip_prefix("#EXT-X-TARGETDURATION:") {
@@ -87,11 +94,15 @@ impl Playlist {
                 if dropping && is_uri { dropping = false; continue; }
             }
             if !dropping {
+                let start = body.len();
                 if !first_line { body.push('\n'); }
                 first_line = false;
                 body.push_str(&resolved);
+                if let Some(group) = media_group(trimmed) { media.push((start..body.len(), group)); }
             }
         }
+        media.retain(|(_, group)| cut_groups.contains(group) && !kept_groups.contains(group));
+        if !media.is_empty() { body = without(&body, media.into_iter().map(|(range, _)| range)); }
         result.is_static = result.is_vod || (result.is_master && !has_segments);
         result.is_vod &= timing_valid && !result.chunks.is_empty() && result.chunks.len() == result.durations.len();
         if result.target_ms == 0 {
@@ -123,6 +134,55 @@ impl Playlist {
         }
         bytes
     }
+}
+
+fn named_groups(line: &str) -> impl Iterator<Item = (&str, &str)> {
+    attributes(line)
+        .filter(|(name, _)| matches!(*name, "AUDIO" | "VIDEO" | "SUBTITLES" | "CLOSED-CAPTIONS"))
+        .filter_map(|(name, value)| Some((name, unquote(value)?)))
+}
+
+fn media_group(line: &str) -> Option<(&str, &str)> {
+    if !line.starts_with("#EXT-X-MEDIA:") { return None; }
+    let mut kind = None;
+    let mut group = None;
+    for (name, value) in attributes(line) {
+        match name {
+            "TYPE" => kind = Some(value),
+            "GROUP-ID" => group = unquote(value),
+            _ => {}
+        }
+    }
+    kind.zip(group)
+}
+
+fn attributes(line: &str) -> impl Iterator<Item = (&str, &str)> {
+    let mut list = line.split_once(':').map_or("", |(_, list)| list);
+    std::iter::from_fn(move || {
+        let (name, rest) = list.split_once('=')?;
+        let end = match rest.strip_prefix('"') {
+            Some(quoted) => quoted.find('"').map_or(rest.len(), |quote| quote + 2),
+            None => rest.find(',').unwrap_or(rest.len()),
+        };
+        let (value, tail) = rest.split_at(end);
+        list = tail.split_once(',').map_or("", |(_, next)| next);
+        Some((name.trim(), value))
+    })
+}
+
+fn unquote(value: &str) -> Option<&str> {
+    value.strip_prefix('"')?.strip_suffix('"')
+}
+
+fn without(body: &str, ranges: impl Iterator<Item = Range<usize>>) -> String {
+    let mut result = String::with_capacity(body.len());
+    let mut from = 0;
+    for range in ranges {
+        result.push_str(&body[from..range.start]);
+        from = range.end;
+    }
+    result.push_str(&body[from..]);
+    result
 }
 
 fn resolve(base: &Option<Url>, value: &str) -> String {
