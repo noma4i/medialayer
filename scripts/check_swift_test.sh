@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # check_swift_test.sh [<simulator UDID> | <xcodebuild destination> [<extra xcodebuild argument>...]]: the Swift package tests on an iOS Simulator.
-# Without an argument the first booted iPhone simulator runs them, else the first available one. Extra arguments such as -only-testing:<target>/<suite> or -derivedDataPath <dir> go to xcodebuild.
+# Without an argument, or with an empty one, the simulator UDID in ML_SIMULATOR_UDID runs them. When the variable is unset, the first booted iPhone simulator runs them, else the first available one. Extra arguments such as -only-testing:<target>/<suite> or -derivedDataPath <dir> go to xcodebuild.
 # A simulator known by UDID is booted and gets its accessibility switched on first, because SwiftUI builds no accessibility tree while it is off.
 set -euo pipefail
 
@@ -10,10 +10,15 @@ destination="${1:-}"
 case "$destination" in
   *=*) ;;
   "")
-    devices="$(xcrun simctl list devices available iPhone)"
-    booted="$(grep -F '(Booted)' <<< "$devices" || true)"
-    udid="$(grep -oE "$uuid" <<< "$booted$devices" | sed -n 1p)"
-    [ -n "$udid" ] || { echo "check_swift_test: no iPhone simulator is available" >&2; exit 1; }
+    if [ -n "${ML_SIMULATOR_UDID+set}" ]; then
+      udid="$ML_SIMULATOR_UDID"
+      [[ $udid =~ ^$uuid$ ]] || { echo "check_swift_test: ML_SIMULATOR_UDID is not a simulator UDID: '$udid'" >&2; exit 1; }
+    else
+      devices="$(xcrun simctl list devices available iPhone)"
+      booted="$(grep -F '(Booted)' <<< "$devices" || true)"
+      udid="$(grep -oE "$uuid" <<< "$booted$devices" | sed -n 1p)"
+      [ -n "$udid" ] || { echo "check_swift_test: no iPhone simulator is available" >&2; exit 1; }
+    fi
     destination="platform=iOS Simulator,id=$udid"
     ;;
   *) destination="platform=iOS Simulator,id=$destination" ;;
