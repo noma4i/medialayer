@@ -163,6 +163,28 @@ private func plan(_ category: AVAudioSession.Category, _ mode: AVAudioSession.Mo
   SessionPlan(category: category, mode: mode, options: options)
 }
 
+extension GlobalMedia {
+  @Suite(.serialized, .timeLimit(.minutes(1)))
+  struct AudioLinkMuteTests {
+    @Test
+    func inv_audio_36_system_events_reach_the_core_and_its_actions_reach_the_session() async throws {
+      let rig = try AudioRig()
+      rig.link.audible(slot: 0, true)
+      await eventually("playback applied") { rig.session.log == ["apply AVAudioSessionCategoryPlayback AVAudioSessionModeMoviePlayback activate=true"] }
+
+      rig.session.send(.interruptionBegan)
+      await eventually("the core heard the interruption") { rig.availability.last == .otherApp }
+      rig.link.foreground(true)
+      await eventually("the foreground left it") { rig.availability.last == .available }
+
+      rig.session.send(.routeChanged(.oldDeviceUnavailable, hadPrivateOutput: true))
+      rig.link.audible(slot: 0, false)
+      await eventually("idle releases nothing more: the system already deactivated") { rig.availability.last == .available }
+      #expect(Media.muted == false, "a lost output never writes the user flag")
+    }
+  }
+}
+
 @Suite(.serialized, .timeLimit(.minutes(1)))
 struct AudioLinkTests {
   @Test
@@ -237,23 +259,6 @@ struct AudioLinkTests {
       #expect(hadPrivateOutput([port]) == private_, "\(port.rawValue)")
     }
     #expect(!hadPrivateOutput([]))
-  }
-
-  @Test
-  func inv_audio_36_system_events_reach_the_core_and_its_actions_reach_the_session() async throws {
-    let rig = try AudioRig()
-    rig.link.audible(slot: 0, true)
-    await eventually("playback applied") { rig.session.log == ["apply AVAudioSessionCategoryPlayback AVAudioSessionModeMoviePlayback activate=true"] }
-
-    rig.session.send(.interruptionBegan)
-    await eventually("the core heard the interruption") { rig.availability.last == .otherApp }
-    rig.link.foreground(true)
-    await eventually("the foreground left it") { rig.availability.last == .available }
-
-    rig.session.send(.routeChanged(.oldDeviceUnavailable, hadPrivateOutput: true))
-    rig.link.audible(slot: 0, false)
-    await eventually("idle releases nothing more: the system already deactivated") { rig.availability.last == .available }
-    #expect(Media.muted == false, "a lost output never writes the user flag")
   }
 
   @Test

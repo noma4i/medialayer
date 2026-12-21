@@ -282,23 +282,6 @@ extension PlatformInputTests {
     await eventually("failed") { if case .failed = audio.state { true } else { false } }
   }
 
-  @MainActor
-  @Test func aRefusedGlobalMuteThrowsAndLeavesTheFlagAndReportsTheFailure() {
-    let places = RecordingPlaces()
-    Media.current = places
-    defer { Media.current = nil }
-    let before = Media.muted
-    places.mutedAllError = MediaError.Closed
-
-    #expect(throws: MediaError.self) { try Media.setMuted(!before) }
-
-    #expect(Media.muted == before)
-    #expect(Media.failure != nil)
-    places.mutedAllError = nil
-    try? Media.setMuted(before)
-    #expect(Media.failure == nil)
-  }
-
   @Test func anImageRecorderDoesNotKeepItsCountersAlive() async {
     weak var weakCounters: ImageCounters?
     do {
@@ -310,6 +293,31 @@ extension PlatformInputTests {
     }
 
     await eventually("released") { weakCounters == nil }
+  }
+}
+
+extension GlobalMedia {
+  @Suite struct GlobalMuteTests {
+    @MainActor
+    @Test func aRefusedGlobalMuteThrowsAndLeavesTheFlagAndReportsTheFailure() throws {
+      let places = RecordingPlaces()
+      Media.current = places
+      defer {
+        Media.current = nil
+        Media.clearFailure()
+      }
+      let before = Media.muted
+      places.mutedAllError = MediaError.Closed
+
+      #expect(throws: MediaError.self) { try Media.setMuted(!before) }
+
+      #expect(Media.muted == before)
+      #expect(Media.failure != nil)
+      places.mutedAllError = nil
+      try #require(Media.current === places)
+      try Media.setMuted(before)
+      #expect(Media.failure == nil)
+    }
   }
 }
 
