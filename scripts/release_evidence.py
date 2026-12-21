@@ -76,6 +76,22 @@ def write(path, value):
     Path(path).write_text(json.dumps(value, sort_keys=True, indent=2) + "\n")
 
 
+def swift_schema(directory):
+    return [p.read_text() for p in sorted(directory.glob("*.json"))]
+
+
+def require_swift_modules(schema):
+    modules = {json.loads(item)["module"]["name"] for item in schema or []}
+    missing = {"MediaLayer", "MediaLayerBridge", "MediaLayerUI", "MediaLayerTesting"} - modules
+    if missing:
+        raise ValueError("Swift API schema is incomplete, missing " + ", ".join(sorted(missing)))
+
+
+def require_kotlin_schema(schema):
+    if len(schema) != 3:
+        raise ValueError("Kotlin API schema is incomplete")
+
+
 def main(args):
     action = args[0]
     if action == "tree":
@@ -120,15 +136,13 @@ def main(args):
         try:
             if lane == "mac":
                 schema_dir = Path((root / "target/api-schema/swift-path").read_text().strip())
-                schema = [p.read_text() for p in sorted(schema_dir.glob("*.json"))]
+                schema = swift_schema(schema_dir)
             else:
                 schema = [(root / path / "build/api/public.api").read_text() for path in ("kotlin", "kotlin/ui", "kotlin/testing")]
         except OSError:
             schema = previous.get("schema") if previous.get("lane") == lane else None
         if lane == "mac":
-            modules = {json.loads(item)["module"]["name"] for item in schema or []}
-            if not {"MediaLayer", "MediaLayerBridge", "MediaLayerUI", "MediaLayerTesting"}.issubset(modules):
-                raise ValueError("Swift API schema is incomplete")
+            require_swift_modules(schema)
         if not schema or any(not item.strip() for item in schema):
             raise ValueError("API schema is missing")
         write(output, {"lane": lane, "steps": records, "binding": binding(lane), "schema": schema})
@@ -139,8 +153,7 @@ def main(args):
             current = tree()
             check_steps(mac, "mac")
             check_steps(brick, "brick")
-            if len(brick["schema"]) != 3:
-                raise ValueError("Kotlin API schema is incomplete")
+            require_kotlin_schema(brick["schema"])
             failures = compare(mac["schema"], brick["schema"], root / "scripts/api-twins.txt")
             print("API comparison uses symbol, owner and arity; JVM erasure omits generic and nullable types.")
             if failures:
@@ -181,7 +194,8 @@ def main(args):
         raise ValueError("unknown evidence action")
 
 
-try:
-    main(sys.argv[1:])
-except (IndexError, KeyError, OSError, ValueError, zipfile.BadZipFile, subprocess.CalledProcessError) as error:
-    sys.exit(f"release evidence: {error}")
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except (IndexError, KeyError, OSError, ValueError, zipfile.BadZipFile, subprocess.CalledProcessError) as error:
+        sys.exit(f"release evidence: {error}")
