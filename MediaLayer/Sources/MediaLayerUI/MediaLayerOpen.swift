@@ -12,12 +12,13 @@ extension MediaLayer {
     directory: URL? = nil,
     audioFocus: MediaAudioFocus = .mix,
     imageMemoryBytes: Int = MediaImagePipeline.defaultMemoryLimit,
-    cacheKeyRewrites: [KeyRewrite] = []
+    cacheKeyRewrites: [KeyRewrite] = [],
+    adaptiveBitrate: Bool = false
   ) async throws -> MediaLayer {
     try await open(
       defaults: { SpecDefaults(defaults: defaultLimits(), pool: defaultPoolSettings(), namespaceHeaders: []) },
       fetcher: fetcher, settings: settings, directory: directory, audioFocus: audioFocus, imageMemoryBytes: imageMemoryBytes,
-      cacheKeyRewrites: cacheKeyRewrites
+      cacheKeyRewrites: cacheKeyRewrites, adaptiveBitrate: adaptiveBitrate
     )
   }
 
@@ -28,11 +29,12 @@ extension MediaLayer {
     directory: URL? = nil,
     audioFocus: MediaAudioFocus = .mix,
     imageMemoryBytes: Int = MediaImagePipeline.defaultMemoryLimit,
-    cacheKeyRewrites: [KeyRewrite] = []
+    cacheKeyRewrites: [KeyRewrite] = [],
+    adaptiveBitrate: Bool = false
   ) async throws -> MediaLayer {
     try await open(
       defaults: { try specDefaults(json: spec) }, fetcher: fetcher, settings: settings, directory: directory,
-      audioFocus: audioFocus, imageMemoryBytes: imageMemoryBytes, cacheKeyRewrites: cacheKeyRewrites
+      audioFocus: audioFocus, imageMemoryBytes: imageMemoryBytes, cacheKeyRewrites: cacheKeyRewrites, adaptiveBitrate: adaptiveBitrate
     )
   }
 
@@ -52,6 +54,7 @@ extension MediaLayer {
     audioFocus: MediaAudioFocus,
     imageMemoryBytes: Int,
     cacheKeyRewrites: [KeyRewrite] = [],
+    adaptiveBitrate: Bool = false,
     onSimulator: Bool = runsOnSimulator,
     ports: @escaping @Sendable (AudioFocus) -> AudioPorts = { .system(focus: $0) },
     build: @escaping @Sendable (OpenConfig) throws -> MediaLayer = { try MediaLayer.open(config: $0) }
@@ -62,7 +65,7 @@ extension MediaLayer {
     let audio = MediaAudioSession()
     let work = Task.detached(priority: .userInitiated) {
       let (config, factory) = try makeConfig(
-        defaults: try defaults(), fetcher: fetcher, settings: settings, directory: directory, silent: onSimulator, cacheKeyRewrites: cacheKeyRewrites, audio: audio, audioFocus: audioFocus, imageCache: imageCache, frameCache: frameCache
+        defaults: try defaults(), fetcher: fetcher, settings: settings, directory: directory, silent: onSimulator, cacheKeyRewrites: cacheKeyRewrites, adaptiveBitrate: adaptiveBitrate, audio: audio, audioFocus: audioFocus, imageCache: imageCache, frameCache: frameCache
       )
       let resources = config.memoryReleaser as? OpenedResources
       do {
@@ -109,6 +112,7 @@ extension MediaLayer {
     directory: URL?,
     silent: Bool,
     cacheKeyRewrites: [KeyRewrite] = [],
+    adaptiveBitrate: Bool = false,
     audio: MediaAudioSession? = nil,
     audioFocus: MediaAudioFocus = .mix,
     imageCache: ImageCache = ImageCache(costLimit: MediaImagePipeline.defaultMemoryLimit),
@@ -127,6 +131,7 @@ extension MediaLayer {
       pool: defaults.pool,
       namespaceHeaders: defaults.namespaceHeaders,
       cacheKeyRewrites: cacheKeyRewrites,
+      adaptiveBitrate: adaptiveBitrate,
       imageWindows: defaults.imageWindows,
       forwardHeaders: defaults.forwardHeaders,
       evictVideo: defaults.evictVideo,

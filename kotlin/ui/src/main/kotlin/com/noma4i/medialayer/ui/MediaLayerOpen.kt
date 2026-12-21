@@ -85,9 +85,10 @@ fun MediaLayer.Companion.open(
   audioFocus: MediaAudioFocus = MediaAudioFocus.Mix,
   imageMemoryBytes: Int? = null,
   videoOutputCounters: VideoOutputCounters? = null,
-  cacheKeyRewrites: List<KeyRewrite> = emptyList()
+  cacheKeyRewrites: List<KeyRewrite> = emptyList(),
+  adaptiveBitrate: Boolean = false
 ): Deferred<MediaLayer> =
-  openMediaLayer(context, fetcher, settings, callFactory, lifecycle = ProcessLifecycleOwner.get().lifecycle, audioFocus = audioFocus, imageMemoryBytes = imageMemoryBytes, videoOutputCounters = videoOutputCounters, cacheKeyRewrites = cacheKeyRewrites) { MediaLayer.open(it) }
+  openMediaLayer(context, fetcher, settings, callFactory, lifecycle = ProcessLifecycleOwner.get().lifecycle, audioFocus = audioFocus, imageMemoryBytes = imageMemoryBytes, videoOutputCounters = videoOutputCounters, cacheKeyRewrites = cacheKeyRewrites, adaptiveBitrate = adaptiveBitrate) { MediaLayer.open(it) }
 
 fun MediaLayer.Companion.open(
   context: Context,
@@ -98,9 +99,10 @@ fun MediaLayer.Companion.open(
   audioFocus: MediaAudioFocus = MediaAudioFocus.Mix,
   imageMemoryBytes: Int? = null,
   videoOutputCounters: VideoOutputCounters? = null,
-  cacheKeyRewrites: List<KeyRewrite> = emptyList()
+  cacheKeyRewrites: List<KeyRewrite> = emptyList(),
+  adaptiveBitrate: Boolean = false
 ): Deferred<MediaLayer> =
-  openMediaLayer(context, fetcher, settings, callFactory, defaults = { specDefaults(spec) }, lifecycle = ProcessLifecycleOwner.get().lifecycle, audioFocus = audioFocus, imageMemoryBytes = imageMemoryBytes, videoOutputCounters = videoOutputCounters, cacheKeyRewrites = cacheKeyRewrites) { MediaLayer.open(it) }
+  openMediaLayer(context, fetcher, settings, callFactory, defaults = { specDefaults(spec) }, lifecycle = ProcessLifecycleOwner.get().lifecycle, audioFocus = audioFocus, imageMemoryBytes = imageMemoryBytes, videoOutputCounters = videoOutputCounters, cacheKeyRewrites = cacheKeyRewrites, adaptiveBitrate = adaptiveBitrate) { MediaLayer.open(it) }
 
 internal fun isEmulator(hardware: String = Build.HARDWARE): Boolean = hardware in EMULATOR_HARDWARE
 
@@ -120,6 +122,7 @@ internal fun openMediaLayer(
   imageMemoryBytes: Int? = null,
   videoOutputCounters: VideoOutputCounters? = null,
   cacheKeyRewrites: List<KeyRewrite> = emptyList(),
+  adaptiveBitrate: Boolean = false,
   codecWarmup: CodecWarmup = CodecWarmup.process,
   audioPorts: AudioPorts? = null,
   volume: VolumePort? = null,
@@ -200,6 +203,7 @@ internal fun openMediaLayer(
       pool = resolved.pool,
       namespaceHeaders = resolved.namespaceHeaders,
       cacheKeyRewrites = cacheKeyRewrites,
+      adaptiveBitrate = adaptiveBitrate,
       imageWindows = resolved.imageWindows,
       forwardHeaders = resolved.forwardHeaders,
       evictVideo = resolved.evictVideo,
