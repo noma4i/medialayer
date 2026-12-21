@@ -2,7 +2,14 @@
 
 package com.noma4i.medialayer.ui
 
+import android.graphics.SurfaceTexture
+import android.media.MediaCodec
+import android.view.Surface
+import androidx.media3.common.Format
 import androidx.media3.common.PlaybackException
+import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
+import androidx.media3.exoplayer.mediacodec.MediaCodecRenderer
+import androidx.media3.exoplayer.video.MediaCodecVideoDecoderException
 import androidx.media3.common.Player
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
@@ -247,6 +254,53 @@ internal class ExoPlayerSlotPlaybackTest : ExoPlayerSlotRig() {
       events.failureDetails.toList()
     )
   }
+
+  @Test
+  fun inv_failures_12_a_decoder_failure_names_its_decoder_and_codec_error_first() {
+    val slot = factory().trackedSlot(0u)
+    slot.load("k", route); idle()
+    val listener = slot.loadEvents!!
+    val codec = codecException(errorCode = -1010, actionCode = 1)
+    MediaCodec.CodecException::class.java.getDeclaredField("mDiagnosticInfo").apply { isAccessible = true }.set(codec, "d".repeat(81))
+    val valid = Surface(SurfaceTexture(0))
+    val invalid = Surface(SurfaceTexture(0)).also { it.release() }
+
+    listOf(valid, invalid).forEach { surface ->
+      val cause = MediaCodecVideoDecoderException(codec, decoder, surface)
+      listener.onPlayerError(PlaybackException("x", cause, PlaybackException.ERROR_CODE_DECODING_FAILED))
+    }
+    valid.release()
+
+    assertEquals(
+      listOf("valid", "invalid").map {
+        "[ERROR_CODE_DECODING_FAILED#4003, CodecException, decoder=c2.test.avc, codec=-1010, transient=true, recoverable=false, surface=$it, info=${"d".repeat(80)}] x"
+      },
+      events.failureDetails.toList()
+    )
+  }
+
+  @Test
+  fun inv_failures_12_a_decoder_init_failure_names_its_decoder() {
+    val slot = factory().trackedSlot(0u)
+    slot.load("k", route); idle()
+    val format = Format.Builder().setSampleMimeType("video/avc").build()
+
+    listOf(IllegalArgumentException("surface released"), IllegalArgumentException()).forEach { reason ->
+      val cause = MediaCodecRenderer.DecoderInitializationException(format, reason, false, decoder)
+      slot.loadEvents!!.onPlayerError(PlaybackException("x", cause, PlaybackException.ERROR_CODE_DECODER_INIT_FAILED))
+    }
+
+    val fields = "ERROR_CODE_DECODER_INIT_FAILED#4001, IllegalArgumentException, decoder=c2.test.avc"
+    assertEquals(listOf("[$fields, cause=surface released] x", "[$fields] x"), events.failureDetails.toList())
+  }
+
+  private val decoder get() = MediaCodecInfo.newInstance("c2.test.avc", "video/avc", "video/avc", null, false, false, false, false, false)
+
+  private fun codecException(errorCode: Int, actionCode: Int): MediaCodec.CodecException =
+    MediaCodec.CodecException::class.java
+      .getDeclaredConstructor(Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, String::class.java)
+      .apply { isAccessible = true }
+      .newInstance(errorCode, actionCode, "codec failed")
 
   @Test
   fun aRealPlayerReachesReadyAndReportsItWithTheSlotNumber() {

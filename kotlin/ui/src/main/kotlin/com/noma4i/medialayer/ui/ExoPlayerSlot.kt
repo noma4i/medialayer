@@ -1,5 +1,6 @@
 package com.noma4i.medialayer.ui
 
+import android.media.MediaCodec
 import android.os.Handler
 import android.os.Looper
 import android.os.Trace
@@ -10,6 +11,9 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException
+import androidx.media3.exoplayer.mediacodec.MediaCodecRenderer
+import androidx.media3.exoplayer.video.MediaCodecVideoDecoderException
 import com.noma4i.medialayer.PlaybackRoute
 import com.noma4i.medialayer.PlayerSlot
 import com.noma4i.medialayer.SlotCall
@@ -335,9 +339,23 @@ class ExoPlayerSlot internal constructor(private val id: UInt, private val host:
   }
 
   private fun failureDetail(error: PlaybackException): String {
-    val labels = mutableListOf("${error.errorCodeName}#${error.errorCode}")
-    generateSequence(error.cause) { it.cause }.lastOrNull()?.let { labels.add(it.javaClass.simpleName) }
-    return "${error.message ?: error.errorCodeName} [${labels.joinToString(", ")}]"
+    val causes = generateSequence(error.cause) { it.cause }.toList()
+    val labels = listOfNotNull("${error.errorCodeName}#${error.errorCode}", causes.lastOrNull()?.javaClass?.simpleName)
+    val message = error.message ?: error.errorCodeName
+    val starting = causes.filterIsInstance<MediaCodecRenderer.DecoderInitializationException>().firstOrNull()
+    val decoding = causes.filterIsInstance<MediaCodecDecoderException>().firstOrNull()
+    val codec = causes.filterIsInstance<MediaCodec.CodecException>().firstOrNull()
+    if (starting == null && decoding == null && codec == null) return "$message [${labels.joinToString(", ")}]"
+    val fields = labels + listOfNotNull(
+      (starting?.codecInfo ?: decoding?.codecInfo)?.let { "decoder=${it.name}" },
+      codec?.let { "codec=${it.errorCode}" },
+      codec?.let { "transient=${it.isTransient}" },
+      codec?.let { "recoverable=${it.isRecoverable}" },
+      (decoding as? MediaCodecVideoDecoderException)?.let { "surface=${if (it.isSurfaceValid) "valid" else "invalid"}" },
+      codec?.diagnosticInfo?.let { "info=${it.take(80)}" },
+      causes.lastOrNull()?.takeIf { it !is MediaCodec.CodecException }?.message?.takeIf { it.isNotBlank() }?.let { "cause=${it.take(80)}" },
+    )
+    return "[${fields.joinToString(", ")}] $message"
   }
 
   private fun httpStatus(error: PlaybackException): Int =
