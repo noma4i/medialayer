@@ -531,6 +531,7 @@ pub fn assembly(dir: &Path, fetcher: Arc<MockFetcher>, factory: Arc<MockFactory>
         pool: PoolSettings::default(),
         namespace_headers: Vec::new(),
         cache_key_rewrites: Vec::new(),
+        adaptive_bitrate: false,
         image_windows: Vec::new(),
         forward_headers: None,
         eviction_overrides: Default::default(),

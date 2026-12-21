@@ -67,6 +67,7 @@ pub struct Assembly {
     pub pool: PoolSettings,
     pub namespace_headers: Vec<String>,
     pub cache_key_rewrites: Vec<crate::identity::Rewrite>,
+    pub adaptive_bitrate: bool,
     pub image_windows: Vec<(String, PageWindow)>,
     pub forward_headers: Option<Vec<String>>,
     pub eviction_overrides: HashMap<crate::cache::Kind, EvictionStrategy>,
@@ -182,7 +183,7 @@ impl PrefetchControl for Prefetcher {
 }
 
 pub async fn assemble(config: Assembly) -> Result<Parts, MediaError> {
-    let Assembly { failures, dir, fetcher, settings, factory, device, defaults, pool, namespace_headers, cache_key_rewrites, image_windows, forward_headers, eviction_overrides, silent, watchdog } = config;
+    let Assembly { failures, dir, fetcher, settings, factory, device, defaults, pool, namespace_headers, cache_key_rewrites, adaptive_bitrate, image_windows, forward_headers, eviction_overrides, silent, watchdog } = config;
     #[cfg(test)]
     if let Some(delay) = super::test_support::assembly_delay(&dir) {
         tokio::time::sleep(delay).await;
@@ -198,7 +199,7 @@ pub async fn assemble(config: Assembly) -> Result<Parts, MediaError> {
     let ledger = ledger_for(&limits, device);
     let cache = Cache::open_with(dir, limits, CacheOptions { change: change.clone(), overrides: eviction_overrides, failures: failures.clone(), ..CacheOptions::default() });
     let store: Arc<dyn ByteStore> = Arc::new(CacheStore::new(cache.clone(), Arc::new(classify_kind)));
-    let mut proxy_config = ProxyConfig { ledger: ledger.clone(), key_rule: KeyRule::new(namespace_headers, cache_key_rewrites), failures: failures.clone(), ..ProxyConfig::from_limits(&limits) };
+    let mut proxy_config = ProxyConfig { ledger: ledger.clone(), key_rule: KeyRule::new(namespace_headers, cache_key_rewrites), failures: failures.clone(), adaptive_bitrate, ..ProxyConfig::from_limits(&limits) };
     if let Some(headers) = forward_headers {
         proxy_config.policy.forwarded_headers = headers;
     }

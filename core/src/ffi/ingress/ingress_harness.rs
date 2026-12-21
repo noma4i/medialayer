@@ -52,6 +52,7 @@ pub(super) fn config(dir: &std::path::Path, slots: Option<Arc<dyn PlayerSlotFact
         pool: default_pool_settings(),
         namespace_headers: Vec::new(),
         cache_key_rewrites: Vec::new(),
+        adaptive_bitrate: false,
         image_windows: Vec::new(),
         forward_headers: None,
         evict_video: None,

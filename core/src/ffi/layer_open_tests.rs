@@ -312,6 +312,33 @@ fn inv_cache_38_open_refuses_an_invalid_rewrite_pattern_and_names_it() {
     assert!(matches!(&error, crate::api::MediaError::InvalidSpec { detail } if detail.contains("(unclosed")), "{error:?}");
 }
 
+struct Ladder;
+
+#[async_trait]
+impl Fetcher for Ladder {
+    async fn fetch(&self, _request: super::FetchRequest) -> Result<super::FetchResponse, crate::api::MediaError> {
+        let master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000\nhd.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nsd.m3u8\n";
+        let body = Arc::new(Served(Mutex::new(Some(master.as_bytes().to_vec()))));
+        Ok(super::FetchResponse { status: 200, headers: HashMap::new(), body })
+    }
+}
+
+#[test]
+fn inv_proxy_51_the_open_option_reaches_the_proxy() {
+    for (adaptive_bitrate, served) in [(false, 1), (true, 2)] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut open = config(dir.path(), Arc::new(Ladder), shared::<FakeSettings>(), None);
+        open.adaptive_bitrate = adaptive_bitrate;
+        let layer = MediaLayer::open(open).unwrap();
+        let caller = caller();
+
+        let route = caller.block_on(layer.read_route(MediaItem::bare_video("https://o.test/master.m3u8"))).unwrap();
+        let master = range_of(&caller, &route, "bytes=0-").text();
+
+        assert_eq!(master.matches("#EXT-X-STREAM-INF").count(), served, "{master}");
+    }
+}
+
 #[test]
 fn inv_ffi_02_reset_purge_drops_the_url_and_its_namespace_variants_but_not_a_neighbor() {
     const VIDEO: &str = "https://o.test/clip.mp4";

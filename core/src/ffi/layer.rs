@@ -49,6 +49,9 @@ pub struct OpenConfig {
     /// Rewrites applied in order to the url of a source to get its cache key. A playlist url is never rewritten. The origin still gets the real url.
     #[uniffi(default = [])]
     pub cache_key_rewrites: Vec<KeyRewrite>,
+    /// The player switches the HLS quality itself: a master is served with all its variants. Prefetch still warms the first one only.
+    #[uniffi(default = false)]
+    pub adaptive_bitrate: bool,
     #[uniffi(default = [])]
     pub image_windows: Vec<ImageWindow>,
     #[uniffi(default = None)]
@@ -294,6 +297,7 @@ impl MediaLayer {
             pool: config.pool.into(),
             namespace_headers: config.namespace_headers,
             cache_key_rewrites: rewrites,
+            adaptive_bitrate: config.adaptive_bitrate,
             image_windows: config.image_windows.iter().map(Into::into).collect(),
             forward_headers: config.forward_headers,
             eviction_overrides: [
