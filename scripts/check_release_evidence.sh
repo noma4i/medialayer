@@ -317,9 +317,9 @@ def identifiers(symbols):
     return {item["identifier"]["precise"] for item in symbols}
 
 bridge = graph("MediaLayerBridge", imported + witnesses("s:Record", "Record") + kept, ["s:Record", "s:Mixed"])
-if precise_of(bridge) != identifiers(kept):
+if precise_of(bridge) != identifiers(imported + kept):
     raise AssertionError(f"bridge filter kept {sorted(precise_of(bridge))}")
-print("ok Swift parity drops only C imports and protocol witnesses of the bridge module")
+print("ok Swift parity keeps C imports and drops only protocol witnesses of the bridge module")
 other = imported + witnesses("s:Record", "Record")
 if precise_of(graph("MediaLayer", other, ["s:Record"])) != identifiers(other):
     raise AssertionError("bridge filter reached another module")

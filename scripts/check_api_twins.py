@@ -44,26 +44,14 @@ def protocol_witness(symbol, owner, conformances):
 
 
 def public_symbols(graph):
-    """Drop what the bridge module imports from C or gets from Equatable and Hashable."""
+    """Drop what the bridge module gets from Equatable and Hashable."""
     symbols = graph["symbols"]
     if graph.get("module", {}).get("name") != "MediaLayerBridge":
         return symbols
     relationships = graph.get("relationships", [])
     owners = {item["source"]: item["target"] for item in relationships if item["kind"] == "memberOf"}
     conformances = {(item["source"], item["target"]) for item in relationships if item["kind"] == "conformsTo"}
-    c_structs = {tuple(symbol["pathComponents"]) for symbol in symbols if symbol["identifier"]["precise"].startswith("c:@S@") and symbol["kind"]["identifier"] == "swift.struct"}
-    result = []
-    for symbol in symbols:
-        precise = symbol["identifier"]["precise"]
-        # "c:@M@" and "c:@CM@" are Swift declarations exposed to Objective-C, not C imports.
-        if precise.startswith("c:") and not precise.startswith(("c:@M@", "c:@CM@")):
-            continue
-        if precise.startswith("s:So") and symbol["kind"]["identifier"] == "swift.init" and tuple(symbol["pathComponents"][:-1]) in c_structs:
-            continue
-        if protocol_witness(symbol, owners.get(precise), conformances):
-            continue
-        result.append(symbol)
-    return result
+    return [symbol for symbol in symbols if not protocol_witness(symbol, owners.get(symbol["identifier"]["precise"]), conformances)]
 
 
 def swift_symbols(graphs):

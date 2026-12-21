@@ -13,6 +13,25 @@ case "${1:-}" in
     for module in MediaLayerBridge MediaLayer MediaLayerUI MediaLayerTesting; do
       xcrun swift-symbolgraph-extract -module-name "$module" -target "$target" -sdk "$sdk" -I "$products" -F "$products" -minimum-access-level public -output-dir "$output"
     done
+    # A client of MediaLayer alone gets the public API and none of the C bindings.
+    scratch="$(mktemp -d "$root/target/api-schema/client.XXXXXX")"
+    trap 'rm -rf "$scratch"' EXIT
+    cat > "$scratch/client.swift" <<'CLIENT'
+import MediaLayer
+
+_ = version()
+_ = defaultLimits()
+
+#if CHECK_FFI
+_ = RustBuffer.self
+#endif
+CLIENT
+    typecheck() { xcrun swiftc -typecheck -target "$target" -sdk "$sdk" -I "$products" -F "$products" "$@" "$scratch/client.swift"; }
+    typecheck || { echo 'api_schema: a MediaLayer client does not typecheck' >&2; exit 1; }
+    if typecheck -DCHECK_FFI >/dev/null 2>&1; then
+      echo 'api_schema: RustBuffer is visible to a MediaLayer client' >&2
+      exit 1
+    fi
     printf '%s\n' "$output" > "$root/target/api-schema/swift-path"
     ;;
   kotlin)

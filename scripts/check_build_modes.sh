@@ -90,15 +90,24 @@ elif tool == "uniffi-bindgen":
     out = p(args[args.index("--out-dir") + 1])
     if args[args.index("--language") + 1] == "swift":
         write(out / "medialayer.swift", os.environ["BUILD_TEST_BINDING"])
-        for name in ["medialayerFFI.h", "medialayerFFI.modulemap"]: write(out / name)
+        write(out / "medialayerFFI.h")
+        write(out / "medialayerFFI.modulemap", 'module medialayerFFI {\\n  header "medialayerFFI.h"\\n  export *\\n}\\n')
     else: write(out / "com/noma4i/medialayer/medialayer.kt")
 elif tool == "xcrun":
     command = args[2:]
     if command == ["--show-sdk-path"]: print("/sdk/" + args[1])
     elif command[0] == "swiftc":
         if not p(command[-1]).is_file(): sys.exit(6)
-        for flag in ["-o", "-emit-module-path", "-emit-module-interface-path"]:
+        include = p(command[command.index("-I") + 1])
+        if not all((include / name).is_file() for name in ["module.modulemap", "medialayerFFI.h"]): sys.exit(3)
+        for flag in ["-o", "-emit-module-path"]:
             write(p(command[command.index(flag) + 1]))
+        # Like swiftc, the interfaces keep plain imports and omit internal ones.
+        imports = "".join(line for line in p(command[-1]).read_text().splitlines(True) if line.startswith("import "))
+        public = p(command[command.index("-emit-module-interface-path") + 1])
+        leak = "import medialayerFFI\\n" if "BUILD_TEST_LEAK" in os.environ else ""
+        write(public, imports)
+        write(public.with_suffix(".private.swiftinterface"), imports + leak)
     elif command[0] == "libtool":
         output = command.index("-o") + 1
         if not all(p(item).is_file() for item in command[output + 1:]): sys.exit(5)
@@ -115,7 +124,9 @@ elif tool == "xcodebuild":
             shutil.copytree(framework, output / framework.parent.name / framework.name, symlinks=True)
 '''
 
-binding = """import medialayerFFI
+binding = """#if canImport(medialayerFFI)
+import medialayerFFI
+#endif
 public enum MediaState: Equatable, Hashable {
 }
 public
@@ -124,6 +135,27 @@ indirect enum Split {
 public enum RecordingRefusal: Equatable, Hashable {
 }
 fileprivate enum Hidden {
+}
+extension FfiConverterRustBuffer {
+    public static func lift(_ buf: RustBuffer) throws -> SwiftType {
+    }
+}
+public struct FfiConverterTypeRecord: FfiConverterRustBuffer {
+}
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRecord_lift(_ buf: RustBuffer) throws -> Record {
+}
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRecord_lower(_ value: Record) -> RustBuffer {
+}
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHandle_lower(_ value: Handle) -> UInt64 {
 }
 """
 conformance = "extension RecordingRefusal: Error {}"
@@ -138,7 +170,11 @@ rejected = {
     "conformance": (binding + conformance + "\n", cargo_manifest, "already has the error conformance"),
     "refusal": (binding.replace("enum RecordingRefusal", "enum Other"), cargo_manifest, "no RecordingRefusal"),
     "state": (binding.replace("enum MediaState", "enum Other"), cargo_manifest, "MediaState is not frozen"),
-    "version": (binding, '[package]\nname = "medialayer"\n\n[dependencies]\nversion = "1.0.0"\n', "no package version"),
+    "import": (binding.replace("#if canImport(medialayerFFI)\n", ""), cargo_manifest, "found 0 FFI import blocks"),
+    "helpers": (binding.replace("public func FfiConverterTypeRecord_", "public func Other_"), cargo_manifest, "no RustBuffer helpers"),
+    "exposed": (binding + "public func leak(_ status: RustCallStatus) {\n}\n", cargo_manifest, "exposes a C type"),
+    "leak": (binding, cargo_manifest, "Swift interface imports medialayerFFI"),
+    "version": (binding,'[package]\nname = "medialayer"\n\n[dependencies]\nversion = "1.0.0"\n', "no package version"),
 }
 
 import json
@@ -172,6 +208,7 @@ if mode_name == "rejected":
                        BUILD_TEST_OS="Darwin", BUILD_TEST_LIB="target/debug/libmedialayer.dylib",
                        BUILD_TEST_BINDING=bad_binding)
             env.pop("CARGO_TARGET_DIR", None)
+            if name == "leak": env["BUILD_TEST_LEAK"] = "1"
             result = subprocess.run(["bash", str(work / "scripts/build_ios.sh")], cwd=work, env=env, capture_output=True, text=True)
             if result.returncode != 0 and message in result.stderr and not (work / "MediaLayer/MediaLayerFFI.xcframework").exists():
                 print(f"ok rejected bridge input {name}")
@@ -254,6 +291,14 @@ for platform, modes, host_os, target_dir, custom_library in cases:
                     copy = (bridge / "bridge/medialayer.swift").read_text()
                     assert copy.count("@frozen public") == 3 and "fileprivate enum Hidden" in copy, copy
                     assert copy.splitlines().count(conformance) == 1, copy
+                    assert copy.splitlines().count("internal import medialayerFFI") == 1 and "canImport" not in copy, copy
+                    for declaration in ["internal func FfiConverterTypeRecord_lift(", "internal func FfiConverterTypeRecord_lower(",
+                                        "public func FfiConverterTypeHandle_lower(", "    public static func lift(_ buf: RustBuffer)",
+                                        "public struct FfiConverterTypeRecord"]:
+                        assert declaration in copy, (declaration, copy)
+                    include = bridge / "bridge/include"
+                    assert sorted(path.name for path in include.iterdir()) == ["medialayerFFI.h", "module.modulemap"]
+                    assert (include / "module.modulemap").read_text() == (bridge / "swift/medialayerFFI.modulemap").read_text()
                     assert not (work / "MediaLayer/Sources").exists()
 
                     compiles = [call for call in xcrun if call[2] == "swiftc"]
@@ -262,8 +307,10 @@ for platform, modes, host_os, target_dir, custom_library in cases:
                         assert call[call.index("-target") + 1] == slices[target][1], call
                         assert call[call.index("-module-name") + 1] == "MediaLayerBridge", call
                         assert call[-1] == str(bridge / "bridge/medialayer.swift"), call
-                        for flag in ["-O", "-whole-module-optimization", "-enable-library-evolution", "-import-underlying-module"]:
+                        for flag in ["-O", "-whole-module-optimization", "-enable-library-evolution"]:
                             assert flag in call, (flag, call)
+                        assert "-import-underlying-module" not in call, call
+                        assert call[call.index("-I") + 1] == str(bridge / "bridge/include"), call
                         assert not {"-suppress-warnings", "-no-warnings", "-w"} & set(call), call
 
                     packaging = [call[2:] for call in calls if call[0] == "xcodebuild"]
@@ -280,8 +327,8 @@ for platform, modes, host_os, target_dir, custom_library in cases:
                         plist = framework / ("Resources/Info.plist" if mac else "Info.plist")
                         assert "<key>CFBundleShortVersionString</key><string>9.8.7</string>" in plist.read_text()
                         assert (framework / f"Modules/MediaLayerBridge.swiftmodule/{slices[target][2]}.swiftinterface").is_file()
-                        for name in ["MediaLayerBridge", "Headers/MediaLayerBridge.h", "Modules/module.modulemap"]:
-                            assert (framework / name).is_file(), name
+                        assert (framework / "MediaLayerBridge").is_file(), framework
+                        assert not (framework / "Headers").exists() and not list(framework.rglob("*.h")) and not list(framework.rglob("*.modulemap")), framework
                 else:
                     assert all(call[1] == str(work / "core") for call in calls if call[0] == "uniffi-bindgen" or call[0] == "cargo" and len(call) > 2 and call[2] == "ndk"), calls
                     core_builds = [call for call in builds if call[0] != "ndk" and "--bin" not in call]

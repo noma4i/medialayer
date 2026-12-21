@@ -13,15 +13,24 @@ output="$2"
 shift 2
 binding="$build/swift/medialayer.swift"
 header="$build/swift/medialayerFFI.h"
+modulemap="$build/swift/medialayerFFI.modulemap"
 [ -s "$binding" ] || fail "missing $binding"
 [ -s "$header" ] || fail "missing $header"
+[ -s "$modulemap" ] || fail "missing $modulemap"
 
 version="$(awk -F'"' '/^\[/ { package = ($0 == "[package]") } package && /^version[ \t]*=/ { print $2; exit }' "$root/core/Cargo.toml")"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "no package version in core/Cargo.toml"
 
-# The build copy gets @frozen public enums and the error conformance. Any unexpected shape stops the run.
+# The C module only exists while the bridge compiles. No framework carries it.
+include="$build/bridge/include"
+mkdir -p "$include"
+cp "$header" "$include/medialayerFFI.h"
+cp "$modulemap" "$include/module.modulemap"
+
+# The build copy gets @frozen public enums, an internal FFI import, internal RustBuffer helpers and the
+# error conformance. Any unexpected shape stops the run.
 source_copy="$build/bridge/medialayer.swift"
-mkdir -p "$build/bridge" "$build/module-cache"
+mkdir -p "$build/module-cache"
 python3 -I - "$binding" "$source_copy" <<'PY'
 import re
 import sys
@@ -48,8 +57,24 @@ require(count > 0 and count == expected, f"froze {count} enums, expected {expect
 require(re.search(r"^@frozen public enum MediaState\b", frozen, re.M), "MediaState is not frozen")
 require(frozen.replace("@frozen ", "") == text, "binding changed beyond @frozen")
 
+ffi_import = "#if canImport(medialayerFFI)\nimport medialayerFFI\n#endif\n"
+blocks = frozen.count(ffi_import)
+require(blocks == 1, f"found {blocks} FFI import blocks, expected 1")
+imported = frozen.replace(ffi_import, "internal import medialayerFFI\n")
+
+# UniFFI exports its RustBuffer lift and lower helpers for other crates. The bridge has no such crate.
+helper = re.compile(
+    r"^(#if swift\(>=5\.8\)\n@_documentation\(visibility: private\)\n#endif\n)public"
+    r"(?= func FfiConverter\w+_(?:lift\(_ buf: RustBuffer\) throws -> \w+|lower\(_ value: \w+\) -> RustBuffer) \{$)",
+    re.M,
+)
+internal, helpers = helper.subn(r"\1internal", imported)
+require(helpers > 0, "generated binding has no RustBuffer helpers")
+exposed = re.search(r"^(?:@\w+ )*(?:public|open)\b.*\b(?:RustBuffer|RustCallStatus|ForeignBytes)\b.*$", internal, re.M)
+require(not exposed, f"public declaration exposes a C type: {exposed and exposed.group()}")
+
 with open(output, "w", encoding="utf-8") as result:
-    result.write(f"{frozen}\n{conformance}\n")
+    result.write(f"{internal}\n{conformance}\n")
 PY
 
 write_info_plist() {
@@ -100,18 +125,11 @@ for pair in "$@"; do
     content="$framework/Versions/A"
     mkdir -p "$content/Resources"
     ln -s A "$framework/Versions/Current"
-    for entry in "$module" Headers Modules Resources; do
+    for entry in "$module" Modules Resources; do
       ln -s "Versions/Current/$entry" "$framework/$entry"
     done
   fi
-  mkdir -p "$content/Headers" "$content/Modules/$module.swiftmodule"
-  cp "$header" "$content/Headers/$module.h"
-  cat > "$content/Modules/module.modulemap" <<MODULEMAP
-framework module $module {
-  umbrella header "$module.h"
-  export *
-}
-MODULEMAP
+  mkdir -p "$content/Modules/$module.swiftmodule"
   if [ "$sdk" = macosx ]; then
     write_info_plist "$content/Resources/Info.plist" "$supported" "$minimum_key" "$minimum"
   else
@@ -122,12 +140,14 @@ MODULEMAP
   xcrun --sdk "$sdk" swiftc \
     -swift-version 5 -O -whole-module-optimization -parse-as-library \
     -module-name "$module" -target "$target" -sdk "$sdk_path" \
-    -enable-library-evolution -import-underlying-module -F "$parent" \
+    -enable-library-evolution -I "$include" \
     -module-cache-path "$build/module-cache" \
     -emit-module -emit-module-path "$work/$module.swiftmodule" \
     -emit-module-interface-path "$content/Modules/$module.swiftmodule/$interface.swiftinterface" \
     -emit-object -o "$work/$module.o" \
     "$source_copy"
+  ! grep -qE '^[^/]*\bimport[[:space:]]+medialayerFFI\b' "$content/Modules/$module.swiftmodule/"*.swiftinterface ||
+    fail "a $cargo_target Swift interface imports medialayerFFI"
   xcrun --sdk "$sdk" libtool -static -o "$content/$module" "$work/$module.o" "$library"
   frameworks+=(-framework "$framework")
 done
