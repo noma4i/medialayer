@@ -10,10 +10,12 @@ Gradle dependencies: `implementation("com.noma4i:medialayer:X.Y.Z")` and `implem
 
 | File | What | Where |
 | --- | --- | --- |
-| `MediaLayerFFI.xcframework.zip` | iOS device and simulator libraries | SwiftPM binary target |
-| `medialayer.swift` | Generated Swift bridge | Tagged source at `MediaLayer/Sources/MediaLayer/medialayer.swift` |
+| `MediaLayerFFI.xcframework.zip` | Binary `MediaLayerBridge` module: generated Swift binding and Rust libraries for iOS device, arm64 simulator and macOS arm64 | SwiftPM binary target |
+| `medialayer.swift` | Generated Swift binding, for information only | Release attachment, SwiftPM does not compile it |
 | `medialayer-android.zip` | Android libraries for four ABIs and generated Kotlin bindings | Unzip into `kotlin/` |
 | `medialayer-gen-macos-universal` | Generator for macOS arm64 and x86_64 | Run as `medialayer-gen` |
+
+Your Swift code keeps `import MediaLayer`, `import MediaLayerUI` and `import MediaLayerTesting`. The generated types moved to the `MediaLayerBridge` module, so rebuild every app and library that uses MediaLayer.
 
 ## Requirements
 
@@ -45,6 +47,8 @@ On macOS the Kotlin lane and every Gradle step stop at once with `gradle runs on
 | `bash scripts/build_kotlin.sh` | Linux debug library, Kotlin bindings and all 4 Android ABIs |
 
 iOS bindings come from a selected release static library. Android release bindings come from the `arm64-v8a` library.
+`build_ios.sh` writes the generated Swift binding to `target/ios-build/swift/medialayer.swift` and compiles it into the `MediaLayerBridge` module of `MediaLayer/MediaLayerFFI.xcframework`.
+Run it before you build the local Swift package. Do not copy the binding into `MediaLayer/Sources`.
 The separate `bindgen` package builds `uniffi-bindgen` without building a host MediaLayer library.
 Android `--release` removes previous `x86` and `x86_64` outputs from `jniLibs`.
 On Linux, install `cargo-ndk` and the Rust Android targets. Set `ANDROID_NDK_HOME` when the NDK is outside the SDK location detected by `cargo-ndk`.

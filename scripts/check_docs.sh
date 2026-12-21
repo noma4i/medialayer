@@ -50,8 +50,12 @@ def read_all(patterns):
                 parts.append(Path(path).read_text())
     return "\n".join(parts)
 
+stale_binding = "MediaLayer/Sources/MediaLayer/medialayer.swift"
+if (root / stale_binding).exists():
+    problems.append(f"{stale_binding}: stale source binding, remove it")
+
 platform = {
-    "swift": read_all(["MediaLayer/Sources/**/*.swift"]),
+    "swift": read_all(["MediaLayer/Sources/**/*.swift", "target/ios-build/swift/medialayer.swift"]),
     "kotlin": read_all(["kotlin/src/main/**/*.kt", "kotlin/ui/src/main/**/*.kt", "kotlin/testing/src/main/**/*.kt"]),
 }
 declaration = {
@@ -134,13 +138,14 @@ if not missing_bindings:
                 if spans and not any(re.search(r"\b%s\b" % re.escape(dotted), span) for span in spans):
                     problems.append(f"{name}: example uses {dotted_owner}.{dotted} but the {language} declaration has no such case")
 
+if missing_bindings:
+    print("docs check: no generated %s bindings (run scripts/build_ios.sh and scripts/build_kotlin.sh --host)" % " and ".join(missing_bindings), file=sys.stderr)
 if problems:
     print("docs check found", len(problems), "problem(s):")
     for problem in problems:
         print(" -", problem)
     sys.exit(1)
 if missing_bindings:
-    print("docs check: no generated %s bindings (run scripts/build_ios.sh and scripts/build_kotlin.sh --host)" % " and ".join(missing_bindings), file=sys.stderr)
     sys.exit(3)
 print("docs check: clean")
 PY

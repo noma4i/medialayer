@@ -14,10 +14,12 @@ Gradle dependencies: `implementation("com.noma4i:medialayer:X.Y.Z")` and `implem
 
 | File | What | Where |
 | --- | --- | --- |
-| `MediaLayerFFI.xcframework.zip` | iOS device and simulator libraries | SwiftPM binary target |
-| `medialayer.swift` | Generated Swift bridge | Tagged source at `MediaLayer/Sources/MediaLayer/medialayer.swift` |
+| `MediaLayerFFI.xcframework.zip` | Binary `MediaLayerBridge` module: generated Swift binding and Rust libraries for iOS device, arm64 simulator and macOS arm64 | SwiftPM binary target |
+| `medialayer.swift` | Generated Swift binding, for information only | Release attachment, SwiftPM does not compile it |
 | `medialayer-android.zip` | Android libraries for four ABIs and generated Kotlin bindings | Unzip into `kotlin/` |
 | `medialayer-gen-macos-universal` | Generator for macOS arm64 and x86_64 | Run as `medialayer-gen` |
+
+Your Swift code keeps `import MediaLayer`, `import MediaLayerUI` and `import MediaLayerTesting`. The generated types moved to the `MediaLayerBridge` module, so rebuild every app and library that uses MediaLayer.
 
 ## Highlights
 

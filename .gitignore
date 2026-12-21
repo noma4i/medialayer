@@ -4,7 +4,6 @@
 /target/
 .DS_Store
 MediaLayer/MediaLayerFFI.xcframework/
-MediaLayer/Sources/MediaLayer/medialayer.swift
 MediaLayer/.build/
 kotlin/src/main/jniLibs/
 kotlin/src/main/kotlin/com/noma4i/medialayer/medialayer.kt

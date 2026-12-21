@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Generated Swift types come from the binary `MediaLayerBridge` module, so rebuild apps.
+- The `medialayer.swift` release attachment is for information only.
+
 ## 3.76.0 - 2026-12-21
 
 ### Added

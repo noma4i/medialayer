@@ -14,5 +14,5 @@ Timings under background load do not prove a speedup.
 strip = "symbols" removes the UniFFI metadata from the iOS .a.
 strip = "debuginfo" did not change the checked files compared to the default profile without debug info.
 Extra symbol stripping is off, so names stay available for diagnostics.
-After a profile change, check bindgen and that medialayer.swift and medialayer.kt are equal.
+After a profile change, check bindgen. Compare the Swift binding `target/ios-build/swift/medialayer.swift` with the Swift output from before the change. Compare the Kotlin binding `medialayer.kt` with the Kotlin output from before the change.
 Check the size of the final app apart from the size of the static library.
