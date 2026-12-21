@@ -149,6 +149,15 @@ val media = MediaLayer.open(OpenConfig(
 - An invalid pattern fails `open` with `InvalidSpec` and names the pattern.
 - `MediaLayer.open` in `MediaLayerUI` and `kotlin/ui` takes the same list as the parameter `cacheKeyRewrites`. The default is an empty list: the key is the full URL.
 
+## Quality switching
+
+By default the player gets an HLS master playlist with its first variant only. With `adaptiveBitrate` on, it gets every variant and switches the quality itself. The option is off by default and applies to the whole library.
+
+- Swift: `try await MediaLayer.open(adaptiveBitrate: true)`
+- Kotlin: `MediaLayer.open(context, adaptiveBitrate = true)`
+
+Prefetch still warms the first variant only. A short looping clip can freeze when the player switches, so leave the option off for feeds.
+
 ## Where to go next
 
 - [Media files](media-files.md)

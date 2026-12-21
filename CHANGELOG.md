@@ -2,9 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- An opening option lets the player switch HLS quality; it is off by default.
+
 ### Fixed
 
 - A visible image waits for a busy download lane while other downloads still progress.
+- HLS films with many audio tracks start without loading each track on Android.
 
 ## 3.75.0 - 2026-12-21
 

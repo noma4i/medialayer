@@ -79,7 +79,7 @@ hold.release()
 | ------ | ---- |
 | Video and audio file | Every 1 MiB block in order. The first block gives the total length |
 | Image | One request for the whole file |
-| HLS | The playlist of the first variant (the library keeps one variant), then every segment and init segment of it |
+| HLS | The playlist of the first variant (one variant by default; with [quality switching](getting-started.md#quality-switching) the other variants load only when the player asks), then every segment and init segment of it |
 | `file://` | Nothing. A local file is never fetched |
 
 - **Dedup.** Loads use the disk key: URL plus the configured header namespace. Different namespaces load independently in whole and window requests. A repeated declaration of the same key shares pending work or skips completed work. Playback shares stored and pending blocks with the same key.
