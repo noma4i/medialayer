@@ -39,7 +39,7 @@ When the last heard player stops, MediaLayer ends the session and tells the othe
 | Another app takes the focus for good (Android) | Pauses, forgets the play wish, and asks for focus only on a new play |
 | A request is ducked (Android) | Plays at 20 percent volume until the focus returns |
 | The previous route had a private output and the new route has none | Pauses every playing place at any time. `Media.muted` does not change. A switch from A2DP to HFP is not a loss |
-| The media services reset (iOS) | Drops every player and plays nothing until a place declares play again |
+| The media services reset (iOS) | Drops every player. Each place that still wants to play gets a new player and plays without a new play. During an interruption or a recording the play wish is forgotten |
 
 MediaLayer changes the audio session only after the players it pauses have stopped: a call, a recording or a deactivation never starts while a player still sounds. Closing MediaLayer ends the wait.
 
@@ -51,7 +51,7 @@ Every pause and every forgotten play wish shows in the `PlaybackState` of the pl
 | An interruption or a temporary loss of focus | `interrupted` | Kept until the interruption ends: true with the permission to resume, false without it |
 | Another app takes the focus for good | `focusLost` | False |
 | A lost private output | `outputLost` | False |
-| A reset of the media services | `mediaReset` | False |
+| A reset of the media services | `mediaReset` while the players are rebuilt | Kept, the place plays again. False during an interruption or a recording |
 | A call | `inCall` | False |
 | A playback suspension | `suspended` | Kept, the place plays again when the suspension ends |
 
@@ -59,7 +59,7 @@ A `play()` during a call is refused: `refused` is `inCall`, `wish` stays false, 
 
 A refused or delayed request leaves that state on a system event or a new demand. A newly sounding place, a new recording, a new call, or a new volume reader is a new demand.
 
-Unexpected session, focus and speaker errors reach `Media.failures` with their system domain and code (see [Failures](failures.md)). iOS refusals `cannotInterruptOthers`, `insufficientPriority` and `cannotStartPlaying` are states, not failures. Android focus `FAILED` and `DELAYED` are also states. Closing MediaLayer is not a failure.
+Unexpected session, focus and speaker errors reach `Media.failures` with their system domain and code (see [Failures](failures.md)). iOS refusals `cannotInterruptOthers`, `insufficientPriority` and `cannotStartPlaying` are states, not failures. An iOS activation refused because the media server died (`mediaServicesFailed`) is a state too: the places pause as `interrupted`, keep the play wish and play again after the reset. Android focus `FAILED` and `DELAYED` are also states. Closing MediaLayer is not a failure.
 
 ## Record
 

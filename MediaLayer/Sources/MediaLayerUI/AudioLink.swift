@@ -337,9 +337,10 @@ final class AudioLink: @unchecked Sendable {
           stops.forEach { $0.waitForStop() }
           let result: AppliedResult
           do { try self.ports.session.apply(plan, activate: activate); self.sessionConfigured = true; self.sessionWant = want; result = .ok }
+          catch where isSessionGone(error) { MediaTrace.emit("audio", "apply session gone"); self.sessionConfigured = false; result = .servicesLost }
           catch { if !isExpectedSessionRefusal(error) { self.report(error, source: .session) }; result = .failed(code: Int64((error as NSError).code)) }
           self.send(.applied(generation: generation, result: result))
-          if case .failed = result {
+          if result != .ok {
             self.inbox.async { for id in self.calls.keys { self.process(.callSystemDeactivated(id: id)) } }
           }
         }

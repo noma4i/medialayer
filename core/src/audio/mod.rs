@@ -112,7 +112,7 @@ impl AudioOwner {
         self.system.handle_with_context(&event, &mut exit);
         let left_blocked = matches!(before, System::Interrupted | System::Transient | System::WaitForeground)
             && !matches!(self.system(), System::Interrupted | System::Transient | System::WaitForeground);
-        if let Some(resume) = exit.resume.or((left_blocked && !matches!(event, SystemEvent::Capture)).then_some(false)) {
+        if let Some(resume) = exit.resume.or((left_blocked && !matches!(event, SystemEvent::Capture | SystemEvent::MediaReset)).then_some(false)) {
             self.finish_interruption(resume, actions);
         }
         if exit.restore_volume {
@@ -405,8 +405,18 @@ impl AudioOwner {
                 if asking && matches!(result, AppliedResult::Ok) {
                     self.granted(&mut actions);
                 }
-                if asking && matches!(result, AppliedResult::Failed { .. }) && session::held(&self.session).is_none() && self.system() == System::Interrupted {
+                let lost = asking && matches!(result, AppliedResult::ServicesLost);
+                if (lost || asking && matches!(result, AppliedResult::Failed { .. }) && session::held(&self.session).is_none()) && self.system() == System::Interrupted {
                     self.revoke(RecordingRefusal::Interrupted, &mut actions);
+                } else if lost {
+                    // A dead media server is a state: the wish stays for the reset, the foreground or a new demand.
+                    self.interrupt_calls(&mut actions);
+                    self.system_event(SystemEvent::AppliedFailed, &mut actions);
+                    self.revoke(RecordingRefusal::Interrupted, &mut actions);
+                    if !self.audible.is_empty() { self.pause(PauseReason::Interrupted, &mut actions); }
+                    if matches!(self.paused, Some(Paused::Interrupted { resume: true })) {
+                        self.paused = Some(Paused::Interrupted { resume: false });
+                    }
                 } else if asking && matches!(result, AppliedResult::Failed { .. }) && session::held(&self.session).is_none() {
                     self.interrupt_calls(&mut actions);
                     self.system_event(SystemEvent::AppliedFailed, &mut actions);
@@ -466,14 +476,14 @@ impl AudioOwner {
                 }
             }
             I::MediaReset => {
+                // Read before the reset changes the state: an interruption or a recording ends the wish, anything else plays again.
+                let forget = self.system() == System::Interrupted || self.paused == Some(Paused::Capture) || !self.captures.is_empty();
                 self.interrupt_calls(&mut actions);
                 self.session_event(session::SessionEvent::Reset, &mut actions);
                 self.system_event(SystemEvent::MediaReset, &mut actions);
                 self.revoke(RecordingRefusal::Interrupted, &mut actions);
                 actions.push(AudioAction::PauseAll { reason: PauseReason::MediaReset });
-                if self.paused.is_some() || !self.audible.is_empty() {
-                    actions.push(AudioAction::ForgetPaused);
-                }
+                actions.push(if forget { AudioAction::ForgetPaused } else { AudioAction::ResumePaused });
                 self.paused = None;
                 self.paused_audible = false;
                 self.audible.clear();

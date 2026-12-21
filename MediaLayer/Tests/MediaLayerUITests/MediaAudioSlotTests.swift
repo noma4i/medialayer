@@ -222,6 +222,47 @@ extension GlobalMedia {
       await slot.unload()
     }
 
+    private func startPlaying(_ slot: AVQueuePlayerSlot) async {
+      await slot.load(key: "a", route: route())
+      await slot.play()
+    }
+
+    private func applies(_ port: FakeSessionPort) -> Int { port.log.filter { $0.hasPrefix("apply") }.count }
+
+    @Test
+    func inv_audio_121_a_disposed_native_player_never_silences_its_successor() async throws {
+      let rig = try TestAudioRig()
+      let port = rig.port
+      var old: AVQueuePlayerSlot? = await makeSlot(startMuted: false, session: rig.audio)
+      weak var released = old
+      await startPlaying(old!)
+      await eventually("the old player sounds") { applies(port) == 1 }
+      await old?.dispose()
+      await eventually("the disposed player is silent") { port.log.last == "deactivate" }
+      let successor = await makeSlot(startMuted: false, session: rig.audio)
+      await startPlaying(successor)
+      await eventually("the successor sounds") { applies(port) == 2 }
+      await drain()
+      let mark = port.log.count
+
+      old = nil
+
+      await eventually("the old player is released") { released == nil }
+      // The volume read passes the audio inbox and the session queue after the release: its sessions come first.
+      _ = await rig.audio.readVolume()
+      #expect(!port.log.dropFirst(mark).contains("deactivate"), "\(port.log)")
+      await successor.dispose()
+
+      let dropped = try TestAudioRig()
+      var undisposed: AVQueuePlayerSlot? = await makeSlot(startMuted: false, session: dropped.audio)
+      await startPlaying(undisposed!)
+      await eventually("the second player sounds") { applies(dropped.port) == 1 }
+
+      undisposed = nil
+
+      await eventually("a dropped player that was never disposed reports its silence") { dropped.port.log.last == "deactivate" }
+    }
+
     @Test
     func unloadingAnAudibleSlotReleasesTheFocus() async throws {
       let rig = try TestAudioRig()

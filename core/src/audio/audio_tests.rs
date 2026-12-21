@@ -490,13 +490,90 @@ fn inv_audio_26_a_busy_release_is_finished_by_the_next_event_without_a_timer() {
 }
 
 #[test]
-fn inv_audio_27_a_media_reset_drops_every_player_and_waits_for_a_new_intent() {
+fn inv_audio_27_a_media_reset_drops_every_player_and_in_an_interruption_waits_for_a_new_intent() {
     let mut world = World::playing();
     world.send(I::InterruptionBegan);
     assert_eq!(world.send(I::Audible { slot: 0, on: false }), vec![]);
     assert_eq!(world.send(I::MediaReset), vec![A::PauseAll { reason: PauseReason::MediaReset }, A::ForgetPaused, available(MicrophoneAvailability::Available)]);
     assert_eq!(world.settle(I::Audible { slot: 0, on: true }), vec![apply(PLAYBACK)]);
-    assert_eq!(World::playing().send(I::MediaReset), vec![A::PauseAll { reason: PauseReason::MediaReset }, A::ForgetPaused]);
+    assert_eq!(World::playing().send(I::MediaReset), vec![A::PauseAll { reason: PauseReason::MediaReset }, A::ResumePaused]);
+}
+
+fn refused_activations() -> [AppliedResult; 2] {
+    [AppliedResult::ServicesLost, AppliedResult::Failed { code: 1 }]
+}
+
+/// A playback activation is in flight when the media services reset.
+fn reset_during_an_activation() -> (World, u64) {
+    let mut world = World::new();
+    world.send(I::Audible { slot: 0, on: true });
+    let old = world.owner.inflight().expect("the slot asks for its session");
+    assert_eq!(world.send(I::MediaReset), vec![A::PauseAll { reason: PauseReason::MediaReset }, A::ResumePaused]);
+    (world, old)
+}
+
+#[test]
+fn inv_audio_121_a_late_answer_of_the_activation_before_the_reset_changes_nothing() {
+    let check = |world: &mut World, old: u64, result: AppliedResult, when: &str| {
+        let before = (world.owner.inflight(), world.owner.applied(), world.owner.system(), world.owner.paused());
+        assert_eq!(world.raw(I::Applied { generation: old, result }), vec![], "{when} {result:?}");
+        assert_eq!((world.owner.inflight(), world.owner.applied(), world.owner.system(), world.owner.paused()), before, "{when} {result:?}");
+    };
+    for result in refused_activations() {
+        let (mut world, old) = reset_during_an_activation();
+        check(&mut world, old, result, "before the new demand");
+        assert_eq!(world.send(I::Audible { slot: 0, on: true }), vec![apply(PLAYBACK)]);
+        let new = world.owner.inflight().unwrap();
+        check(&mut world, old, result, "while the new activation is in flight");
+        world.raw(I::Applied { generation: new, result: AppliedResult::Ok });
+        assert_eq!(world.owner.applied(), Some(PLAYBACK));
+        check(&mut world, old, result, "after the new activation");
+        assert_eq!(world.owner.system(), System::Free);
+    }
+}
+
+#[test]
+fn inv_audio_121_a_dead_media_server_ends_the_held_session_and_keeps_the_wish() {
+    let mut world = World::playing();
+    world.raw(I::Audible { slot: 1, on: true });
+    let generation = world.owner.inflight().expect("the second slot asks again over the held session");
+    let lost = world.send(I::Applied { generation, result: AppliedResult::ServicesLost });
+    assert_eq!(lost, vec![A::PauseAll { reason: PauseReason::Interrupted }, DEACTIVATE, available(MicrophoneAvailability::OtherApp)]);
+    assert_eq!((world.owner.applied(), world.owner.paused(), world.owner.system()), (None, Some(PauseReason::Interrupted), System::WaitForeground));
+}
+
+#[test]
+fn inv_audio_121_a_dead_media_server_keeps_a_wish_the_interruption_end_allowed_to_resume() {
+    let mut world = World::playing();
+    world.send(I::InterruptionBegan);
+    world.send(I::Audible { slot: 0, on: false });
+    world.send(I::InterruptionEnded { should_resume: true });
+    let generation = world.owner.inflight().expect("the resume asks for its session");
+    let lost = world.send(I::Applied { generation, result: AppliedResult::ServicesLost });
+    assert!(!lost.contains(&A::ForgetPaused) && !lost.contains(&A::ResumePaused), "{lost:?}");
+    assert_eq!(world.owner.paused(), Some(PauseReason::Interrupted));
+    assert_eq!(world.send(I::MediaReset), vec![A::PauseAll { reason: PauseReason::MediaReset }, A::ResumePaused, available(MicrophoneAvailability::Available)]);
+}
+
+#[test]
+fn inv_audio_121_a_reset_during_a_recording_forgets_and_an_own_call_or_a_muted_playback_do_not() {
+    let mut recording = World::new();
+    recording.raw(I::Capture { id: 1, kind: RecordingKind::Voice });
+    let generation = recording.owner.inflight().unwrap();
+    let lost = recording.send(I::Applied { generation, result: AppliedResult::ServicesLost });
+    assert_eq!(lost.first(), Some(&A::Refuse { id: 1, reason: RecordingRefusal::Interrupted }), "{lost:?}");
+
+    let mut recording = World::new();
+    recording.settle(I::Capture { id: 1, kind: RecordingKind::Voice });
+    let reset = recording.send(I::MediaReset);
+    assert!(reset.contains(&A::ForgetPaused) && !reset.contains(&A::ResumePaused), "{reset:?}");
+
+    let mut call = World::playing();
+    call.settle(I::CallStarted { id: 7, kind: CallKind::Unmanaged, speaker: false });
+    let reset = call.send(I::MediaReset);
+    assert!(reset.contains(&A::CallState { id: 7, state: CallState::Interrupted }) && reset.contains(&A::ResumePaused), "{reset:?}");
+
+    assert_eq!(World::new().send(I::MediaReset), vec![A::PauseAll { reason: PauseReason::MediaReset }, A::ResumePaused]);
 }
 
 #[test]
@@ -579,7 +656,7 @@ fn random_input(dice: &mut crate::seeded::Dice, next_id: &mut u64, started: &[u6
         23 => I::Silenced { id: dice.between(1, (*next_id).max(1)) },
         24 => I::Noisy,
         25 => I::Foreground { on: dice.percent(70) },
-        _ => I::Applied { generation: dice.below(40), result: [AppliedResult::Ok, AppliedResult::Busy, AppliedResult::Failed { code: 1 }][dice.index(3)] },
+        _ => I::Applied { generation: dice.below(40), result: [AppliedResult::Ok, AppliedResult::Busy, AppliedResult::Failed { code: 1 }, AppliedResult::ServicesLost][dice.index(4)] },
     }
 }
 
@@ -597,7 +674,7 @@ fn system_deactivates(input: &AudioInput) -> bool {
             | I::MediaReset
             | I::CallSystemDeactivated { .. }
             | I::FocusRequest { answer: FocusAnswer::Failed, .. }
-            | I::Applied { result: AppliedResult::Failed { .. }, .. }
+            | I::Applied { result: AppliedResult::Failed { .. } | AppliedResult::ServicesLost, .. }
     )
 }
 
@@ -668,7 +745,7 @@ fn inv_audio_12_any_sequence_keeps_one_recording_of_a_kind_one_hold_and_ends_rel
             if system_deactivates(&input) {
                 session_active = false;
             }
-            let refusal = answers_flight_now(&input, world.owner.inflight()) && matches!(input, I::FocusRequest { answer: FocusAnswer::Delayed | FocusAnswer::Failed, .. } | I::Applied { result: AppliedResult::Failed { .. }, .. });
+            let refusal = answers_flight_now(&input, world.owner.inflight()) && matches!(input, I::FocusRequest { answer: FocusAnswer::Delayed | FocusAnswer::Failed, .. } | I::Applied { result: AppliedResult::Failed { .. } | AppliedResult::ServicesLost, .. });
             let noisy = matches!(input, I::Noisy);
             let label = format!("{input:?}");
             let silent_pause = !world.owner.paused_audible();
@@ -700,7 +777,8 @@ fn inv_audio_12_any_sequence_keeps_one_recording_of_a_kind_one_hold_and_ends_rel
             assert!(!(refusal && actions.iter().any(|action| matches!(action, A::Apply { .. }))), "the answer to a refusal asked the system again: {label} {actions:?}");
             assert!(!(owner.inflight().is_none() && matches!(session::held(&owner.session), Some(SessionWant::Recording { .. })) && !owner.pending().is_empty()), "a capture waits although its recording session is held: {label} {:?}", owner.pending());
             assert!(owner.captures().is_empty() || gate, "playback may start during a recording: {label} {actions:?}");
-            assert!(!actions.contains(&A::ResumePaused) || silent_pause || (owner.inflight().is_none() && owner.applied().is_some()), "sounding players resume before their session is applied (a pause that covered no audible slot needs no session): {label} {actions:?}");
+            // A reset disposed every player: its resume builds new ones, which ask the session when they sound.
+            assert!(!actions.contains(&A::ResumePaused) || silent_pause || label == "MediaReset" || (owner.inflight().is_none() && owner.applied().is_some()), "sounding players resume before their session is applied (a pause that covered no audible slot needs no session): {label} {actions:?}");
             assert!(owner.system() == System::Ducked || multiplier == 1.0, "the ducked volume outlived the duck: {label} {:?}", owner.system());
             assert!(!(noisy && owner.paused() == Some(PauseReason::Interrupted)), "a pause saved before the output was lost can resume on another output: {actions:?}");
             let running: std::collections::BTreeSet<_> = admitted.iter().map(|id| format!("{:?}", kinds[id])).collect();

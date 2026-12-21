@@ -148,7 +148,8 @@ public final class AVQueuePlayerSlot: NSObject, PlayerSlot, @unchecked Sendable 
   }
 
   deinit {
-    audio?.setAudible(slot: id, false)
+    // A disposed slot sends nothing more: a later slot of the same number may sound. No other reference exists here, so the read is safe.
+    if !isDisposed { audio?.setAudible(slot: id, false) }
     let player = player
     let layer = layer
     let observations = observations + audibleObservations + traceObservations + [currentItemObservation].compactMap { $0 }
@@ -447,7 +448,7 @@ public final class AVQueuePlayerSlot: NSObject, PlayerSlot, @unchecked Sendable 
   private func observeAudibility() {
     let report: (AVPlayer) -> Void = { [weak self] player in
       self?.onMain { [weak self] in
-        guard let self else { return }
+        guard let self, !isDisposed else { return }
         refreshSample()
         audio?.setAudible(slot: id, !player.isMuted && player.timeControlStatus == .playing && player.currentItem != nil)
       }

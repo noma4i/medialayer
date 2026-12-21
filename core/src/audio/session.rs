@@ -61,6 +61,7 @@ impl Session {
             SessionEvent::Applied { generation, result: AppliedResult::Ok } if generation == g => Transition(State::held(w.clone())),
             SessionEvent::Focus { generation, answer: FocusAnswer::Granted } if generation == g => Transition(State::held(w.clone())),
             SessionEvent::Focus { generation, answer: FocusAnswer::Delayed } if generation == g => Transition(State::delayed(w.clone())),
+            SessionEvent::Applied { generation, result: AppliedResult::ServicesLost } if generation == g => Transition(State::refused(true)),
             SessionEvent::Applied { generation, result: AppliedResult::Failed { .. } } if generation == g && previous.is_some() => Transition(State::held(previous.clone().unwrap_or_else(|| w.clone()))),
             SessionEvent::Applied { generation, result: AppliedResult::Failed { .. } } if generation == g => Transition(State::refused(true)),
             SessionEvent::Focus { generation, answer: FocusAnswer::Failed } if generation == g => Transition(State::refused(false)),
@@ -98,7 +99,7 @@ impl Session {
     fn releasing(g: &mut u64, heard: &mut bool, own_mode: &mut bool, event: &SessionEvent, context: &mut SessionContext<'_>) -> Outcome<State> {
         match event {
             SessionEvent::Reconcile { want: Some(want), may_ask, fresh, .. } if *may_ask || *fresh => Transition(ask(want.clone(), context, false, None)),
-            SessionEvent::Applied { generation, result: AppliedResult::Ok | AppliedResult::Failed { .. } } if generation == g => Transition(State::idle()),
+            SessionEvent::Applied { generation, result: AppliedResult::Ok | AppliedResult::Failed { .. } | AppliedResult::ServicesLost } if generation == g => Transition(State::idle()),
             SessionEvent::Applied { generation, result: AppliedResult::Busy } if generation == g && *heard => Transition(release(context, *own_mode)),
             SessionEvent::Applied { generation, result: AppliedResult::Busy } if generation == g => Transition(State::lingering()),
             SessionEvent::Other => { *heard = true; Handled }

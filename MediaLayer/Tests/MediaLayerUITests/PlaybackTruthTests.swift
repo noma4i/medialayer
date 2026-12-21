@@ -87,6 +87,11 @@ private final class Screen {
     await eventually("the player plays") { player.state.playing }
   }
 
+  /// The core shows `playing` before the native player sounds. An audible edge after an interruption began would end it (INV-HEAL-05).
+  func awaitSound() async {
+    await eventually("the player sounds") { successfulApplies(app.session).count == 1 }
+  }
+
   func close() async {
     watch?.stop()
     window.isHidden = true
@@ -139,29 +144,96 @@ private final class ProbeSlots: PlayerSlotFactory, @unchecked Sendable {
   private let lock = NSLock()
   private var made = 0
   private var disposed = 0
-  private var plays = 0
+  private var plays: [Int] = []
+  private var marked = 0
+  private let sounds: Bool
+  private let markerUrl: String?
   var created: Int { lock.withLock { made } }
   var disposals: Int { lock.withLock { disposed } }
-  var playCommands: Int { lock.withLock { plays } }
+  var playCommands: Int { lock.withLock { plays.reduce(0, +) } }
+  /// Play commands of every native player, in creation order. The marker clip is not counted.
+  var playsByPlayer: [Int] { lock.withLock { plays } }
+  var markerPlays: Int { lock.withLock { marked } }
 
-  func create(slot: UInt32) async -> CreatedPlayer {
-    lock.withLock { made += 1 }
-    TestSignal.shared.fire()
-    return CreatedPlayer(player: Probe(owner: self))
+  /// `sounds`: a playing player reports audibility as a native one does. The marker clip stays silent.
+  init(sounds: Bool = false, markerUrl: String? = nil) {
+    self.sounds = sounds
+    self.markerUrl = markerUrl
   }
 
-  fileprivate func played() { lock.withLock { plays += 1 }; TestSignal.shared.fire() }
+  func create(slot: UInt32) async -> CreatedPlayer {
+    let index = lock.withLock { () -> Int in
+      made += 1
+      plays.append(0)
+      return plays.count - 1
+    }
+    TestSignal.shared.fire()
+    return CreatedPlayer(player: Probe(owner: self, index: index, slot: slot))
+  }
+
+  fileprivate func played(_ index: Int, marker: Bool) {
+    lock.withLock { if marker { marked += 1 } else { plays[index] += 1 } }
+    TestSignal.shared.fire()
+  }
+  fileprivate func audible(_ slot: UInt32, _ on: Bool) { if sounds { Media.audio?.setAudible(slot: slot, on) } }
+  fileprivate func isMarker(_ url: String) -> Bool { url == markerUrl }
   fileprivate func gone() { lock.withLock { disposed += 1 }; TestSignal.shared.fire() }
 
   private final class Probe: PlayerSlot, @unchecked Sendable {
     private weak var owner: ProbeSlots?
-    init(owner: ProbeSlots) { self.owner = owner }
-    func apply(command: SlotCall) async {
-      if case .play = command { owner?.played() }
+    private let index: Int
+    private let slot: UInt32
+    private var marker = false
+    init(owner: ProbeSlots, index: Int, slot: UInt32) {
+      self.owner = owner
+      self.index = index
+      self.slot = slot
     }
-    func dispose() async { owner?.gone() }
+    func apply(command: SlotCall) async {
+      switch command {
+      case let .load(_, route, _): marker = owner?.isMarker(route.url) ?? false
+      case .play:
+        owner?.played(index, marker: marker)
+        if !marker { owner?.audible(slot, true) }
+      case .pause, .unload: owner?.audible(slot, false)
+      default: break
+      }
+    }
+    func dispose() async {
+      owner?.audible(slot, false)
+      owner?.gone()
+    }
     func sample() -> SlotSample { SlotSample(positionMs: 0, durationMs: nil, isLooping: false, viewAttached: false, frameRendered: false) }
   }
+}
+
+private let playbackCategory = AVAudioSession.Category.playback.rawValue
+
+private var deadMediaServer: NSError { refusedApply(AVAudioSession.ErrorCode.mediaServicesFailed.rawValue) }
+
+private func successfulApplies(_ session: FakeSessionPort, after mark: Int = 0) -> [String] {
+  session.log.dropFirst(mark).filter { $0.hasPrefix("apply ") && !$0.hasPrefix("apply failed") && !$0.hasPrefix("apply held") }
+}
+
+private func shownState(_ playing: Bool, _ wish: Bool, _ reason: PauseReason? = nil) -> PlaybackState {
+  PlaybackState(playing: playing, wish: wish, reason: reason, refused: nil, attempt: 0)
+}
+
+/// Everything sent to the audio inbox and every session call made before this is done. It asks no session while a slot sounds.
+private func settleSoundingSession() async {
+  _ = await Media.audio?.readVolume()
+  _ = await Media.audio?.readVolume()
+}
+
+/// The reset is processed and a player declared after it plays: every command of the reset reached the core before.
+@MainActor
+private func settleReset(_ screen: Screen, _ slots: ProbeSlots) async throws -> MediaPlayer {
+  let inbox = Collected(screen.app.media.microphoneAvailability)
+  await eventually("the audio inbox passed the reset") { inbox.last != nil }
+  let marker = try await screen.app.media.playUrl(source: item(barrierClip))
+  try marker.play()
+  await eventually("the marker player plays") { slots.markerPlays == 1 }
+  return marker
 }
 
 extension GlobalMedia {
@@ -197,21 +269,29 @@ extension GlobalMedia {
 
     // P2
     @Test(arguments: [
-      (PauseSource.interruption, true, PauseReason.interrupted),
+      (PauseSource.interruption, true, PauseReason?.some(.interrupted)),
       (.call, false, .inCall),
       (.recording, true, .capture),
       (.outputLoss, false, .outputLost),
       (.suspension, true, .suspended),
-      (.reset, false, .mediaReset),
+      // A reset pauses for one step: the library plays the wanted player again itself (INV-AUDIO-121).
+      (.reset, true, nil),
     ])
-    func inv_api_50_every_pause_by_the_library_shows_paused_with_its_reason(source: PauseSource, keepsWish: Bool, reason: PauseReason) async throws {
-      let screen = try await Screen.open(mounts: false)
+    func inv_api_50_every_pause_by_the_library_shows_paused_with_its_reason(source: PauseSource, keepsWish: Bool, reason: PauseReason?) async throws {
+      let slots = source == .reset ? ProbeSlots() : nil
+      let screen = try await Screen.open(slots: slots, mounts: false)
       try await screen.playPlayer()
+      if source == .interruption { await screen.awaitSound() }
 
       let cause = try await takeSound(source, screen.app)
 
-      await eventually("\(source): the player shows paused") { !screen.player.state.playing }
-      #expect(screen.player.state == PlaybackState(playing: false, wish: keepsWish, reason: reason, refused: nil, attempt: 0), "\(source)")
+      let expected = shownState(source == .reset, keepsWish, reason)
+      if let slots {
+        await eventually("\(source): a new native player plays") { slots.playCommands == 2 && screen.player.state == expected }
+      } else {
+        await eventually("\(source): the player shows paused") { !screen.player.state.playing }
+      }
+      #expect(screen.player.state == expected, "\(source)")
       withExtendedLifetime(cause) {}
       await screen.close()
     }
@@ -221,6 +301,7 @@ extension GlobalMedia {
     func inv_api_51_a_resume_with_permission_shows_the_same_places_playing(source: PauseSource) async throws {
       let screen = try await Screen.open(mounts: false)
       try await screen.playPlayer()
+      if source == .interruption { await screen.awaitSound() }
       var cause = try await takeSound(source, screen.app)
       await eventually("\(source): paused") { !screen.player.state.playing }
 
@@ -321,7 +402,7 @@ extension GlobalMedia {
 
     // P8
     @Test
-    func inv_api_56_a_media_reset_disposes_the_native_players_and_a_new_play_builds_a_new_one() async throws {
+    func inv_api_56_a_media_reset_disposes_the_native_players_and_builds_new_ones_for_the_wanted_places() async throws {
       let slots = ProbeSlots()
       let screen = try await Screen.open(slots: slots, mounts: false)
       try screen.player.play()
@@ -331,10 +412,159 @@ extension GlobalMedia {
       screen.app.session.send(.mediaServicesReset)
 
       await eventually("every native player is disposed") { slots.disposals == built }
-      await eventually("the reset shows on the player") { screen.player.state == PlaybackState(playing: false, wish: false, reason: .mediaReset, refused: nil, attempt: 0) }
-      try screen.player.play()
-      await eventually("a new native player plays") { screen.player.state.playing && slots.playCommands == 2 }
+      await eventually("a new native player plays without a new Play") { screen.player.state == shownState(true, true) && slots.playCommands == 2 }
       #expect(slots.created > built)
+      await screen.close()
+    }
+
+    @Test
+    func inv_audio_121_a_play_refused_by_a_dead_media_server_plays_after_the_reset_without_a_new_play() async throws {
+      let slots = ProbeSlots(sounds: true)
+      let screen = try await Screen.open(slots: slots, mounts: false)
+      let failures = Collected(Media.failures)
+      screen.app.session.failApply(.playback, deadMediaServer)
+
+      try screen.player.play()
+
+      await eventually("refused") { screen.app.session.log.contains("apply failed \(playbackCategory)") }
+      await eventually("paused with the wish kept") { screen.player.state == shownState(false, true, .interrupted) }
+      #expect(screen.player.state == shownState(false, true, .interrupted))
+      let built = slots.created
+      let played = slots.playCommands
+
+      screen.app.session.failApply(.playback, nil)
+      screen.app.session.send(.mediaServicesReset)
+
+      await eventually("plays again") { screen.player.state == shownState(true, true) && slots.playCommands > played && successfulApplies(screen.app.session).count == 1 }
+      await settleSoundingSession()
+      #expect(screen.player.state == shownState(true, true))
+      #expect(slots.created > built && slots.playsByPlayer.dropFirst(built).reduce(0, +) == 1, "\(slots.playsByPlayer)")
+      #expect(successfulApplies(screen.app.session).count == 1, "\(screen.app.session.log)")
+      #expect(failures.values.isEmpty, "\(failures.values)")
+      await screen.close()
+    }
+
+    @Test(arguments: ["pause", "release"])
+    func inv_audio_121_a_place_that_left_before_the_reset_is_not_resumed(leave: String) async throws {
+      let slots = ProbeSlots(sounds: true, markerUrl: barrierClip)
+      let screen = try await Screen.open(slots: slots, mounts: false)
+      let failures = Collected(Media.failures)
+      screen.app.session.failApply(.playback, deadMediaServer)
+      try screen.player.play()
+      await eventually("refused") { screen.player.state == shownState(false, true, .interrupted) }
+
+      if leave == "pause" {
+        try screen.player.pause()
+        await eventually("no wish") { !screen.player.state.wish }
+      } else {
+        screen.player.release()
+        await eventually("released") { screen.states.finished }
+      }
+      let played = slots.playCommands
+      screen.app.session.failApply(.playback, nil)
+      let mark = screen.app.session.log.count
+      screen.app.session.send(.mediaServicesReset)
+
+      let marker = try await settleReset(screen, slots)
+      #expect(slots.playCommands == played, "\(leave): \(slots.playsByPlayer)")
+      #expect(successfulApplies(screen.app.session, after: mark).isEmpty, "\(leave): \(screen.app.session.log)")
+      #expect(failures.values.isEmpty, "\(failures.values)")
+      marker.release()
+      await screen.close()
+    }
+
+    @Test
+    func inv_audio_121_another_activation_error_is_still_a_failure() async throws {
+      let slots = ProbeSlots(sounds: true)
+      let screen = try await Screen.open(slots: slots, mounts: false)
+      let failures = Collected(Media.failures)
+      screen.app.session.failApply(.playback, refusedApply(9, domain: "session"))
+
+      try screen.player.play()
+
+      await eventually("the failure") { !failures.values.isEmpty }
+      await eventually("paused") { screen.player.state == shownState(false, true, .interrupted) }
+      #expect(failures.values.map { "\($0.source) \($0.domain) \($0.code)" } == ["session session 9"])
+      await screen.close()
+    }
+
+    @Test
+    func inv_audio_121_a_sounding_player_plays_again_by_itself_after_a_reset() async throws {
+      let slots = ProbeSlots(sounds: true)
+      let screen = try await Screen.open(slots: slots, mounts: false)
+      try screen.player.play()
+      await eventually("sounds") { screen.player.state.playing && successfulApplies(screen.app.session).count == 1 }
+      let built = slots.created
+
+      screen.app.session.send(.mediaServicesReset)
+
+      await eventually("sounds again") { slots.disposals == built && slots.playCommands == 2 && screen.player.state == shownState(true, true) && successfulApplies(screen.app.session).count == 2 }
+      await settleSoundingSession()
+      #expect(screen.player.state == shownState(true, true))
+      #expect(slots.playCommands == 2 && successfulApplies(screen.app.session).count == 2, "\(slots.playsByPlayer) \(screen.app.session.log)")
+      await screen.close()
+    }
+
+    @Test
+    func inv_audio_121_a_reset_during_an_interruption_resumes_nothing() async throws {
+      let slots = ProbeSlots(sounds: true, markerUrl: barrierClip)
+      let screen = try await Screen.open(slots: slots, mounts: false)
+      try screen.player.play()
+      await eventually("sounds") { screen.player.state.playing && successfulApplies(screen.app.session).count == 1 }
+      screen.app.session.send(.interruptionBegan)
+      await eventually("interrupted") { screen.player.state == shownState(false, true, .interrupted) }
+      let mark = screen.app.session.log.count
+
+      screen.app.session.send(.mediaServicesReset)
+
+      await eventually("the wish is forgotten") { screen.player.state == shownState(false, false, .mediaReset) }
+      let marker = try await settleReset(screen, slots)
+      #expect(screen.player.state == shownState(false, false, .mediaReset))
+      #expect(slots.playCommands == 1, "\(slots.playsByPlayer)")
+      #expect(successfulApplies(screen.app.session, after: mark).isEmpty, "\(screen.app.session.log)")
+      marker.release()
+      await screen.close()
+    }
+
+    @Test
+    func inv_audio_121_a_late_answer_of_the_old_activation_after_the_reset_changes_nothing() async throws {
+      let slots = ProbeSlots(sounds: true)
+      let screen = try await Screen.open(slots: slots, mounts: false)
+      let failures = Collected(Media.failures)
+      let release = screen.app.session.holdApply(.playback, then: deadMediaServer)
+      try screen.player.play()
+      await eventually("the activation started") { screen.app.session.log.contains("apply held \(playbackCategory)") }
+      let built = slots.created
+
+      screen.app.session.send(.mediaServicesReset)
+      await eventually("the old native player is disposed") { slots.disposals == built }
+      release.signal()
+
+      await eventually("plays again") { screen.player.state == shownState(true, true) && successfulApplies(screen.app.session).count == 1 }
+      await settleSoundingSession()
+      #expect(screen.player.state == shownState(true, true))
+      #expect(slots.playsByPlayer.prefix(built).reduce(0, +) == 1 && slots.playsByPlayer.dropFirst(built).reduce(0, +) == 1, "\(slots.playsByPlayer)")
+      #expect(screen.app.session.log.filter { $0 == "apply failed \(playbackCategory)" }.count == 1, "\(screen.app.session.log)")
+      #expect(successfulApplies(screen.app.session).count == 1, "\(screen.app.session.log)")
+      #expect(failures.values.isEmpty, "\(failures.values)")
+      await screen.close()
+    }
+
+    /// Native players: the disposed one reports its silence late or never, the new one keeps the session.
+    @Test
+    func inv_audio_121_the_new_native_player_keeps_the_session_after_a_reset() async throws {
+      let screen = try await Screen.open(mounts: false)
+      try screen.player.play()
+      await eventually("sounds") { screen.player.state.playing && successfulApplies(screen.app.session).count == 1 }
+
+      screen.app.session.send(.mediaServicesReset)
+
+      await eventually("sounds again") { screen.player.state == shownState(true, true) && successfulApplies(screen.app.session).count == 2 }
+      await settleSoundingSession()
+      let afterReset = screen.app.session.log
+      #expect(successfulApplies(screen.app.session).count == 2 && afterReset.last?.hasPrefix("apply ") == true, "\(afterReset)")
+      try screen.player.pause()
+      await eventually("the new player counted as audible: its pause releases the session") { screen.app.session.log.last == "deactivate" }
       await screen.close()
     }
 

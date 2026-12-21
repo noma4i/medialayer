@@ -36,7 +36,26 @@ final class FakeSessionPort: AudioSessionPort, @unchecked Sendable {
   private var applyFailures: [AVAudioSession.Category: Error] = [:]
   func failApply(_ category: AVAudioSession.Category, _ error: Error?) { lock.withLock { applyFailures[category] = error } }
 
+  private var heldApply: (category: AVAudioSession.Category, error: Error, release: DispatchSemaphore)?
+  /// The next apply of the category notes "apply held", waits for the returned semaphore and then throws the error.
+  func holdApply(_ category: AVAudioSession.Category, then error: Error) -> DispatchSemaphore {
+    let release = DispatchSemaphore(value: 0)
+    lock.withLock { heldApply = (category, error, release) }
+    return release
+  }
+
   func apply(_ plan: SessionPlan, activate: Bool) throws {
+    let held = lock.withLock { () -> (error: Error, release: DispatchSemaphore)? in
+      guard let gate = heldApply, gate.category == plan.category else { return nil }
+      heldApply = nil
+      return (gate.error, gate.release)
+    }
+    if let held {
+      note("apply held \(plan.category.rawValue)")
+      held.release.wait()
+      note("apply failed \(plan.category.rawValue)")
+      throw held.error
+    }
     if let failure = lock.withLock({ applyFailures[plan.category] }) {
       note("apply failed \(plan.category.rawValue)")
       throw failure

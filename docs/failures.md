@@ -49,7 +49,7 @@ A second stream, `Media.failures`, reports every unexpected error of the platfor
 | `code` | The system error code, 0 or -1 when the platform gives none |
 | `message` | The system text of the error |
 
-One error gives one event. A refusal that the library turns into a state is not a failure: iOS `cannotInterruptOthers`, `insufficientPriority` and `cannotStartPlaying`, Android focus `FAILED` and `DELAYED`, and closing MediaLayer. An iOS deactivation refused because the media server died (`mediaServicesFailed`) is a done deactivation, not a failure. A file that MediaLayer could not delete (a refused recording, a capture nobody took) is a `file` event. A flash or zoom command that the camera refused is a `camera` event, and `CameraState` keeps the old flash and zoom. `Media.failure` keeps the last error for a view that shows it.
+One error gives one event. A refusal that the library turns into a state is not a failure: iOS `cannotInterruptOthers`, `insufficientPriority` and `cannotStartPlaying`, Android focus `FAILED` and `DELAYED`, and closing MediaLayer. An iOS refusal because the media server died (`mediaServicesFailed`) is not a failure: a deactivation is done, and an activation waits for the reset of the media services. A file that MediaLayer could not delete (a refused recording, a capture nobody took) is a `file` event. A flash or zoom command that the camera refused is a `camera` event, and `CameraState` keeps the old flash and zoom. `Media.failure` keeps the last error for a view that shows it.
 
 ### Swift
 

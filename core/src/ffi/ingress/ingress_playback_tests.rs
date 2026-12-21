@@ -150,7 +150,8 @@ impl Pauser {
             Pauser::Interruption => state(false, true, Some(PauseReason::Interrupted), None),
             Pauser::OutputLoss => state(false, false, Some(PauseReason::OutputLost), None),
             Pauser::Suspension => state(false, true, Some(PauseReason::Suspended), None),
-            Pauser::Reset => state(false, false, Some(PauseReason::MediaReset), None),
+            // A reset outside an interruption and a recording plays the wanted place again itself (INV-AUDIO-121).
+            Pauser::Reset => playing_state(),
         }
     }
 }
@@ -205,6 +206,10 @@ fn inv_playback_02_every_pause_source_shows_paused_with_its_reason_for_audible_m
             match (&loaded, pauser) {
                 (Some(slot), Pauser::Reset) => rig.caller.block_on(eventually(|| slot.disposed.load(Ordering::SeqCst) == 1)),
                 (Some(slot), _) => rig.caller.block_on(eventually(|| rig.transport(slot) == Some(SlotCall::Pause))),
+                (None, Pauser::Reset) => {
+                    drop(held);
+                    rig.caller.block_on(eventually(|| rig.factory.slots.lock().unwrap().values().any(|slot| rig.plays(slot) > 0)));
+                }
                 (None, _) => {
                     drop(held);
                     let (_, slot) = rig.slot();
@@ -249,7 +254,7 @@ fn inv_heal_audio_model() {
     let mut generation = 0;
     for sequence in 0..500_u64 {
         for _ in 0..8 {
-            let event = match dice.below(19) {
+            let event = match dice.below(20) {
                 0 => AudioInput::InterruptionBegan,
                 1 => AudioInput::InterruptionEnded { should_resume: dice.percent(50) },
                 2 => AudioInput::Focus { change: FocusChange::Loss },
@@ -268,6 +273,7 @@ fn inv_heal_audio_model() {
                 15 => AudioInput::FocusRequest { generation, answer: crate::audio::FocusAnswer::Failed },
                 16 => AudioInput::Applied { generation, result: AppliedResult::Ok },
                 17 => AudioInput::Applied { generation, result: AppliedResult::Failed { code: 1 } },
+                18 => AudioInput::Applied { generation, result: AppliedResult::ServicesLost },
                 _ => AudioInput::Applied { generation, result: AppliedResult::Busy },
             };
             for action in rig.audio(event) {
@@ -406,7 +412,7 @@ fn inv_playback_07_a_play_url_player_is_paused_by_a_call_and_plays_on_an_explici
 }
 
 #[test]
-fn inv_playback_08_a_media_reset_disposes_the_native_player_and_a_new_play_builds_another() {
+fn inv_playback_08_a_media_reset_disposes_the_native_player_and_builds_another_for_the_wanted_place() {
     let rig = Rig::new();
     let watched = rig.watched(PlaceInput { playing: true, ..PlaceInput::default() });
     let (index, old) = rig.slot();
@@ -415,17 +421,44 @@ fn inv_playback_08_a_media_reset_disposes_the_native_player_and_a_new_play_build
 
     rig.audio(AudioInput::MediaReset);
 
-    rig.until(&watched.seen, &state(false, false, Some(PauseReason::MediaReset), None));
     rig.caller.block_on(eventually(|| old.disposed.load(Ordering::SeqCst) == 1));
-    watched.place.update(PlaceInput { playing: true, play_generation: 1, ..PlaceInput::default() }).unwrap();
     let fresh = || rig.factory.slots.lock().unwrap().values().find(|slot| !Arc::ptr_eq(slot, &old) && slot.loads() > 0 && rig.plays(slot) > 0).cloned();
     rig.caller.block_on(eventually(|| fresh().is_some()));
     let new = fresh().unwrap();
     rig.until(&watched.seen, &playing_state());
     rig.settled();
 
-    assert_eq!((new.loads(), rig.plays(&new)), (1, 1), "the new play loads and plays a new player once: {:?}", new.calls());
+    assert_eq!((new.loads(), rig.plays(&new)), (1, 1), "the reset loads and plays a new player once: {:?}", new.calls());
     assert_eq!(rig.plays(&old), 1, "the disposed player played again: {:?}", old.calls());
+}
+
+#[test]
+fn inv_audio_121_after_a_reset_only_the_place_that_still_wants_to_play_gets_a_player_at_its_position() {
+    let rig = Rig::new();
+    let leaving = rig.layer.open_place(MediaItem::bare_video("https://o.test/left.mp4")).unwrap();
+    leaving.update(PlaceInput { playing: true, play_generation: 1, ..PlaceInput::default() }).unwrap();
+    let watched = rig.watched(PlaceInput { playing: true, play_generation: 1, ..PlaceInput::default() });
+    let (index, old) = rig.slot();
+    rig.caller.block_on(eventually(|| rig.plays(&old) == 1));
+    old.sample.lock().unwrap().position_ms = 4200;
+    let actions = rig.audio(AudioInput::Audible { slot: u64::from(index), on: true });
+    let Some(generation) = actions.iter().find_map(|action| match action { AudioAction::Apply { generation, .. } => Some(*generation), _ => None }) else { panic!("the sound asks for its session: {actions:?}") };
+    rig.audio(AudioInput::Applied { generation, result: AppliedResult::ServicesLost });
+    rig.until(&watched.seen, &state(false, true, Some(PauseReason::Interrupted), None));
+    drop(leaving);
+    rig.settled();
+    let before: Vec<Arc<MockSlot>> = rig.factory.slots.lock().unwrap().values().cloned().collect();
+
+    rig.audio(AudioInput::MediaReset);
+
+    rig.until(&watched.seen, &playing_state());
+    let fresh = || rig.factory.slots.lock().unwrap().values().filter(|slot| !before.iter().any(|old| Arc::ptr_eq(old, slot))).cloned().collect::<Vec<_>>();
+    rig.caller.block_on(eventually(|| fresh().iter().any(|slot| rig.plays(slot) > 0)));
+    rig.settled();
+    let calls: Vec<SlotCall> = fresh().iter().flat_map(|slot| slot.calls()).collect();
+    assert!(calls.contains(&SlotCall::Seek { position_ms: 4200 }), "the position was lost: {calls:?}");
+    assert!(!calls.iter().any(|call| matches!(call, SlotCall::Load { route, .. } if route.url.contains("left.mp4"))), "the place that left got a player: {calls:?}");
+    assert_eq!(calls.iter().filter(|call| matches!(call, SlotCall::Play)).count(), 1, "{calls:?}");
 }
 
 #[test]
@@ -448,8 +481,7 @@ fn inv_playback_10_a_media_reset_rebuilds_the_player_with_the_declared_view_of_t
     rig.audio(AudioInput::Audible { slot: u64::from(index), on: true });
 
     rig.audio(AudioInput::MediaReset);
-    rig.until(&watched.seen, &state(false, false, Some(PauseReason::MediaReset), None));
-    watched.place.update(PlaceInput { playing: true, view_token: Some(5), play_generation: 1, ..PlaceInput::default() }).unwrap();
+    rig.until(&watched.seen, &playing_state());
     let fresh = || rig.factory.slots.lock().unwrap().values().find(|slot| !Arc::ptr_eq(slot, &old) && rig.plays(slot) > 0).cloned();
     rig.caller.block_on(eventually(|| fresh().is_some()));
 
@@ -748,6 +780,10 @@ fn inv_ingress_56_a_folded_audio_run_leaves_every_place_as_the_original_run() {
         let run: Vec<usize> = (0..1 + dice.index(24)).map(|_| dice.index(11)).collect();
         let folded = super::audio_compose::compose(run.iter().map(|code| audio_op(*code)).collect());
         assert!(folded.len() <= run.len(), "the fold grew the run {run:?} to {}", folded.len());
+        for tail in [AudioOp::ResumePaused, AudioOp::ForgetPaused] {
+            let reset = super::audio_compose::compose(vec![AudioOp::PauseAll(PauseReason::MediaReset), tail]);
+            assert!(reset.iter().any(|op| matches!(op, AudioOp::PauseAll(PauseReason::MediaReset))), "the fold lost the new players of a reset");
+        }
         let original = after_audio(&prefix, run.iter().map(|code| audio_op(*code)).collect());
         assert_eq!(after_audio(&prefix, folded), original, "prefix {prefix:?}, run {run:?}");
     }

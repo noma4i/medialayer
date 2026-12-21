@@ -76,6 +76,7 @@ struct SystemAudioSession: AudioSessionPort {
       do { try session.setActive(true) }
       catch {
         do { try session.setCategory(rest.category, mode: rest.mode, options: rest.options) }
+        catch where isSessionGone(error) {}
         catch { recordSessionFailure(error) }
         throw error
       }

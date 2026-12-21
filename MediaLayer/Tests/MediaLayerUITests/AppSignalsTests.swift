@@ -4,7 +4,7 @@ import MediaLayer
 import Testing
 @testable import MediaLayerUI
 
-private func refusedApply(_ code: Int, domain: String = NSOSStatusErrorDomain) -> NSError {
+func refusedApply(_ code: Int, domain: String = NSOSStatusErrorDomain) -> NSError {
   NSError(domain: domain, code: code, userInfo: [NSLocalizedDescriptionKey: "refused \(code)"])
 }
 

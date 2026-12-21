@@ -66,6 +66,8 @@ pub enum AppliedResult {
     Ok,
     Busy,
     Failed { code: i64 },
+    /// The system audio services are dead: no session exists and only their reset, the foreground or a new demand asks again.
+    ServicesLost,
 }
 #[derive(uniffi::Enum, Debug, Clone, PartialEq, Eq)]
 pub enum SessionWant {

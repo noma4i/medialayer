@@ -32,7 +32,7 @@ pub(super) fn step(global: &mut AudioGlobal, places: &mut [PlaceAudio], op: &Aud
             global.paused = true;
             global.pause_reason = Some(*reason);
             for place in places.iter_mut().filter(|place| place.playing) { place.reason = Some(*reason); }
-            effects.forget = matches!(reason, PauseReason::OutputLost | PauseReason::FocusLost | PauseReason::MediaReset);
+            effects.forget = matches!(reason, PauseReason::OutputLost | PauseReason::FocusLost);
             if effects.forget { global.paused = false; }
             effects.flush = true;
             effects.reset_players = *reason == PauseReason::MediaReset;
