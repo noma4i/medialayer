@@ -1,0 +1,103 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "group": "com.noma4i",
+    "module": "medialayer",
+    "version": "3.77.0",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "9.8.1"
+    }
+  },
+  "variants": [
+    {
+      "name": "releaseVariantReleaseApiPublication",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.libraryelements": "aar",
+        "org.gradle.usage": "java-api"
+      },
+      "dependencies": [
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.4.21"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "medialayer-3.77.0.aar",
+          "url": "medialayer-3.77.0.aar",
+          "size": 13083924,
+          "sha512": "5effcb09fb31676929b5804165f2da5914e24daf82875d888ab512b0e093fee8603851191750082763130bc5d9a91427d8258e4200fa99dc926b36d9ca69dcee",
+          "sha256": "1e391aef7ef3e6c224d40cf0827dce78f4be292ba79fb614dabee66e366c1fe1",
+          "sha1": "55bff4c12ef46f6f2798749419653d127bbad22c",
+          "md5": "8d413ee4d242ffd387aaaf32fd7f2e5b"
+        }
+      ]
+    },
+    {
+      "name": "releaseVariantReleaseRuntimePublication",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.libraryelements": "aar",
+        "org.gradle.usage": "java-runtime"
+      },
+      "dependencies": [
+        {
+          "group": "net.java.dev.jna",
+          "module": "jna",
+          "version": {
+            "requires": "5.19.1"
+          },
+          "excludes": [
+            {
+              "group": "*",
+              "module": "*"
+            }
+          ],
+          "thirdPartyCompatibility": {
+            "artifactSelector": {
+              "name": "jna",
+              "type": "aar",
+              "extension": "aar"
+            }
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlinx",
+          "module": "kotlinx-coroutines-core",
+          "version": {
+            "requires": "1.10.2"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.4.21"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "medialayer-3.77.0.aar",
+          "url": "medialayer-3.77.0.aar",
+          "size": 13083924,
+          "sha512": "5effcb09fb31676929b5804165f2da5914e24daf82875d888ab512b0e093fee8603851191750082763130bc5d9a91427d8258e4200fa99dc926b36d9ca69dcee",
+          "sha256": "1e391aef7ef3e6c224d40cf0827dce78f4be292ba79fb614dabee66e366c1fe1",
+          "sha1": "55bff4c12ef46f6f2798749419653d127bbad22c",
+          "md5": "8d413ee4d242ffd387aaaf32fd7f2e5b"
+        }
+      ]
+    }
+  ]
+}
