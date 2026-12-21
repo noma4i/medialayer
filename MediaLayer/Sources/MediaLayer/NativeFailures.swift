@@ -1,4 +1,5 @@
 import Foundation
+import MediaLayerBridge
 
 package enum NativeFailures {
   private static let lock = NSLock()

@@ -17,10 +17,10 @@ let package = Package(
     .package(url: "https://github.com/kean/Nuke", from: "13.2.0")
   ],
   targets: [
-    .binaryTarget(name: "medialayerFFI", path: "MediaLayerFFI.xcframework"),
+    .binaryTarget(name: "MediaLayerBridge", path: "MediaLayerFFI.xcframework"),
     .target(
       name: "MediaLayer",
-      dependencies: ["medialayerFFI"],
+      dependencies: ["MediaLayerBridge"],
       swiftSettings: [.swiftLanguageMode(.v5)]
     ),
     .target(

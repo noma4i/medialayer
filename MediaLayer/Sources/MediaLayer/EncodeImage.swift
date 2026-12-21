@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import MediaLayerBridge
 import UniformTypeIdentifiers
 
 extension MediaLayer {

@@ -1,8 +1,6 @@
 import Foundation
 import MediaLayer
 
-extension RecordingRefusal: Error {}
-
 public enum MediaCallKind: Sendable {
   case callKit(UUID)
   case unmanaged

@@ -1,4 +1,5 @@
 import Foundation
+import MediaLayerBridge
 
 private final class StatsRelay: StatsListener, @unchecked Sendable {
   private let continuation: AsyncThrowingStream<MediaStats, Error>.Continuation

@@ -80,7 +80,7 @@ def swift():
     from swift_products import products as built
     products, target = built()
     sdk = subprocess.check_output(['xcrun', '--sdk', 'iphonesimulator', '--show-sdk-path'], text=True).strip()
-    return subprocess.call(['xcrun', 'swiftc', '-typecheck', '-parse-as-library', '-target', target, '-sdk', sdk, '-I', products, '-I', str(ROOT / 'target/ios-build/headers/medialayerFFI'), '-F', products, str(OUTPUT / 'Fences.swift')])
+    return subprocess.call(['xcrun', 'swiftc', '-typecheck', '-parse-as-library', '-target', target, '-sdk', sdk, '-I', products, '-F', products, str(OUTPUT / 'Fences.swift')])
 
 
 def kotlin(command):

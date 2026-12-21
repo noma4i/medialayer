@@ -1,4 +1,5 @@
 import Foundation
+import MediaLayerBridge
 import UniformTypeIdentifiers
 
 public struct ImportProgress: Sendable, Equatable {

@@ -14,14 +14,10 @@ let package = Package(
     .package(url: "https://github.com/kean/Nuke", from: "13.2.0")
   ],
   targets: [
-    .binaryTarget(
-      name: "medialayerFFI",
-      url: "https://github.com/noma4i/medialayer/releases/download/3.76.0/MediaLayerFFI.xcframework.zip",
-      checksum: "0f48d10cef3bc0b54d5e6c3f6121862feac5cce0a27291da7c459f36c78762fb"
-    ),
+    .binaryTarget(name: "MediaLayerBridge", path: "MediaLayer/MediaLayerFFI.xcframework"),
     .target(
       name: "MediaLayer",
-      dependencies: ["medialayerFFI"],
+      dependencies: ["MediaLayerBridge"],
       path: "MediaLayer/Sources/MediaLayer",
       swiftSettings: [.swiftLanguageMode(.v5)]
     ),

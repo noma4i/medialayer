@@ -1,4 +1,5 @@
 import Foundation
+import MediaLayerBridge
 
 /// The file to send. `isNew` is false when the source already fitted and is handed back untouched: the caller owns a file only when `isNew` is true.
 public struct PreparedMedia: Equatable, Sendable {

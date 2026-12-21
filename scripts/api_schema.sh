@@ -10,8 +10,8 @@ case "${1:-}" in
     mkdir -p "$root/target/api-schema"
     output="$(mktemp -d "$root/target/api-schema/swift.XXXXXX")"
     sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"
-    for module in MediaLayer MediaLayerUI MediaLayerTesting; do
-      xcrun swift-symbolgraph-extract -module-name "$module" -target "$target" -sdk "$sdk" -I "$products" -I "$root/target/ios-build/headers/medialayerFFI" -F "$products" -minimum-access-level public -output-dir "$output"
+    for module in MediaLayerBridge MediaLayer MediaLayerUI MediaLayerTesting; do
+      xcrun swift-symbolgraph-extract -module-name "$module" -target "$target" -sdk "$sdk" -I "$products" -F "$products" -minimum-access-level public -output-dir "$output"
     done
     printf '%s\n' "$output" > "$root/target/api-schema/swift-path"
     ;;

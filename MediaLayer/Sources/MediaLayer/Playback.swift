@@ -1,4 +1,5 @@
 import Foundation
+import MediaLayerBridge
 
 private final class PlaybackValues: @unchecked Sendable {
   private let lock = NSLock()

@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import MediaLayerBridge
 
 extension MediaLayer {
   /// Length and frame of a local video or audio file, read without a player. A remote source has no metadata without a download and gives `nil`.

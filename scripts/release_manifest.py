@@ -47,7 +47,7 @@ let package = Package(
   ],
   targets: [
     .binaryTarget(
-      name: "medialayerFFI",
+      name: "MediaLayerBridge",
       url: "https://github.com/noma4i/medialayer/releases/download/{version}/MediaLayerFFI.xcframework.zip",
       checksum: "{checksum}"
     ),
@@ -69,7 +69,7 @@ def check(release_path=None):
             problems.append(f'release manifest has no target {name}')
         elif [m for m, _ in deps] != [m for m, _ in release[name]]:
             problems.append(f'{name}: dev dependencies {[m for m, _ in deps]} differ from release {[m for m, _ in release[name]]}')
-    known = set(dev) | {'medialayerFFI'} | {module for deps in dev.values() for module, _ in deps}
+    known = set(dev) | {'MediaLayerBridge'} | {module for deps in dev.values() for module, _ in deps}
     for name in dev:
         declared = {m for m, _ in release.get(name, [])}
         for file in sorted((SOURCES / name).glob('*.swift')):

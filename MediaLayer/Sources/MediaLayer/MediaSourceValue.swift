@@ -1,4 +1,5 @@
 import Foundation
+import MediaLayerBridge
 
 /// A source declared by value, without a class of its own. The initializers keep the text as given and call nothing native.
 /// The core cleans it once when the place is declared: a text that is no source url, a blank cover or blur hash is absent, and a place without a url fails with `MediaState.failed`.

@@ -1,3 +1,5 @@
+import MediaLayerBridge
+
 public struct MediaSize: Hashable, Sendable {
   public let width: Int
   public let height: Int

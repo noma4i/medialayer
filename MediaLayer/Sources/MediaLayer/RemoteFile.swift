@@ -1,4 +1,5 @@
 import Foundation
+import MediaLayerBridge
 
 extension MediaLayer {
   /// The bytes of a remote file, such as a Lottie animation JSON, read through the core with its disk cache. A second read of the same url comes from the disk.
