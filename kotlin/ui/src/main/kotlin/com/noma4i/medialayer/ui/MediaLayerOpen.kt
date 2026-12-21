@@ -130,6 +130,7 @@ internal fun openMediaLayer(
   volume: VolumePort? = null,
   slotFactory: com.noma4i.medialayer.PlayerSlotFactory? = null,
   install: () -> Unit = NativeCallbacks::install,
+  scope: CoroutineScope = openScope,
   open: (OpenConfig) -> MediaLayer
 ): Deferred<MediaLayer> {
   ScreenWindows.know(context)
@@ -174,7 +175,7 @@ internal fun openMediaLayer(
     }
   }
   val created = AtomicReference<MediaLayer?>()
-  val opened = openScope.async {
+  val opened = scope.async {
     val client by lazy(LazyThreadSafetyMode.NONE) { OkHttpClient() }
     Trace.beginSection("MediaLayer.open.platform")
     val slots: ExoPlayerSlotFactory
@@ -246,7 +247,7 @@ internal fun openMediaLayer(
       layer?.close()
       val held = detach()
       finish(held)
-      openScope.launch { try { held.signals?.unregister() } finally { unpublish(held) } }
+      scope.launch { try { held.signals?.unregister() } finally { unpublish(held) } }
     }
   }
   return opened
