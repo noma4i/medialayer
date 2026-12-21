@@ -114,6 +114,32 @@ async fn inv_proxy_49_a_prefetch_promoted_near_its_deadline_waits_as_visible() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn inv_proxy_49_a_promotion_at_the_very_deadline_wins() {
+    let (rig, collected, _subscription) = lane_rig().await;
+    rig.fetcher.route(THIRD, body(3));
+    let start = Instant::now();
+    let (first, second) = two_holders(&rig, body(1).head_delay(Duration::from_secs(11)), body(2).head_delay(Duration::from_secs(25))).await;
+    let early = prefetch(&rig, THIRD);
+    queued(&rig, 1).await;
+    let flight_holders = || rig.proxy.inner.flights.lock().unwrap().values().find(|flight| flight.url == THIRD).map(std::sync::Arc::strong_count);
+    let before = flight_holders().expect("the prefetch flight");
+    let headers = HashMap::new();
+    let mut shown = Box::pin(rig.proxy.fetch_bytes(THIRD, &headers, 1 << 20));
+    // advance() resumes the test body before the task woken by the same timer.
+    tokio::time::advance(Duration::from_secs(10)).await;
+
+    assert_eq!(start.elapsed(), Duration::from_secs(10));
+    assert!(futures_util::poll!(&mut shown).is_pending());
+    assert_eq!((flight_holders(), rig.proxy.inner.image_slots.waiting()), (Some(before + 1), 1));
+    assert_eq!(shown.await, network(pattern(8, 3)));
+    assert_eq!(early.await.unwrap(), Ok(ImageOrigin::Network));
+    assert_eq!(first.await.unwrap(), network(pattern(8, 1)));
+    assert_eq!(second.await.unwrap(), network(pattern(8, 2)));
+    assert_eq!(rig.fetcher.calls_for(THIRD), 1);
+    assert_eq!(reported_so_far(&rig.proxy, &collected).await, Vec::new());
+}
+
+#[tokio::test(start_paused = true)]
 async fn inv_proxy_49_body_bytes_of_the_holders_keep_a_visible_image_waiting() {
     let (rig, collected, _subscription) = lane_rig().await;
     rig.fetcher.route(THIRD, body(3));
