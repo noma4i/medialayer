@@ -107,6 +107,7 @@ class MediaImageInterimTest {
       }
     }
     rule.waitUntil(COMPOSE_WAIT_MS) { looper.idle(); layer.calls.count { it == "itemState:${source.url}:Ready" } == 1 }
+    drainFfi()
     val decodes = layer.imageStats().snapshot().decodes
     assertEquals(1uL, decodes)
 
@@ -121,6 +122,7 @@ class MediaImageInterimTest {
     rule.waitUntil(COMPOSE_WAIT_MS) { looper.idle(); layer.calls.count { it == "itemState:${source.url}:Ready" } == 2 }
     rule.waitUntil(COMPOSE_WAIT_MS) { looper.idle(); rule.onAllNodesWithTag(INTERIM_TAG, useUnmergedTree = true).fetchSemanticsNodes().isEmpty() }
     rule.onAllNodesWithTag(INTERIM_TAG, useUnmergedTree = true).assertCountEquals(0)
+    drainFfi()
     assertEquals(decodes + 1uL, layer.imageStats().snapshot().decodes)
   }
 
