@@ -21,7 +21,7 @@ The limit is the smaller of your `memory` option and a share of what the device 
 
 Retention levels: `hot` plays or is next, `warm` keeps metadata, `cold` holds nothing.
 
-the steps lower the slot count, the reach, the admission share and the chunks ahead of the playing position (down to 1) today. A lower bitrate does not exist. A low-memory device gets fewer slots and a shorter reach, not fewer parallel loads.
+the steps lower the slot count, the reach, the admission share and the chunks ahead of the playing position (down to 1) today. The steps never change the bitrate. A low-memory device gets fewer slots and a shorter reach, not fewer parallel loads.
 
 ## Opening is enough
 

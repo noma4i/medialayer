@@ -117,6 +117,7 @@ let media = try MediaLayer.open(config: OpenConfig(
   pool: defaultPoolSettings(),
   namespaceHeaders: ["Authorization"],
   cacheKeyRewrites: [KeyRewrite(pattern: "^https?://[^/]+/(hls|pd)/[^/]+/", replacement: "kp/$1/")],
+  adaptiveBitrate: false,
   memoryReleaser: nil,
   silent: false,
   audioFocus: .exclusive
@@ -136,6 +137,7 @@ val media = MediaLayer.open(OpenConfig(
   pool = defaultPoolSettings(),
   namespaceHeaders = listOf("Authorization"),
   cacheKeyRewrites = listOf(KeyRewrite("^https?://[^/]+/(hls|pd)/[^/]+/", "kp/$1/")),
+  adaptiveBitrate = false,
   memoryReleaser = null,
   silent = false,
   audioFocus = AudioFocus.EXCLUSIVE
@@ -155,6 +157,9 @@ By default the player gets an HLS master playlist with its first variant only. W
 
 - Swift: `try await MediaLayer.open(adaptiveBitrate: true)`
 - Kotlin: `MediaLayer.open(context, adaptiveBitrate = true)`
+- With your own `OpenConfig`, set its field `adaptiveBitrate`.
+
+Each variant has its own cache entries, and `cacheKeyRewrites` apply to all of them. With the option off, audio, subtitle and video groups that only the removed variants use are removed from the master too, so the player does not load their tracks.
 
 Prefetch still warms the first variant only. A short looping clip can freeze when the player switches, so leave the option off for feeds.
 
