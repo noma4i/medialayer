@@ -21,9 +21,10 @@ with tempfile.TemporaryDirectory() as temporary:
         shutil.copy(source / "scripts" / name, root / "scripts" / name)
     (root / "scripts/check_api_twins.py").write_text("def compare(*args): return []\n")
     (root / ".gitignore").write_text("target/\n**/build/\n")
-    swift = root / "MediaLayer/Sources/MediaLayer/medialayer.swift"
+    swift = root / "target/ios-build/swift/medialayer.swift"
+    swift_source = root / "MediaLayer/Sources/MediaLayer/Media.swift"
     kotlin = root / "kotlin/src/main/kotlin/com/noma4i/medialayer/medialayer.kt"
-    for path in (swift, kotlin):
+    for path in (swift, swift_source, kotlin):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(path.suffix)
     core = root / "core/src/lib.rs"
@@ -43,8 +44,8 @@ with tempfile.TemporaryDirectory() as temporary:
     source_tree = evidence("tree")
     schema = root / "target/api-schema/swift"
     schema.mkdir(parents=True)
-    for module in ("MediaLayer", "MediaLayerUI", "MediaLayerTesting"):
-        (schema / f"{module}.json").write_text('{"module":{"name":"' + module + '"}}')
+    for module in ("MediaLayer", "MediaLayerBridge", "MediaLayerUI", "MediaLayerTesting"):
+        (schema / f"{module}.symbols.json").write_text('{"module":{"name":"' + module + '"}}')
     (schema.parent / "swift-path").write_text(str(schema))
     for directory in ("kotlin", "kotlin/ui", "kotlin/testing"):
         output = root / directory / "build/api/public.api"
@@ -69,7 +70,20 @@ with tempfile.TemporaryDirectory() as temporary:
     (android / "medialayer-android.zip").write_bytes(b"other archive")
     evidence("verify", base / "checks.json", android, stage, "HEAD", success=False)
     shutil.copy(stage / "medialayer-android.zip", android / "medialayer-android.zip")
-    swift.write_text("other source")
+    bridge_schema = schema / "MediaLayerBridge.symbols.json"
+    bridge_graph = bridge_schema.read_text()
+    bridge_schema.unlink()
+    evidence("lane", "mac", base / "omitted.json", source_tree, *evidence("steps", "mac").split(), success=False)
+    bridge_schema.write_text(bridge_graph)
+    print("ok mac evidence rejects a Swift schema without the bridge module")
+    swift.write_text("drifted binding")
+    evidence("verify", base / "checks.json", android, stage, "HEAD", success=False)
+    shutil.copy(swift, stage / "medialayer.swift")
+    evidence("stage", stage, source_tree)
+    evidence("merge", *args, success=False)
+    print("ok release evidence rejects a drifted Swift binding")
+    swift.write_text("other binding")
+    swift_source.write_text("other source")
     git("add", ".")
     git("commit", "-m", "Change source")
     evidence("merge", *args, success=False)
@@ -113,6 +127,7 @@ with tempfile.TemporaryDirectory() as temporary:
         "scripts/check_swift_test.sh": ({"swift-test", "gen-consumer-swift"}, set()),
         "scripts/check_gen_consumers.sh": ({"gen-consumer-swift"}, {"gradle-test"}),
         "scripts/build_ios.sh": (apple_steps, set()),
+        "scripts/swift_bridge.sh": (apple_steps, set()),
         "scripts/swift_cancellation.py": (apple_steps, set()),
         "scripts/swift_async.swift": (apple_steps, set()),
         "scripts/build_kotlin.sh": (set(), kotlin_steps),
@@ -162,7 +177,7 @@ with tempfile.TemporaryDirectory() as temporary:
     root, android = base / "repo", base / "android"
     (root / "scripts").mkdir(parents=True)
     (root / "core").mkdir()
-    (root / "MediaLayer/Sources/MediaLayer").mkdir(parents=True)
+    (root / "target/ios-build/swift").mkdir(parents=True)
     (root / "kotlin/src/main/kotlin/com/noma4i/medialayer").mkdir(parents=True)
     for name in ("release.sh", "release_evidence.py", "check_medialayer.sh", "check_steps.sh"):
         shutil.copy(source / "scripts" / name, root / "scripts" / name)
@@ -170,7 +185,7 @@ with tempfile.TemporaryDirectory() as temporary:
     (root / ".gitignore").write_text("target/\n**/build/\n")
     (root / "core/Cargo.toml").write_text('[package]\nversion = "3.26.1"\n')
     (root / "CHANGELOG.md").write_text("## 3.26.1 - 2026-01-01\n")
-    (root / "MediaLayer/Sources/MediaLayer/medialayer.swift").write_text("swift binding")
+    (root / "target/ios-build/swift/medialayer.swift").write_text("swift binding")
     (root / "kotlin/src/main/kotlin/com/noma4i/medialayer/medialayer.kt").write_text("kotlin binding")
     env = dict(os.environ, GIT_AUTHOR_NAME="test", GIT_AUTHOR_EMAIL="test@example.invalid", GIT_COMMITTER_NAME="test", GIT_COMMITTER_EMAIL="test@example.invalid")
     def run(*args, success=True):
@@ -215,8 +230,8 @@ with tempfile.TemporaryDirectory() as temporary:
     current_tree = evidence("tree")
     schema = root / "target/api-schema/swift"
     schema.mkdir(parents=True)
-    for module in ("MediaLayer", "MediaLayerUI", "MediaLayerTesting"):
-        (schema / f"{module}.json").write_text('{"module":{"name":"' + module + '"}}')
+    for module in ("MediaLayer", "MediaLayerBridge", "MediaLayerUI", "MediaLayerTesting"):
+        (schema / f"{module}.symbols.json").write_text('{"module":{"name":"' + module + '"}}')
     (schema.parent / "swift-path").write_text(str(schema))
     for directory in ("kotlin", "kotlin/ui", "kotlin/testing"):
         output = root / directory / "build/api/public.api"

@@ -13,9 +13,8 @@ root = Path(__file__).resolve().parent.parent
 
 
 def tree(ref="HEAD"):
-    paths = ["--", ".", ":(exclude)MediaLayer/Sources/MediaLayer/medialayer.swift"]
-    subprocess.run(["git", "-C", str(root), "diff", "--quiet", "HEAD", *paths], check=True)
-    if subprocess.check_output(["git", "-C", str(root), "status", "--porcelain", *paths], text=True).strip():
+    subprocess.run(["git", "-C", str(root), "diff", "--quiet", "HEAD"], check=True)
+    if subprocess.check_output(["git", "-C", str(root), "status", "--porcelain"], text=True).strip():
         raise ValueError("source tree is not clean")
     return subprocess.check_output(["git", "-C", str(root), "rev-parse", ref + "^{tree}"], text=True).strip()
 
@@ -64,7 +63,7 @@ def files(directory, excluded=()):
 
 
 def binding(lane):
-    path = ("MediaLayer/Sources/MediaLayer/medialayer.swift" if lane == "mac" else
+    path = ("target/ios-build/swift/medialayer.swift" if lane == "mac" else
             "kotlin/src/main/kotlin/com/noma4i/medialayer/medialayer.kt")
     return digest(root / path)
 
@@ -128,7 +127,7 @@ def main(args):
             schema = previous.get("schema") if previous.get("lane") == lane else None
         if lane == "mac":
             modules = {json.loads(item)["module"]["name"] for item in schema or []}
-            if not {"MediaLayer", "MediaLayerUI", "MediaLayerTesting"}.issubset(modules):
+            if not {"MediaLayer", "MediaLayerBridge", "MediaLayerUI", "MediaLayerTesting"}.issubset(modules):
                 raise ValueError("Swift API schema is incomplete")
         if not schema or any(not item.strip() for item in schema):
             raise ValueError("API schema is missing")

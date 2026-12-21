@@ -16,7 +16,7 @@ source "$root/scripts/check_steps.sh"
 # gen/ is a workspace member that no product build compiles, so ios-device leaves it out.
 build_inputs="core/ bindgen/ third_party/ Cargo."
 runner_inputs="scripts/build_common.sh scripts/check_medialayer.sh scripts/check_steps.sh scripts/check_bounded.sh"
-apple_inputs="$build_inputs $runner_inputs scripts/build_ios.sh scripts/swift_cancellation.py scripts/swift_async.swift"
+apple_inputs="$build_inputs $runner_inputs scripts/build_ios.sh scripts/swift_bridge.sh scripts/swift_cancellation.py scripts/swift_async.swift"
 swift_inputs="MediaLayer/ gen/ $apple_inputs"
 kotlin_inputs="kotlin/ gen/ $build_inputs $runner_inputs scripts/build_kotlin.sh"
 doc_inputs="README.md docs/ scripts/doc_fences.py scripts/doc-fences/"
