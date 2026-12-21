@@ -3866,6 +3866,11 @@ public protocol PlayerEventsProtocol: AnyObject, Sendable {
     
     func memoryWarning(level: Pressure) 
     
+    /**
+     * The device reached a network again: failed visible images are loaded again at once.
+     */
+    func networkAvailable() 
+    
     func ready(slot: UInt32, generation: UInt64) 
     
     func stalled(slot: UInt32, generation: UInt64, positionMs: UInt64) 
@@ -3972,6 +3977,17 @@ open func memoryWarning(level: Pressure)  {try! rustCall() {
     uniffi_medialayer_fn_method_playerevents_memory_warning(
             self.uniffiCloneHandle(),
         FfiConverterTypePressure_lower(level),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * The device reached a network again: failed visible images are loaded again at once.
+     */
+open func networkAvailable()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_medialayer_fn_method_playerevents_network_available(
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 }
 }
@@ -10083,9 +10099,13 @@ public struct OpenConfig {
     public var pool: PoolSettings
     public var namespaceHeaders: [String]
     /**
-     * Rewrites applied in order to the url of a source to get its cache key. A playlist url is never rewritten. The origin still gets the real url.
+     * Rewrites applied in order to the url of a source to get its cache key. A playlist url is rewritten only when a rewrite with a named `token` group matches it. The origin still gets the real url.
      */
     public var cacheKeyRewrites: [KeyRewrite]
+    /**
+     * The player switches the HLS quality itself: a master is served with all its variants. Prefetch still warms the first one only.
+     */
+    public var adaptiveBitrate: Bool
     public var imageWindows: [ImageWindow]
     public var forwardHeaders: [String]?
     public var evictVideo: Evict?
@@ -10100,8 +10120,11 @@ public struct OpenConfig {
     // declare one manually.
     public init(dir: String, fetcher: Fetcher, settings: SettingsStore, slots: PlayerSlotFactory?, device: DeviceMemory, defaults: Limits, pool: PoolSettings, namespaceHeaders: [String] = [], 
         /**
-         * Rewrites applied in order to the url of a source to get its cache key. A playlist url is never rewritten. The origin still gets the real url.
-         */cacheKeyRewrites: [KeyRewrite] = [], imageWindows: [ImageWindow] = [], forwardHeaders: [String]? = nil, evictVideo: Evict? = nil, evictImage: Evict? = nil, evictAudio: Evict? = nil, memoryReleaser: MemoryReleaser? = nil, silent: Bool = false, ingress: IngressLimits? = nil, audioFocus: AudioFocus) {
+         * Rewrites applied in order to the url of a source to get its cache key. A playlist url is rewritten only when a rewrite with a named `token` group matches it. The origin still gets the real url.
+         */cacheKeyRewrites: [KeyRewrite] = [], 
+        /**
+         * The player switches the HLS quality itself: a master is served with all its variants. Prefetch still warms the first one only.
+         */adaptiveBitrate: Bool = false, imageWindows: [ImageWindow] = [], forwardHeaders: [String]? = nil, evictVideo: Evict? = nil, evictImage: Evict? = nil, evictAudio: Evict? = nil, memoryReleaser: MemoryReleaser? = nil, silent: Bool = false, ingress: IngressLimits? = nil, audioFocus: AudioFocus) {
         self.dir = dir
         self.fetcher = fetcher
         self.settings = settings
@@ -10111,6 +10134,7 @@ public struct OpenConfig {
         self.pool = pool
         self.namespaceHeaders = namespaceHeaders
         self.cacheKeyRewrites = cacheKeyRewrites
+        self.adaptiveBitrate = adaptiveBitrate
         self.imageWindows = imageWindows
         self.forwardHeaders = forwardHeaders
         self.evictVideo = evictVideo
@@ -10147,6 +10171,7 @@ public struct FfiConverterTypeOpenConfig: FfiConverterRustBuffer {
                 pool: FfiConverterTypePoolSettings.read(from: &buf), 
                 namespaceHeaders: FfiConverterSequenceString.read(from: &buf), 
                 cacheKeyRewrites: FfiConverterSequenceTypeKeyRewrite.read(from: &buf), 
+                adaptiveBitrate: FfiConverterBool.read(from: &buf), 
                 imageWindows: FfiConverterSequenceTypeImageWindow.read(from: &buf), 
                 forwardHeaders: FfiConverterOptionSequenceString.read(from: &buf), 
                 evictVideo: FfiConverterOptionTypeEvict.read(from: &buf), 
@@ -10169,6 +10194,7 @@ public struct FfiConverterTypeOpenConfig: FfiConverterRustBuffer {
         FfiConverterTypePoolSettings.write(value.pool, into: &buf)
         FfiConverterSequenceString.write(value.namespaceHeaders, into: &buf)
         FfiConverterSequenceTypeKeyRewrite.write(value.cacheKeyRewrites, into: &buf)
+        FfiConverterBool.write(value.adaptiveBitrate, into: &buf)
         FfiConverterSequenceTypeImageWindow.write(value.imageWindows, into: &buf)
         FfiConverterOptionSequenceString.write(value.forwardHeaders, into: &buf)
         FfiConverterOptionTypeEvict.write(value.evictVideo, into: &buf)
@@ -22455,6 +22481,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_medialayer_checksum_method_playerevents_memory_warning() != 29818) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_medialayer_checksum_method_playerevents_network_available() != 41444) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_medialayer_checksum_method_playerevents_ready() != 20782) {
