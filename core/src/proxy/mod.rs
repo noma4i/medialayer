@@ -59,6 +59,12 @@ pub struct ImageFetchResult {
     pub source: ImageOrigin,
 }
 
+enum Stored {
+    Bytes(Vec<u8>),
+    Gone,
+    Refused,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Readiness {
     Stopped,
@@ -204,31 +210,34 @@ impl Proxy {
     }
 
     pub async fn fetch_bytes(&self, url: &str, headers: &HashMap<String, String>, limit: u64) -> Result<ImageFetchResult, ProxyError> {
-        let source = match self.fetch_into_store(url, headers, Priority::Image, None).await {
-            Ok(source) => source,
-            Err(ProxyError::StoreRefused) => return self.fetch_direct(url, headers, limit).await,
-            Err(error) => return Err(error),
-        };
-        let key = self.key_for(url, headers);
-        match self.inner.store.len(&key).await {
-            Some(length) if length > limit => {
+        let mut downloaded_again = false;
+        let reason = loop {
+            let source = match self.fetch_into_store(url, headers, Priority::Image, None).await {
+                Ok(source) => source,
+                Err(ProxyError::StoreRefused) => return self.fetch_direct(url, headers, limit).await,
+                Err(error) => return Err(error),
+            };
+            let key = self.key_for(url, headers);
+            if let Some(length) = self.inner.store.len(&key).await.filter(|length| *length > limit) {
                 self.inner.store.remove(&key).await;
-                Err(ProxyError::Fetch(format!("response of {length} bytes exceeds the limit of {limit}")))
+                return Err(ProxyError::Fetch(format!("response of {length} bytes exceeds the limit of {limit}")));
             }
-            _ => match self.read_stored(url, headers, limit).await {
-                Some(bytes) => Ok(ImageFetchResult { bytes, source }),
-                None => {
-                    self.inner.config.failures.report(crate::failures::MediaFailure {
-                        kind: crate::api::Kind::Image,
-                        url: url.to_string(),
-                        stage: crate::failures::FailureStage::Store,
-                        reason: "the stored response could not be read".to_string(),
-                        download: None,
-                    });
-                    self.fetch_direct(url, headers, limit).await
-                }
-            },
-        }
+            match self.load_stored(url, headers, limit).await {
+                Stored::Bytes(bytes) => return Ok(ImageFetchResult { bytes, source }),
+                // The system may delete a cache file while the process runs: that entry is a miss, not a failure.
+                Stored::Gone if !downloaded_again => downloaded_again = true,
+                Stored::Gone => break "the stored response could not be read",
+                Stored::Refused => break "the stored response did not fit the memory budget in time",
+            }
+        };
+        self.inner.config.failures.report(crate::failures::MediaFailure {
+            kind: crate::api::Kind::Image,
+            url: url.to_string(),
+            stage: crate::failures::FailureStage::Store,
+            reason: reason.to_string(),
+            download: None,
+        });
+        self.fetch_direct(url, headers, limit).await
     }
 
     async fn fetch_direct(&self, url: &str, headers: &HashMap<String, String>, limit: u64) -> Result<ImageFetchResult, ProxyError> {
@@ -275,10 +284,21 @@ impl Proxy {
     }
 
     pub async fn read_stored(&self, url: &str, headers: &HashMap<String, String>, limit: u64) -> Option<Vec<u8>> {
+        match self.load_stored(url, headers, limit).await {
+            Stored::Bytes(bytes) => Some(bytes),
+            Stored::Gone | Stored::Refused => None,
+        }
+    }
+
+    async fn load_stored(&self, url: &str, headers: &HashMap<String, String>, limit: u64) -> Stored {
         let key = self.key_for(url, headers);
-        let length = self.inner.store.len(&key).await.filter(|length| *length <= limit)?;
-        let _held = self.inner.buffers().reserve_exact(length as usize).await.ok()?;
-        self.inner.store.get_range(&key, 0, length).await
+        let Some(length) = self.inner.store.len(&key).await.filter(|length| *length <= limit) else { return Stored::Gone };
+        let Ok(_held) = self.inner.buffers().reserve_exact(length as usize).await else { return Stored::Refused };
+        // A key that is being written again reads shorter than the entry it replaced.
+        match self.inner.store.get_range(&key, 0, length).await.filter(|bytes| bytes.len() as u64 == length) {
+            Some(bytes) => Stored::Bytes(bytes),
+            None => Stored::Gone,
+        }
     }
 
     pub async fn read_head(&self, url: &str, headers: &HashMap<String, String>, limit: u64) -> Option<(String, Vec<u8>)> {

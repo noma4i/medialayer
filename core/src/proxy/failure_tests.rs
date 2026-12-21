@@ -1,9 +1,13 @@
-use super::memory_store::Failure;
+use super::memory_store::{Failure, MemoryStore};
 use super::proxy_harness::*;
 use super::*;
 use crate::api::Kind;
+use crate::cache::{classify_kind, Cache, CacheStore};
 use crate::failures::{DownloadHolder, DownloadPriority, FailureListener, FailureStage, Failures, MediaFailure};
-use crate::fetch::mock::Script;
+use crate::fetch::mock::{MockFetcher, Script};
+use crate::memory::{Ledger, Owner};
+use async_trait::async_trait;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -235,4 +239,176 @@ async fn inv_heal_18_player_gets_503_on_permit_timeout() {
     assert_eq!((reported[0].kind, reported[0].stage, reported[0].reason.as_str()), (Kind::Video, FailureStage::Load, "the proxy found no free download slot in time"));
     assert_eq!(reported[0].download, Some(crate::failures::DownloadCapacity { occupied: 1, limit: 1, oldest_active_ms: Some(10_000), holders: vec![holder(url, DownloadPriority::Playback, 10_000)] }));
     drop(permit);
+}
+
+/// Delivery is ordered per listener, so everything reported before the marker has arrived once the marker has.
+async fn reported_so_far(proxy: &Proxy, collected: &Collected) -> Vec<MediaFailure> {
+    let marker = MediaFailure { kind: Kind::Image, url: "marker".to_string(), stage: FailureStage::Load, reason: String::new(), download: None };
+    proxy.failures().report(marker.clone());
+    assert!(eventually(|| collected.0.lock().unwrap().contains(&marker)).await);
+    let mut reported = collected.0.lock().unwrap();
+    reported.retain(|failure| *failure != marker);
+    reported.clone()
+}
+
+async fn disk_rig(dir: &std::path::Path) -> (Proxy, Arc<MockFetcher>, Arc<Collected>, crate::api::Subscription) {
+    let failures = Arc::new(Failures::default());
+    let collected = Arc::new(Collected::default());
+    let subscription = failures.subscribe(collected.clone());
+    let mut config = config(8);
+    config.failures = failures;
+    let fetcher = Arc::new(MockFetcher::new());
+    fetcher.route(IMAGE, Script::ok(pattern(3000, 1)));
+    let store = CacheStore::new(Cache::open(dir, Limits::default()), Arc::new(classify_kind));
+    let proxy = Proxy::start(config, fetcher.clone(), Arc::new(store)).await.expect("proxy start");
+    (proxy, fetcher, collected, subscription)
+}
+
+fn delete_stored_files(dir: &std::path::Path) {
+    let files: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().map(|entry| entry.path()).filter(|path| path.extension().is_some_and(|extension| extension == "bin")).collect();
+    assert_eq!(files.len(), 1);
+    std::fs::remove_file(&files[0]).unwrap();
+}
+
+async fn fetch_image(proxy: &Proxy) -> ImageFetchResult {
+    within(10, proxy.fetch_bytes(IMAGE, &HashMap::new(), 1 << 20)).await.expect("the image is delivered")
+}
+
+#[tokio::test]
+async fn inv_cache_42_a_file_deleted_behind_the_cache_is_downloaded_again_without_a_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let (proxy, fetcher, collected, _subscription) = disk_rig(dir.path()).await;
+    assert_eq!(fetch_image(&proxy).await.source, ImageOrigin::Network);
+    delete_stored_files(dir.path());
+
+    let again = fetch_image(&proxy).await;
+
+    assert_eq!(reported_so_far(&proxy, &collected).await, Vec::new());
+    assert_eq!(again, ImageFetchResult { bytes: pattern(3000, 1), source: ImageOrigin::Network });
+    assert_eq!(fetcher.calls(), 2);
+    assert_eq!(fetch_image(&proxy).await, ImageFetchResult { bytes: pattern(3000, 1), source: ImageOrigin::Cache });
+    assert_eq!(fetcher.calls(), 2);
+}
+
+#[tokio::test]
+async fn inv_cache_42_two_requests_for_a_deleted_file_share_one_download() {
+    let dir = tempfile::tempdir().unwrap();
+    let (proxy, fetcher, collected, _subscription) = disk_rig(dir.path()).await;
+    fetch_image(&proxy).await;
+    delete_stored_files(dir.path());
+
+    let (first, second) = tokio::join!(fetch_image(&proxy), fetch_image(&proxy));
+
+    assert_eq!(first.bytes, pattern(3000, 1));
+    assert_eq!(second.bytes, pattern(3000, 1));
+    assert_eq!(fetcher.calls(), 2);
+    assert_eq!(reported_so_far(&proxy, &collected).await, Vec::new());
+}
+
+#[derive(Default)]
+struct VanishingStore {
+    inner: MemoryStore,
+    gone_reads: AtomicUsize,
+    short_reads: AtomicUsize,
+    lookups: AtomicUsize,
+    reads: AtomicUsize,
+}
+
+fn take_one(counter: &AtomicUsize) -> bool {
+    counter.try_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1)).is_ok()
+}
+
+#[async_trait]
+impl ByteStore for VanishingStore {
+    async fn open_reader(&self, key: &str) -> Option<Box<dyn StoreReader>> {
+        self.inner.open_reader(key).await
+    }
+
+    async fn len(&self, key: &str) -> Option<u64> {
+        self.inner.len(key).await
+    }
+
+    async fn contains(&self, key: &str) -> bool {
+        self.lookups.fetch_add(1, Ordering::SeqCst);
+        self.inner.contains(key).await
+    }
+
+    async fn get_range(&self, key: &str, start: u64, len: u64) -> Option<Vec<u8>> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        if take_one(&self.gone_reads) {
+            return None;
+        }
+        let len = if take_one(&self.short_reads) { len / 2 } else { len };
+        self.inner.get_range(key, start, len).await
+    }
+
+    async fn meta(&self, key: &str) -> Option<Meta> {
+        self.inner.meta(key).await
+    }
+
+    async fn begin_write(&self, key: &str, meta: Meta) -> Option<Box<dyn StoreWriter>> {
+        self.inner.begin_write(key, meta).await
+    }
+
+    async fn remove(&self, key: &str) {
+        self.inner.remove(key).await;
+    }
+}
+
+async fn vanishing_rig(store: VanishingStore, ledger: Ledger) -> (Proxy, Arc<VanishingStore>, Arc<MockFetcher>, Arc<Collected>, crate::api::Subscription) {
+    let failures = Arc::new(Failures::default());
+    let collected = Arc::new(Collected::default());
+    let subscription = failures.subscribe(collected.clone());
+    let mut config = config(8);
+    config.failures = failures;
+    config.ledger = ledger;
+    let fetcher = Arc::new(MockFetcher::new());
+    fetcher.route(IMAGE, Script::ok(pattern(3000, 1)));
+    let store = Arc::new(store);
+    let proxy = Proxy::start(config, fetcher.clone(), store.clone()).await.expect("proxy start");
+    (proxy, store, fetcher, collected, subscription)
+}
+
+#[tokio::test]
+async fn inv_cache_42_a_file_that_keeps_vanishing_reports_once_and_still_delivers() {
+    let store = VanishingStore { gone_reads: AtomicUsize::new(2), ..VanishingStore::default() };
+    let (proxy, store, fetcher, collected, _subscription) = vanishing_rig(store, Ledger::unbounded()).await;
+
+    assert_eq!(fetch_image(&proxy).await, ImageFetchResult { bytes: pattern(3000, 1), source: ImageOrigin::Network });
+
+    let reported = reported_so_far(&proxy, &collected).await;
+    assert_eq!(reported.len(), 1);
+    assert_eq!((reported[0].stage, reported[0].reason.as_str()), (FailureStage::Store, "the stored response could not be read"));
+    assert_eq!(store.reads.load(Ordering::SeqCst), 2);
+    assert_eq!(fetcher.calls(), 2);
+}
+
+#[tokio::test]
+async fn inv_cache_42_a_partly_read_entry_is_never_delivered() {
+    let store = VanishingStore { short_reads: AtomicUsize::new(1), ..VanishingStore::default() };
+    store.inner.seed(IMAGE, &pattern(3000, 1));
+    let (proxy, _store, fetcher, collected, _subscription) = vanishing_rig(store, Ledger::unbounded()).await;
+
+    assert_eq!(fetch_image(&proxy).await.bytes, pattern(3000, 1));
+
+    assert_eq!(reported_so_far(&proxy, &collected).await, Vec::new());
+    assert_eq!(fetcher.calls(), 0);
+}
+
+#[tokio::test]
+async fn inv_cache_42_a_memory_refusal_names_itself() {
+    let store = VanishingStore::default();
+    store.inner.seed(IMAGE, &pattern(3000, 1));
+    let ledger = Ledger::new(1000);
+    let (proxy, store, _fetcher, collected, _subscription) = vanishing_rig(store, ledger.clone()).await;
+
+    let fetched = within(10, proxy.fetch_bytes(IMAGE, &HashMap::new(), 1 << 20)).await;
+
+    assert!(fetched.is_err());
+    let reported = reported_so_far(&proxy, &collected).await;
+    assert_eq!(reported.len(), 2);
+    assert_eq!((reported[0].stage, reported[0].reason.as_str()), (FailureStage::Store, "the stored response did not fit the memory budget in time"));
+    assert_eq!(reported[1].stage, FailureStage::Load);
+    assert_eq!(store.lookups.load(Ordering::SeqCst), 1);
+    assert_eq!(ledger.used_by(Owner::ProxyBuffer), 0);
 }
