@@ -1,11 +1,15 @@
 # Changelog
 
-## Unreleased
+## 3.77.0 - 2026-12-22
 
 ### Changed
 
 - Generated Swift types come from the binary `MediaLayerBridge` module, so rebuild apps.
 - The `medialayer.swift` release attachment is for information only.
+
+### Removed
+
+- Swift `RustBuffer` UniFFI converters are internal, so apps cannot call them.
 
 ## 3.76.0 - 2026-12-21
 

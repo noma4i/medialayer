@@ -604,7 +604,7 @@ checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
 
 [[package]]
 name = "medialayer"
-version = "3.76.0"
+version = "3.77.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -627,7 +627,7 @@ dependencies = [
 
 [[package]]
 name = "medialayer-gen"
-version = "3.76.0"
+version = "3.77.0"
 dependencies = [
  "medialayer",
  "serde_json",
