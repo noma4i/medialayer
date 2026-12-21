@@ -12,6 +12,10 @@ pub struct Assembled {
     pub routes: Arc<Routes>,
     pub tones: Arc<Tones>,
     pub failures: Arc<crate::failures::Failures>,
+    pub image_retry: crate::api::ImageRetryConfig,
+    /// The earliest due time of the image retries, as the executor last saw it.
+    #[cfg(test)]
+    pub retry_due: Mutex<Option<u64>>,
     stats_feed: Mutex<Option<AbortOnDrop>>,
 }
 
@@ -75,6 +79,6 @@ impl Assembled {
             },
         ));
         let stats_feed = follow_stats(handle, Arc::downgrade(&controls), parts.change);
-        Assembled { controls, signals, stage: parts.stage, places: parts.places, routes: parts.routes, tones: parts.tones, failures, stats_feed: Mutex::new(Some(stats_feed)) }
+        Assembled { controls, signals, stage: parts.stage, places: parts.places, routes: parts.routes, tones: parts.tones, failures, image_retry: parts.image_retry, #[cfg(test)] retry_due: Mutex::new(None), stats_feed: Mutex::new(Some(stats_feed)) }
     }
 }

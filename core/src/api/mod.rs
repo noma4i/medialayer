@@ -18,7 +18,7 @@ mod stats_feed;
 mod tones;
 mod types;
 
-pub use assemble::{assemble, ledger_for, pool_config, Assembly, Parts, PoolSettings};
+pub use assemble::{assemble, ledger_for, pool_config, Assembly, ImageRetryConfig, Parts, PoolSettings};
 pub use controls::{ControlPorts, Controls, LIMITS_KEY};
 pub use error::MediaError;
 pub use guard::AbortOnDrop;

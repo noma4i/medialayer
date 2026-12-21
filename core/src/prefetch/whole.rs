@@ -1,4 +1,4 @@
-use super::load_source::{bounded, is_hls, read_plan};
+use super::load_source::{bounded, is_hls, read_plan, Ended};
 use super::loader::Loader;
 use super::settled::Outcome;
 use super::source::{Source, SourceKind};
@@ -9,11 +9,11 @@ use tokio::sync::Notify;
 
 const RETRY_WAITS: [Duration; 2] = [Duration::from_millis(500), Duration::from_millis(1000)];
 
-async fn retried<T, Call: Future<Output = Result<T, Outcome>>>(mut call: impl FnMut() -> Call) -> Result<T, Outcome> {
+async fn retried<T, Call: Future<Output = Result<T, Ended>>>(mut call: impl FnMut() -> Call) -> Result<T, Ended> {
     let mut waits = RETRY_WAITS.into_iter();
     loop {
         let result = call().await;
-        if !matches!(result, Err(Outcome::Failed(_) | Outcome::TimedOut)) {
+        if !matches!(result, Err(Ended { outcome: Outcome::Failed(_) | Outcome::TimedOut, rejected: false })) {
             return result;
         }
         match waits.next() {
@@ -23,7 +23,7 @@ async fn retried<T, Call: Future<Output = Result<T, Outcome>>>(mut call: impl Fn
     }
 }
 
-pub(super) async fn load_whole(loader: &dyn Loader, source: &Source, timeout: Duration) -> Outcome {
+pub(super) async fn load_whole(loader: &dyn Loader, source: &Source, timeout: Duration) -> Ended {
     let loaded = match source.kind {
         SourceKind::Image => retried(|| async {
             let progress = Notify::new();
@@ -40,13 +40,13 @@ pub(super) async fn load_whole(loader: &dyn Loader, source: &Source, timeout: Du
     match loaded {
         Ok(_) => {
             loader.keep(&source.url, &source.headers).await;
-            Outcome::Loaded
+            Outcome::Loaded.into()
         }
-        Err(outcome) => outcome,
+        Err(ended) => ended,
     }
 }
 
-async fn load_stream(loader: &dyn Loader, source: &Source, timeout: Duration) -> Result<u64, Outcome> {
+async fn load_stream(loader: &dyn Loader, source: &Source, timeout: Duration) -> Result<u64, Ended> {
     let plan = retried(|| read_plan(loader, source, timeout, usize::MAX)).await?;
     for url in &plan.playlists {
         loader.keep(url, &source.headers).await;
@@ -68,12 +68,12 @@ async fn load_stream(loader: &dyn Loader, source: &Source, timeout: Duration) ->
     }
     for (url, size) in parts {
         if loader.stored_len(url, &source.headers).await != Some(size) {
-            return Err(Outcome::Failed("whole source is no longer stored".into()));
+            return Err(Outcome::Failed("whole source is no longer stored".into()).into());
         }
     }
     for url in &plan.playlists {
         if loader.stored_len(url, &source.headers).await.is_none() {
-            return Err(Outcome::Failed("whole playlist is no longer stored".into()));
+            return Err(Outcome::Failed("whole playlist is no longer stored".into()).into());
         }
     }
     Ok(bytes)

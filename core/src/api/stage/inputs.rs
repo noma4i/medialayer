@@ -33,9 +33,15 @@ impl Stage {
     }
 
     fn declare_shown_whole(&self, source: &MediaItem) {
-        if source.strategy == CacheStrategy::Whole && source.is_remote() {
-            self.inner.prefetcher.keep_shown_whole(source.for_prefetch());
+        if source.strategy != CacheStrategy::Whole || !source.is_remote() {
+            return;
         }
+        let whole = source.for_prefetch();
+        // A failed image that returns keeps its hold without a new request: only its retry asks again.
+        if self.inner.places.holds_failure(&source.url) && self.inner.prefetcher.set_shown(&whole, true) {
+            return;
+        }
+        self.inner.prefetcher.keep_shown_whole(whole);
     }
 
     pub fn hold_wholes<'a>(&self, owner: u64, sources: impl Iterator<Item = &'a MediaItem>) {
@@ -56,6 +62,11 @@ impl Stage {
 
     pub fn settled(&self) -> tokio::sync::broadcast::Receiver<crate::prefetch::Settled> {
         self.inner.prefetcher.settled()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn prefetch_counters(&self) -> crate::prefetch::Counters {
+        self.inner.prefetcher.counters()
     }
 
     #[cfg(test)]
@@ -366,7 +377,7 @@ impl Stage {
             state.declarations.remove(&url);
             state.retire(&url);
             if let Some(held) = state.catalog.get(&url).filter(|held| held.strategy == CacheStrategy::Whole && held.is_remote()) {
-                self.inner.prefetcher.unshow_whole(&held.for_prefetch());
+                self.inner.prefetcher.set_shown(&held.for_prefetch(), false);
             }
             let commands = state.ring.untouch(&url);
             self.inner.places.retired(&url);

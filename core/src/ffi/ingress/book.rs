@@ -11,13 +11,16 @@ pub(crate) use super::book_types::Book;
 use super::book_types::*;
 use super::audio_rule::{self, AudioGlobal, PlaceAudio};
 use super::AudioOp;
+use super::image_retry::{ImageRetries, RetryEvent};
+use crate::api::Kind;
 
 impl Book {
     pub fn new(assembled: Arc<Assembled>, queue: Arc<InputQueue>, handle: Handle) -> Book {
         assembled.stage.observe_playback();
         assembled.failures.places().attach();
         let known = crate::api::Known::keyed_by(&assembled.routes);
-        Book { assembled, queue, handle, seq: 0, places: HashMap::new(), keys: HashMap::new(), windows: HashMap::new(), known, video_order: BTreeMap::new(), video_applied: None, subscriptions: HashMap::new(), suspensions: HashMap::new(), suspension_groups: HashMap::new(), allowed_groups: HashMap::new(), in_call: false, paused: false, pause_reason: None, declarations: HashMap::new(), deliveries: tokio::task::JoinSet::new() }
+        let retries = ImageRetries::new(assembled.image_retry);
+        Book { retries, outcomes: Arc::default(), epoch: tokio::time::Instant::now(), assembled, queue, handle, seq: 0, places: HashMap::new(), keys: HashMap::new(), windows: HashMap::new(), known, video_order: BTreeMap::new(), video_applied: None, subscriptions: HashMap::new(), suspensions: HashMap::new(), suspension_groups: HashMap::new(), allowed_groups: HashMap::new(), in_call: false, paused: false, pause_reason: None, declarations: HashMap::new(), deliveries: tokio::task::JoinSet::new() }
     }
 
     pub(super) fn next_seq(&mut self) -> u64 {
@@ -40,14 +43,7 @@ impl Book {
                 }
             }
             Declared::KeySeek { key, fraction } => self.assembled.stage.seek_fraction(&key, fraction),
-            Declared::PlaceState { owner, state } => {
-                if let Some(place) = self.places.get(&owner) {
-                    if state == MediaState::Ready {
-                        self.assembled.tones.refresh(&place.item.url);
-                    }
-                    self.assembled.places.item_state(&place.item.url, state);
-                }
-            }
+            Declared::PlaceState { owner, state } => self.place_state(owner, state),
             Declared::WindowOpen { owner, kind } => self.open_window(owner, kind, reserve),
             Declared::WindowActive { owner, is_active } => self.set_window_active(owner, is_active),
             Declared::WindowReady { owner, listener } => self.window_ready(owner, listener),
@@ -71,7 +67,9 @@ impl Book {
             Declared::Player(event) => self.player(event),
             Declared::Lifecycle { foreground } => {
                 if foreground { self.assembled.signals.foreground() } else { self.assembled.signals.background() }
+                self.retry_all(if foreground { RetryEvent::Foreground } else { RetryEvent::Background });
             }
+            Declared::NetworkBack => self.retry_all(RetryEvent::NetworkBack),
             Declared::Memory(level) => self.assembled.signals.memory_warning(level),
             Declared::Preparation(preparation) => self.assembled.tones.set_preparation(preparation),
             Declared::MutedAll(muted) => self.assembled.stage.set_muted_all(muted),
@@ -89,12 +87,9 @@ impl Book {
         let assembled = self.assembled.clone();
         match query {
             Query::Retry(item) => {
-                if assembled.places.retry(&item.url) {
-                    assembled.stage.retry(&item);
-                    if let Some(keyed) = self.keys.get_mut(&item.url) { keyed.applied.playing = false; }
-                    self.flush(&item.url);
-                    self.publish_key(&item.url);
-                }
+                self.feed_retry(&item.url, RetryEvent::Restarted);
+                self.assembled.places.forget_failure(&item.url);
+                self.reload(&item);
                 Answer::Done
             }
             Query::ReadRoute(item) => Answer::Route(assembled.routes.play_url(&item)),
@@ -111,17 +106,108 @@ impl Book {
             }),
             Query::Decode(bytes) => self.running(reserve, slot, async move { Finished::Decode(assembled.routes.reserve_decode(bytes).await) }),
             Query::Capture(bytes) => self.running(reserve, slot, async move { Finished::Capture(assembled.routes.reserve_capture(bytes).await) }),
-            Query::Image { url, headers } => self.running(reserve, slot, async move {
-                let result = assembled.routes.image_bytes(&url, &headers, crate::memory::InputLimits::default().response_bytes).await;
-                let outcome = result.as_ref().map(|_| ()).map_err(ToString::to_string);
-                if assembled.routes.rekeys() {
-                    assembled.stage.announce_fetched(&url, assembled.routes.cache_key(&url, &headers), outcome);
-                } else {
-                    assembled.stage.announce_image(&url, outcome);
-                }
-                Finished::Image(result)
-            }),
+            Query::Image { url, headers } => {
+                let (outcomes, queue) = (self.outcomes.clone(), self.queue.clone());
+                self.running(reserve, slot, async move {
+                    let result = assembled.routes.image_load(&url, &headers, crate::memory::InputLimits::default().response_bytes).await;
+                    match &result {
+                        Ok(fetched) => {
+                            let from_network = fetched.source == crate::proxy::ImageOrigin::Network;
+                            outcomes.loaded(&url, from_network);
+                            if from_network { queue.wake().notify_one(); }
+                        }
+                        Err((_, transient)) => outcomes.failed(&url, *transient),
+                    }
+                    let result = result.map_err(|(error, _)| error);
+                    let outcome = result.as_ref().map(|_| ()).map_err(ToString::to_string);
+                    if assembled.routes.rekeys() {
+                        assembled.stage.announce_fetched(&url, assembled.routes.cache_key(&url, &headers), outcome);
+                    } else {
+                        assembled.stage.announce_image(&url, outcome);
+                    }
+                    Finished::Image(result)
+                })
+            }
         }
+    }
+
+    /// The host state of a place. An image key that became Failed or shown is told to its retry machine, on screen or off.
+    fn place_state(&mut self, owner: u64, state: MediaState) {
+        let Some(place) = self.places.get(&owner) else { return };
+        let (key, is_image) = (place.item.url.clone(), place.item.kind == Kind::Image);
+        if state == MediaState::Ready {
+            self.assembled.tones.refresh(&key);
+        }
+        let shown = matches!(state, MediaState::Ready | MediaState::Rendered | MediaState::Ended);
+        let was_failed = matches!(self.assembled.places.state(&key), MediaState::Failed { .. });
+        self.assembled.places.item_state(&key, state);
+        if !is_image {
+            return;
+        }
+        if shown {
+            self.feed_retry(&key, RetryEvent::Shown);
+        } else if !was_failed && matches!(self.assembled.places.state(&key), MediaState::Failed { .. }) {
+            let transient = self.outcomes.take(&key);
+            self.feed_retry(&key, RetryEvent::Failed { transient });
+            if self.keys.get(&key).is_some_and(|keyed| keyed.visible.is_empty()) {
+                self.feed_retry(&key, RetryEvent::Hidden);
+            }
+        }
+    }
+
+    /// Loads a failed key again: the app asked, or its retry machine did.
+    fn reload(&mut self, item: &MediaItem) {
+        if self.assembled.places.retry(&item.url) {
+            self.assembled.stage.retry(item);
+            if let Some(keyed) = self.keys.get_mut(&item.url) { keyed.applied.playing = false; }
+            self.flush(&item.url);
+            self.publish_key(&item.url);
+        }
+    }
+
+    fn reload_keys(&mut self, keys: Vec<String>) {
+        for key in keys {
+            let item = self.keys.get(&key)
+                .and_then(|keyed| keyed.visible.iter().next_back())
+                .and_then(|(_, owner)| self.places.get(owner))
+                .map(|place| place.item.clone());
+            if let Some(item) = item { self.reload(&item); }
+        }
+    }
+
+    fn now_ms(&self) -> u64 {
+        u64::try_from(self.epoch.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    fn feed_retry(&mut self, key: &str, event: RetryEvent) {
+        let now = self.now_ms();
+        if self.retries.feed(key, event, now) {
+            self.reload_keys(vec![key.to_string()]);
+        }
+    }
+
+    fn retry_all(&mut self, event: RetryEvent) {
+        let now = self.now_ms();
+        let keys = self.retries.broadcast(event, now);
+        self.reload_keys(keys);
+    }
+
+    /// Takes the loads of other images and the delays that passed.
+    pub(super) fn run_retries(&mut self) {
+        let now = self.now_ms();
+        let keys = self.retries.other_loaded(&self.outcomes, now);
+        self.reload_keys(keys);
+        let keys = self.retries.due(now);
+        self.reload_keys(keys);
+        #[cfg(test)]
+        {
+            *self.assembled.retry_due.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = self.retries.next_due();
+        }
+    }
+
+    /// Absent while no key waits: the executor then has no timer.
+    pub(super) fn retry_deadline(&self) -> Option<tokio::time::Instant> {
+        self.retries.next_due().map(|due| self.epoch + std::time::Duration::from_millis(due))
     }
 
     /// The reservation and the entry place move into the work and are freed when it ends or is dropped, never earlier.
@@ -195,11 +281,16 @@ impl Book {
     // Places: incremental per-key aggregation
 
     pub(super) fn open_place(&mut self, owner: u64, item: MediaItem, reserve: Reserve) {
+        if item.kind == Kind::Image {
+            self.outcomes.track(&item.url);
+            self.assembled.places.hold(&item.url);
+        }
         let keyed = self.keys.entry(item.url.clone()).or_default();
         keyed.owners += 1;
         keyed.owner_ids.insert(owner);
         let state = PlaybackState { playing: false, wish: false, reason: None, refused: None, attempt: 0 };
-        self.places.insert(owner, Place { item, input: PlaceInput::default(), declared: 0, intent: 0, _opened: reserve, updated: Reserve::none(), emitted: state.clone(), state, forgotten: None, playback: Hub::new(self.handle.clone()), watchers: Vec::new() });
+        let identity = self.assembled.routes.cache_key(&item.url, &item.headers);
+        self.places.insert(owner, Place { item, identity, input:PlaceInput::default(), declared: 0, intent: 0, _opened: reserve, updated: Reserve::none(), emitted: state.clone(), state, forgotten: None, playback: Hub::new(self.handle.clone()), watchers: Vec::new() });
     }
 
     pub(super) fn update_place(&mut self, entry: u64, owner: u64, mut input: PlaceInput, reserve: Reserve) {
@@ -228,6 +319,11 @@ impl Book {
         let was_playing = keyed.applied.playing;
         let previous = std::mem::replace(&mut place.input, input.clone());
         place.updated = reserve;
+        match (previous.visible, input.visible) {
+            (false, true) => self.assembled.failures.places().enter(&place.identity),
+            (true, false) => self.assembled.failures.places().leave(&place.identity),
+            _ => {}
+        }
         withdraw(keyed, owner, &previous, place.declared, place.intent);
         place.intent = intent;
         place.declared = if input.visible { intent } else { 0 };
@@ -332,6 +428,9 @@ impl Book {
             }
         }
         let key = place.item.url.clone();
+        if place.input.visible {
+            self.assembled.failures.places().leave(&place.identity);
+        }
         if let Some(keyed) = self.keys.get_mut(&key) {
             withdraw(keyed, owner, &place.input, place.declared, place.intent);
             keyed.owners -= 1;
@@ -341,6 +440,10 @@ impl Book {
         self.publish_key(&key);
         if self.keys.get(&key).is_some_and(|keyed| keyed.owners == 0) {
             self.keys.remove(&key);
+            self.outcomes.forget(&key);
+            // The last owner of a shared url can be of another kind than the image that held it.
+            self.feed_retry(&key, RetryEvent::Released);
+            self.assembled.places.release_hold(&key);
             if key.trim().is_empty() {
                 self.assembled.stage.clear_refusal(&key);
             }
@@ -354,10 +457,11 @@ impl Book {
             stage.refuse_source(key);
             return;
         }
-        self.assembled.failures.places().set(key, !keyed.visible.is_empty());
         let visible = keyed.visible.iter().next_back().and_then(|(_, owner)| self.places.get(owner)).map(|place| place.item.clone());
+        let mut image_returned = false;
         match (visible, keyed.applied.source.is_some()) {
             (Some(source), false) => {
+                image_returned = source.kind == Kind::Image;
                 stage.visible(source.clone(), true);
                 keyed.applied.source = Some(source);
             }
@@ -412,13 +516,21 @@ impl Book {
             if pinned { stage.pin(key) } else { stage.unpin(key) }
             keyed.applied.pinned = pinned;
         }
-        if keyed.visible.is_empty() {
+        let hidden = keyed.visible.is_empty();
+        if hidden {
             if let Some(source) = keyed.applied.source.take() {
                 stage.visible(source, false);
             }
         }
         if keyed.owners == 0 {
             keyed.applied = Applied::default();
+        }
+        if hidden {
+            self.feed_retry(key, RetryEvent::Hidden);
+        }
+        if image_returned {
+            self.assembled.places.restore_failure(key);
+            self.feed_retry(key, RetryEvent::Returned);
         }
     }
 }

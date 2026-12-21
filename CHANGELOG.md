@@ -5,11 +5,20 @@
 ### Added
 
 - An opening option lets the player switch HLS quality; it is off by default.
+- A visible image that failed on a network error loads again by itself.
+
+### Changed
+
+- The Android library declares the ACCESS_NETWORK_STATE permission.
+- Rust `LoadError` has `reason` and `transient` fields.
+- Rust `Prefetcher.set_shown` replaces `unshow_whole`.
 
 ### Fixed
 
+- A permanently rejected prefetch load stays stopped after an automatic resume.
 - A visible image waits for a busy download lane while other downloads still progress.
 - HLS films with many audio tracks start without loading each track on Android.
+- A cancelled playback download keeps up to one block and can resume it.
 
 ## 3.75.0 - 2026-12-21
 
@@ -45,7 +54,7 @@
 
 - HLS playlists load in their own parallel lane, eight at once by default.
 - A cache key pattern with a token group caches playlists and serves them with the current token.
-- The cache keeps 500 MB of device storage free and shrinks its budget itself.
+- The cache keeps 500 MiB of device storage free and shrinks its budget itself.
 - Cached playlists unopened for seven days are removed.
 
 ### Fixed

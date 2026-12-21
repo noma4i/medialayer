@@ -101,7 +101,8 @@ impl Prefetcher {
         if wanted.is_empty() {
             state.last.remove(&key);
         } else {
-            state.last.insert(key.clone(), (wanted.clone(), sources.clone()));
+            let declared = sources.iter().map(|(key, source)| (key.clone(), WindowSource { source: source.clone(), rejected: false })).collect();
+            state.last.insert(key.clone(), (wanted.clone(), declared));
             state.windows.insert(key, wanted.clone());
         }
         for job in &diff.to_cancel {
@@ -130,8 +131,8 @@ impl Prefetcher {
             keys.insert(key);
         }
         for (jobs, sources) in state.last.values_mut() {
-            sources.retain(|key, source| {
-                if source.url != url { return true; }
+            sources.retain(|key, declared| {
+                if declared.source.url != url { return true; }
                 keys.insert(key.clone());
                 false
             });
@@ -202,13 +203,25 @@ impl Prefetcher {
     }
 
     fn restart(&self) {
-        let windows: Vec<_> =
-            self.shared.state().last.iter().map(|(key, (jobs, sources))| (key.clone(), jobs.clone(), sources.clone())).collect();
-        for (key, jobs, sources) in windows {
-            self.apply_window(key, jobs, sources, None);
-        }
+        let tuning = self.shared.tuning();
         let now = Duration::from_millis(self.shared.clock.now_ms());
+        // One lock for the read and the start: a newer declaration never loses to an older snapshot.
         let mut state = self.shared.state();
+        let windows: Vec<(WindowKey, Vec<(PrefetchJob, Source)>)> = state.last.iter().map(|(window, (jobs, sources))| {
+            let allowed = jobs.iter().filter_map(|job| {
+                let declared = sources.get(&job.key).filter(|declared| !declared.rejected)?;
+                Some((job.clone(), declared.source.clone()))
+            });
+            (window.clone(), allowed.collect())
+        }).collect();
+        for (window, jobs) in windows {
+            let previous = state.windows.insert(window, jobs.iter().map(|(job, _)| job.clone()).collect()).unwrap_or_default();
+            let previous: HashSet<&str> = previous.iter().map(|job| job.key.as_str()).collect();
+            for (job, source) in jobs {
+                let entering = !previous.contains(job.key.as_str());
+                self.start(&mut state, StartJob { key: job.key, source, distance: job.priority.unsigned_abs() as usize, entering }, now, &tuning);
+            }
+        }
         let wholes: Vec<_> = state.wholes.iter().map(|(key, held)| (key.clone(), held.source.clone())).collect();
         for (key, source) in wholes {
             self.start_whole(&mut state, key, source, now, false);
@@ -224,9 +237,10 @@ impl Prefetcher {
         let tuning = self.shared.tuning();
         let now = Duration::from_millis(self.shared.clock.now_ms());
         let mut state = self.shared.state();
+        state.set_rejected(&key, false);
         let wanted: Vec<_> = state.last.iter().filter_map(|(window, (jobs, sources))| {
             let job = jobs.iter().find(|job| job.key == key)?.clone();
-            Some((window.clone(), job, sources.get(&key)?.clone()))
+            Some((window.clone(), job, sources.get(&key)?.source.clone()))
         }).collect();
         let mut refused = None;
         if let Some(whole) = state.wholes.get(&key).map(|held| held.source.clone()) {
@@ -251,16 +265,23 @@ impl Prefetcher {
         self.admit_whole(WINDOW_OWNER, source, true);
     }
 
-    /// The place left the screen: its queued whole goes back behind the places that are still seen.
-    pub fn unshow_whole(&self, source: &Source) {
+    /// A shown whole goes ahead of the queue, a whole that left the screen goes back behind the seen ones.
+    /// Never requests a load. False when no whole hold has this key.
+    pub fn set_shown(&self, source: &Source, shown: bool) -> bool {
         let key = self.shared.loader.cache_key(&source.url, &source.headers);
-        let mut state = self.shared.state();
-        if let Some(held) = state.wholes.get_mut(&key) {
-            held.shown = false;
+        Prefetcher::show_hold(&mut self.shared.state(), &key, shown)
+    }
+
+    fn show_hold(state: &mut PrefetchState, key: &str, shown: bool) -> bool {
+        if let Some(job) = state.running.get(key) {
+            job.distance.store(if shown { 0 } else { usize::MAX }, Ordering::SeqCst);
         }
-        if let Some(job) = state.running.get(&key) {
-            job.distance.store(usize::MAX, Ordering::SeqCst);
+        let Some(held) = state.wholes.get_mut(key) else { return false };
+        held.shown = shown;
+        if shown {
+            held.owners.insert(WINDOW_OWNER);
         }
+        true
     }
 
     /// A place shows a url that a whole hold also holds, with another strategy: one trace line per url, the load itself is shared by key.
@@ -292,15 +313,13 @@ impl Prefetcher {
             self.refuse_whole(state, key, source);
             return;
         }
-        let held = state.wholes.entry(key.clone()).or_insert_with(|| WholeHold { source: source.clone(), owners: HashSet::new(), pending: false, shown: false, traced: false });
+        let held = state.wholes.entry(key.clone()).or_insert_with(|| WholeHold { source: source.clone(), owners: HashSet::new(), pending: false, rejected: false, shown: false, traced: false });
         held.owners.insert(owner);
         held.shown |= shown;
         state.set_whole_pending(&key, true);
         self.start_whole(&mut state, key.clone(), source, now, true);
         if shown {
-            if let Some(job) = state.running.get(&key) {
-                job.distance.store(0, Ordering::SeqCst);
-            }
+            Prefetcher::show_hold(&mut state, &key, true);
         }
     }
 
@@ -348,6 +367,12 @@ impl Prefetcher {
     }
 
     fn start_whole(&self, state: &mut PrefetchState, key: String, source: Source, now: Duration, entering: bool) {
+        if let Some(held) = state.wholes.get_mut(&key) {
+            if held.rejected && !entering {
+                return;
+            }
+            held.rejected = false;
+        }
         // A failed hold gave its place back: without a free one it waits for a later restart.
         if !state.has_whole_room(&key, false, self.shared.tuning().max_entries) {
             return;

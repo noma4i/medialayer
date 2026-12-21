@@ -87,13 +87,28 @@ hold.release()
 - **Waiting for a slot.** An image on screen waits while the image lane is alive: each new or finished download and each received byte renews the wait. It fails only after the origin timeout plus 10 seconds without any of them (40 seconds with the default `timeout` of 30 seconds). An image prefetch, a video, an audio and a playlist wait 10 seconds. A prefetched image that comes on screen while it waits starts the longer wait at that moment. See [failures](failures.md).
 - **Cancel.** Moving the window, scrolling and hiding the place do not cancel it. `purge(url)` and `clear` make the library forget what it loaded, so the next declaration loads the source again. The library stops all loads when the app goes to the background and starts the unfinished ones again in the foreground. Releasing a declaration cancels the loads that no other declaration or window holds. Closing the library cancels all loads.
 - **Restart and resume.** Every finished block is on disk. A block cut by a restart is dropped. The next declaration skips the stored blocks and loads only the missing ones, so a half-loaded file resumes where it stopped.
-- **Errors.** A failed block is tried 3 times, with waits of 0.5 and 1 second between the tries. Then the load stops and keeps what it has. It starts again at the next declaration or when the app returns to the foreground. There are no background retries.
+- **Errors.** A block with a transient failure is tried 3 times, with waits of 0.5 and 1 second between the tries. Then the load stops and keeps every completed block. It starts again at the next declaration, at a manual retry or when the app returns to the foreground. A permanent rejection, such as HTTP 404, is tried once: the return to the foreground does not start it again, only a manual retry or a new declaration does. There are no background retries.
 - **Timeout.** Writing bytes or completing a block resets the wait limit. A stalled load reports `TimedOut` after its retries and retains completed blocks. Total download duration is not limited.
 - **Disk.** Eviction removes ordinary entries before stored `whole` parts. Each group uses the configured [eviction strategy](limits-and-eviction.md). Completion checks every part. Missing parts fail the load. Protection belongs to stored entries and ends when those entries are removed.
 - **Admission.** Pending whole declarations are limited by `dedupeMaxEntries`. Excess declarations receive a failed completion and can be declared again later. A source a place shows is never refused by this limit.
 - **Promotion.** Declaring a window source as whole downloads its remaining parts, including when its window load is still running.
 - **Reset.** Clear and purge cancel pending work and discard the remembered plan, byte accounting and completion state.
 - **Memory.** A `whole` load writes to disk in chunks and holds the same bounded proxy buffers as any download. The memory ceiling and the pool are unchanged.
+
+## Resume a cancelled playback download
+
+A player can drop its request while the library downloads a whole video or audio file for it. The library can keep the start it has written. A later request for the whole file, or from a position inside that start to the end, then asks the origin only for the rest.
+
+The scope is narrow:
+
+- The origin reported the length of the file, and the kept start is at most one block (1 MiB). A longer partial download is dropped.
+- Only a playback download that was cancelled is kept this way. Images and playlists are never kept, and neither is a whole download that failed with an error.
+- The kept start lives in the running process only. It does not survive a restart.
+- At most 8 unfinished downloads are kept, blocks and file starts together. The oldest is dropped first.
+- `clear`, `purge(url)` and stopping the proxy discard it.
+- An ordinary partial download is not a complete cache hit: the file does not count as cached.
+
+The library asks for the rest with a `Range` request, plus `If-Range` when the origin sent a strong `ETag`. A server is not obliged to support ranges. An answer with the whole file starts the download again from zero. An answer for another remainder or another version discards the kept start.
 
 ## Disk budgets
 

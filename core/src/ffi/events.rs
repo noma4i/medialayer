@@ -52,6 +52,11 @@ impl PlayerEvents {
         self.declare(Declared::Lifecycle { foreground: true });
     }
 
+    /// The device reached a network again: failed visible images are loaded again at once.
+    pub fn network_available(&self) {
+        self.declare(Declared::NetworkBack);
+    }
+
     pub fn background(&self) {
         self.declare(Declared::Lifecycle { foreground: false });
     }

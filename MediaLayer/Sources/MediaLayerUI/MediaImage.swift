@@ -174,6 +174,8 @@ public struct MediaImage<Content: View>: View {
   @State private var loaded: LoadedImage?
   @State private var state: MediaState = .idle
   @State private var loadTurn: UInt64 = 0
+  /// The load that ended with no image: it stays ended until the core gives a new turn, the source is another or the place is new.
+  @State private var settled: ImageAttempt?
   @State private var failure: ScopedFailure?
   @State private var claim = ClaimedMount()
   @State private var mountedItem: MediaItem?
@@ -219,6 +221,7 @@ public struct MediaImage<Content: View>: View {
       GeometryReader { geometry in
         ImageRequestView(source: source, context: context, points: geometry.size, scale: displayScale, contentMode: contentMode, waiting: { waitingFrame(context: context, size: geometry.size) }) { key, request in
           let shown = shownImage(for: key, request: request)
+          let job = ImageLoad(attempt: ImageAttempt(key: key, turn: loadTurn), active: isPlaying && claimsSource)
           ZStack(alignment: alignment) {
             if ImagePass.drawsPlaceholder(playing: isPlaying, shown: shown != nil) {
               PlaceholderView(item: source.item, ready: false, context: context)
@@ -240,8 +243,8 @@ public struct MediaImage<Content: View>: View {
           }
           .frame(width: geometry.size.width, height: geometry.size.height, alignment: alignment)
           .clipped()
-          .task(id: ImageLoad(key: key, active: isPlaying, turn: loadTurn)) {
-            if isPlaying { await load(key: key, request: request) }
+          .task(id: job) { [job] in
+            if job.active { await load(job.attempt, request: request) }
           }
           .task(id: framesJob(for: key)) { [job = framesJob(for: key)] in await decodeFrames(job) }
         }
@@ -299,10 +302,17 @@ public struct MediaImage<Content: View>: View {
   private var isPlaying: Bool { onScreen && !inBackground }
   private var reduceMotion: Bool { reduceMotionOverride ?? systemReduceMotion }
 
-  private struct ImageLoad: Equatable {
+  /// The place of the shown source is the mounted one, so a load reports to it.
+  private var claimsSource: Bool { mountedItem == source.item && mountedContext == context.map { ObjectIdentifier($0.places) } }
+
+  private struct ImageAttempt: Equatable {
     let key: ImageKey
-    let active: Bool
     let turn: UInt64
+  }
+
+  private struct ImageLoad: Equatable {
+    let attempt: ImageAttempt
+    let active: Bool
   }
 
   private struct ImageFollow: Equatable {
@@ -320,10 +330,13 @@ public struct MediaImage<Content: View>: View {
     let item = source.item
     let places = context?.places
     let current = places.map { ObjectIdentifier($0) }
-    if let mounted = mountedItem, !onScreen || mounted != item || mountedContext != current {
+    // Leaving the screen keeps the place, so the core keeps what it knows about a failure.
+    if let mounted = mountedItem, mounted != item || mountedContext != current {
       claim.close()
       mountedItem = nil
       mountedContext = nil
+      loadTurn = 0
+      settled = nil
     }
     guard let places else { return }
     if onScreen, mount == nil {
@@ -335,11 +348,11 @@ public struct MediaImage<Content: View>: View {
       let created = PlaceMount(places: places, item: item, playback: relay) { [gate = claim.gate] error in
         gate.deliver(token) { failure = ScopedFailure(item: item, state: .failed(detail: String(describing: error))) }
       }
-      created.update(.make(visible: true))
       mount = created
       mountedItem = item
       mountedContext = current
     }
+    mount?.update(.make(visible: onScreen))
   }
 
   private func shownImage(for key: ImageKey, request: ImageRequest?) -> PlatformImage? {
@@ -348,14 +361,18 @@ public struct MediaImage<Content: View>: View {
     return MediaImagePipeline.cachedImage(for: request, in: context.pipeline) ?? MediaImagePipeline.interimImage(for: source, in: context)
   }
 
-  private func load(key: ImageKey, request: ImageRequest?) async {
-    guard loaded?.key != key, let context, key.pixels != nil, let request else { return }
+  private func load(_ attempt: ImageAttempt, request: ImageRequest?) async {
+    let key = attempt.key
+    guard loaded?.key != key, settled != attempt, let context, key.pixels != nil, let request else { return }
     let tail = MediaTrace.tail(source.url)
     MediaTrace.emit("image", "load \(tail) start")
     let report: (@Sendable (MediaState) -> Void)? = mount.map { mount in { @Sendable state in mount.report(state) } }
     let container = await MediaImagePipeline.load(source, request: request, pipeline: context.pipeline, index: context.stillImages, report: report)
+    // A cancelled load has no result: the task that replaced it owns the state.
+    guard !Task.isCancelled else { return }
     MediaTrace.emit("image", "load \(tail) \(container == nil ? "failed" : "done")")
     let next = container.map { LoadedImage(key: key, image: $0.image, animated: $0.type == .gif || $0.type == .webp ? $0.data : nil) }
+    if next == nil { settled = attempt }
     loaded = next
   }
 

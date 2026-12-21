@@ -11,6 +11,8 @@ use super::book_keys::*;
 
 pub(super) struct Place {
     pub(super) item: MediaItem,
+    /// The cache key of the item's downloads, computed once at open.
+    pub(super) identity: String,
     pub(super) input: PlaceInput,
     pub(super) declared: u64,
     pub(super) intent: u64,
@@ -97,4 +99,8 @@ pub(crate) struct Book {
     pub(super) pause_reason: Option<crate::audio::PauseReason>,
     pub(super) declarations: HashMap<u64, Reserve>,
     pub(super) deliveries: tokio::task::JoinSet<()>,
+    pub(super) retries: super::image_retry::ImageRetries,
+    pub(super) outcomes: Arc<super::image_retry::ImageOutcomes>,
+    /// The zero of the retry clock.
+    pub(super) epoch: tokio::time::Instant,
 }

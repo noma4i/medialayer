@@ -233,7 +233,7 @@ async fn media(
                 return head_from_origin(inner, target, headers).await;
             }
             let blocks = needs_blocks(range) || first_block_is_stored(inner, &key, range).await;
-            if blocks && !inner.ignores_range(&key) {
+            if blocks && !inner.ignores_range(&key) && !inner.continues_parked(&key, range) {
                 if let Some(response) = block_range_response(inner, target, headers.clone(), range).await {
                     return response;
                 }

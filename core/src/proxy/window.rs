@@ -318,7 +318,7 @@ impl ProxyShared {
             tokio::pin!(nudged);
             nudged.as_mut().enable();
             let ahead = self.windows.ahead(&stream);
-            if index <= ahead || self.store.contains(key).await || locked(&self.flights).contains_key(key) {
+            if index <= ahead || self.store.contains(key).await || self.is_downloading(key) {
                 return;
             }
             let Some(position) = self.playhead_position(&stream).await else { return };

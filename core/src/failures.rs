@@ -46,7 +46,7 @@ pub struct DownloadHolder {
 /// The cache keys that have a visible place now, written by the ingress book and read when a failure is reported.
 #[derive(Default)]
 pub struct PlaceVisibility {
-    keys: Mutex<std::collections::HashSet<String>>,
+    keys: Mutex<std::collections::HashMap<String, usize>>,
     attached: AtomicBool,
 }
 
@@ -55,18 +55,25 @@ impl PlaceVisibility {
         self.attached.store(true, Ordering::SeqCst);
     }
 
-    pub fn set(&self, key: &str, visible: bool) {
+    /// One more visible place of this cache key.
+    pub fn enter(&self, key: &str) {
         let mut keys = self.keys.lock().unwrap_or_else(PoisonError::into_inner);
-        if visible {
-            if !keys.contains(key) { keys.insert(key.to_string()); }
-        } else {
+        *keys.entry(key.to_string()).or_default() += 1;
+    }
+
+    /// One visible place of this cache key is gone; pairs with `enter`.
+    pub fn leave(&self, key: &str) {
+        let mut keys = self.keys.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(count) = keys.get_mut(key) else { return };
+        *count -= 1;
+        if *count == 0 {
             keys.remove(key);
         }
     }
 
     pub fn state(&self, key: &str) -> Option<bool> {
         if !self.attached.load(Ordering::SeqCst) { return None; }
-        Some(self.keys.lock().unwrap_or_else(PoisonError::into_inner).contains(key))
+        Some(self.keys.lock().unwrap_or_else(PoisonError::into_inner).contains_key(key))
     }
 }
 

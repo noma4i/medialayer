@@ -7,6 +7,9 @@ mod book_windows;
 mod clean;
 mod command;
 mod executor;
+mod image_retry;
+#[cfg(test)]
+mod image_retry_tests;
 mod limits;
 mod queue;
 pub(super) mod readiness;
@@ -28,6 +31,8 @@ mod ingress_close_tests;
 mod ingress_playback_tests;
 #[cfg(test)]
 mod ingress_places_tests;
+#[cfg(test)]
+mod ingress_retry_tests;
 #[cfg(test)]
 mod ingress_queue_tests;
 #[cfg(test)]

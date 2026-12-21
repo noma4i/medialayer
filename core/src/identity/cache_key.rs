@@ -45,7 +45,7 @@ impl KeyRule {
         !self.namespace_headers.is_empty() || !self.rewrites.is_empty()
     }
 
-    /// The key of a request: the url after the rewrites in order (a playlist url stays whole), then the namespace of the listed header values.
+    /// The key of a request: the url after the rewrites in order (a playlist url stays whole unless a rewrite with a `token` group matches it), then the namespace of the listed header values.
     pub fn key(&self, url: &str, headers: &HashMap<String, String>) -> String {
         let base = self.rewritten(url);
         let selected: HashMap<String, String> = headers

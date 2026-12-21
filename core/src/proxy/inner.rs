@@ -2,7 +2,8 @@ use super::buffer::Buffers;
 use super::byte_store::{ByteStore, StoreWriter};
 use super::config::Config;
 use super::flight::{download, Flight, FlightOutcome, FlightSubscription};
-use super::route::block_key;
+use super::route::{block_key, is_remainder, ByteRange};
+use crate::fetch::header_value;
 use super::tasks::Tasks;
 use super::window::Windows;
 use crate::hls::is_manifest_url;
@@ -50,9 +51,27 @@ pub(super) struct Listener {
 
 type ProbeEntry = (Arc<tokio::sync::Mutex<()>>, usize);
 
+/// An unfinished download: a block, or with `whole` the start of an object.
 pub(super) struct ParkedWriter {
     pub writer: Box<dyn StoreWriter>,
     pub written: u64,
+    pub whole: Option<Representation>,
+}
+
+/// What the remainder of a whole download must still be part of.
+#[derive(Debug, Clone)]
+pub(super) struct Representation {
+    pub total: u64,
+    pub content_type: Option<String>,
+    pub etag: Option<String>,
+}
+
+impl Representation {
+    pub fn is_continued_by(&self, headers: &HashMap<String, String>, start: u64) -> bool {
+        // A held tag is strong: a weak or another tag in the answer names other bytes.
+        let same_tag = self.etag.as_deref().is_none_or(|held| header_value(headers, "etag").is_none_or(|answered| answered == held));
+        same_tag && is_remainder(headers, start, self.total)
+    }
 }
 
 /// A cache key belongs to `url` when it is the url itself or one of its `#` variants.
@@ -387,7 +406,7 @@ impl ProxyShared {
     }
 
     pub fn existing_flight(&self, url: &str, headers: &HashMap<String, String>) -> Option<FlightSubscription> {
-        locked(&self.flights).get(&self.key(url, headers)).map(|flight| {
+        locked(&self.flights).get(&self.key(url, headers)).filter(|flight| !flight.is_retired()).map(|flight| {
             flight.promote();
             flight.subscribe()
         })
@@ -424,7 +443,7 @@ impl ProxyShared {
     ) -> FlightSubscription {
         let (flight, subscription, created) = {
             let mut flights = locked(&self.flights);
-            match flights.get(&key) {
+            match flights.get(&key).filter(|flight| !flight.is_retired()) {
                 Some(existing) => {
                     if !priority.is_prefetch() {
                         existing.promote();
@@ -516,8 +535,24 @@ impl ProxyShared {
         }
     }
 
-    pub fn park(&self, key: &str, parked: ParkedWriter) {
-        locked(&self.parked).insert(key, parked, |_, _| false);
+    /// Refuses the writer of a replaced flight, of one begun before an invalidation and of a stopped proxy.
+    pub fn park(&self, flight: &Arc<Flight>, writer: ParkedWriter) {
+        let flights = locked(&self.flights);
+        let mut parked = locked(&self.parked);
+        let current = flights.get(&flight.key).is_some_and(|current| Arc::ptr_eq(current, flight));
+        if current && self.epoch() == flight.epoch && !self.stopped.load(Ordering::SeqCst) {
+            parked.insert(&flight.key, writer, |_, _| false);
+        }
+    }
+
+    pub fn parked_whole(&self, key: &str) -> Option<(u64, Representation)> {
+        locked(&self.parked).get(key).and_then(|parked| parked.whole.clone().map(|whole| (parked.written, whole)))
+    }
+
+    /// An open-ended range that starts inside a kept whole download.
+    pub fn continues_parked(&self, key: &str, range: Option<ByteRange>) -> bool {
+        let Some(ByteRange::From { start: start @ 1.., end: None }) = range else { return false };
+        self.parked_whole(key).is_some_and(|(written, _)| start <= written)
     }
 
     pub fn parked_len(&self, key: &str) -> u64 {
@@ -581,15 +616,17 @@ impl ProxyShared {
     }
 
     pub fn retire_if_abandoned(&self, flight: &Arc<Flight>) -> bool {
-        let mut flights = locked(&self.flights);
+        let _flights = locked(&self.flights);
         if !flight.is_abandoned() {
             return false;
         }
-        if flights.get(&flight.key).is_some_and(|current| Arc::ptr_eq(current, flight)) {
-            flights.remove(&flight.key);
-            #[cfg(test)]
-            crate::test_signal::fire();
-        }
+        flight.retire();
+        #[cfg(test)]
+        crate::test_signal::fire();
         true
+    }
+
+    pub fn is_downloading(&self, key: &str) -> bool {
+        locked(&self.flights).get(key).is_some_and(|flight| !flight.is_retired())
     }
 }

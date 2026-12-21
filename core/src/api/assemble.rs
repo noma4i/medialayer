@@ -56,6 +56,19 @@ impl Default for PoolSettings {
     }
 }
 
+/// The automatic reload of a failed visible image: the delays of the timed tries and the least time between tries that another loaded image starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImageRetryConfig {
+    pub delays_ms: [u64; 4],
+    pub gap_ms: u64,
+}
+
+impl Default for ImageRetryConfig {
+    fn default() -> Self {
+        ImageRetryConfig { delays_ms: [2_000, 10_000, 30_000, 60_000], gap_ms: 30_000 }
+    }
+}
+
 pub struct Assembly {
     pub failures: Arc<crate::failures::Failures>,
     pub dir: PathBuf,
@@ -73,6 +86,7 @@ pub struct Assembly {
     pub eviction_overrides: HashMap<crate::cache::Kind, EvictionStrategy>,
     pub silent: bool,
     pub watchdog: WatchdogConfig,
+    pub image_retry: ImageRetryConfig,
 }
 
 pub struct Parts {
@@ -92,6 +106,7 @@ pub struct Parts {
     pub device: DeviceMemory,
     pub change: Arc<Change>,
     pub pool: PoolSettings,
+    pub image_retry: ImageRetryConfig,
 }
 
 pub fn ledger_for(limits: &Limits, device: DeviceMemory) -> Ledger {
@@ -183,7 +198,7 @@ impl PrefetchControl for Prefetcher {
 }
 
 pub async fn assemble(config: Assembly) -> Result<Parts, MediaError> {
-    let Assembly { failures, dir, fetcher, settings, factory, device, defaults, pool, namespace_headers, cache_key_rewrites, adaptive_bitrate, image_windows, forward_headers, eviction_overrides, silent, watchdog } = config;
+    let Assembly { failures, dir, fetcher, settings, factory, device, defaults, pool, namespace_headers, cache_key_rewrites, adaptive_bitrate, image_windows, forward_headers, eviction_overrides, silent, watchdog, image_retry } = config;
     #[cfg(test)]
     if let Some(delay) = super::test_support::assembly_delay(&dir) {
         tokio::time::sleep(delay).await;
@@ -238,5 +253,5 @@ pub async fn assemble(config: Assembly) -> Result<Parts, MediaError> {
             failures,
         },
     );
-    Ok(Parts { cache, proxy, prefetcher, stage, places, routes, tones, settings, ledger, clock, defaults, limits, rejected, device, change, pool })
+    Ok(Parts { cache, proxy, prefetcher, stage, places, routes, tones, settings, ledger, clock, defaults, limits, rejected, device, change, pool, image_retry })
 }

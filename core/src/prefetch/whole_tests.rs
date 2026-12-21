@@ -80,7 +80,7 @@ async fn inv_strategy_06_whole_hls_above_budget_never_reports_complete() {
         stack.fetcher.route(&format!("https://o.test/hls/{name}"), Script::ok(vec![7; MIB]));
     }
     let result = super::whole::load_whole(&ProxyLoader::new(stack.proxy.clone()), &whole(MASTER, SourceKind::Video), Duration::from_secs(5)).await;
-    assert!(matches!(result, Outcome::Failed(_)), "incomplete HLS reported success: {result:?}");
+    assert!(matches!(result.outcome, Outcome::Failed(_)), "incomplete HLS reported success: {:?}", result.outcome);
 }
 
 #[tokio::test]

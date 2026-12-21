@@ -109,6 +109,98 @@ async fn inv_strategy_25_a_window_load_then_a_whole_declaration_reach_the_networ
 }
 
 #[tokio::test]
+async fn inv_image_122_whole_image_rejected_for_good_is_asked_once_until_a_retry_or_a_new_declaration() {
+    let stack = stack().await;
+    stack.fetcher.route(URL, Script::ok(Vec::new()).status(404));
+    let prefetcher = over_proxy(&stack);
+    let mut events = prefetcher.settled();
+
+    prefetcher.keep_whole(photo(CacheStrategy::Whole));
+    assert!(matches!(next(&mut events).await.outcome, Outcome::Failed(_)));
+    assert_eq!(stack.fetcher.calls_for(URL), 1);
+
+    prefetcher.set_foreground_busy(true);
+    prefetcher.set_foreground_busy(false);
+    prefetcher.resume();
+    let counters = prefetcher.counters();
+    assert_eq!((prefetcher.live_tasks(), counters.requested, counters.failed), (0, 1, 1));
+    assert_eq!(stack.fetcher.calls_for(URL), 1);
+
+    prefetcher.retry(&photo(CacheStrategy::Whole));
+    assert!(matches!(next(&mut events).await.outcome, Outcome::Failed(_)));
+    assert_eq!(stack.fetcher.calls_for(URL), 2);
+
+    prefetcher.hold_whole(1, photo(CacheStrategy::Whole));
+    assert!(matches!(next(&mut events).await.outcome, Outcome::Failed(_)));
+    assert_eq!(stack.fetcher.calls_for(URL), 3);
+}
+
+#[tokio::test]
+async fn inv_image_122_window_rejection_is_asked_once_until_a_retry_or_a_new_declaration() {
+    let stack = stack().await;
+    stack.fetcher.route(URL, Script::ok(Vec::new()).status(404));
+    let prefetcher = over_proxy(&stack);
+    let mut events = prefetcher.settled();
+    let declare = || prefetcher.set_image_window("chat", 0, vec![vec![photo(CacheStrategy::Window)]]);
+
+    declare();
+    assert!(matches!(next(&mut events).await.outcome, Outcome::Failed(_)));
+    assert_eq!(stack.fetcher.calls_for(URL), 1);
+
+    for _ in 0..3 {
+        prefetcher.set_foreground_busy(true);
+        prefetcher.set_foreground_busy(false);
+        prefetcher.resume();
+        let (requested, live) = (prefetcher.counters().requested, prefetcher.live_tasks());
+        if live > 0 {
+            next(&mut events).await;
+        }
+        assert_eq!((requested, live, stack.fetcher.calls_for(URL)), (1, 0, 1), "(requested, live_tasks, origin)");
+    }
+
+    prefetcher.retry(&photo(CacheStrategy::Window));
+    assert!(matches!(next(&mut events).await.outcome, Outcome::Failed(_)));
+    assert_eq!(stack.fetcher.calls_for(URL), 2);
+    prefetcher.resume();
+    assert_eq!((prefetcher.counters().requested, prefetcher.live_tasks()), (2, 0), "a retry refused for good");
+
+    declare();
+    assert!(matches!(next(&mut events).await.outcome, Outcome::Failed(_)));
+    assert_eq!(stack.fetcher.calls_for(URL), 3);
+    prefetcher.resume();
+    assert_eq!((prefetcher.counters().requested, prefetcher.live_tasks()), (3, 0), "a declaration refused for good");
+}
+
+#[tokio::test]
+async fn inv_image_122_window_refused_for_now_is_asked_again_on_foreground() {
+    let stack = stack().await;
+    stack.fetcher.route(URL, Script::ok(Vec::new()).status(503));
+    let prefetcher = over_proxy(&stack);
+    let mut events = prefetcher.settled();
+
+    prefetcher.set_image_window("chat", 0, vec![vec![photo(CacheStrategy::Window)]]);
+    assert!(matches!(next(&mut events).await.outcome, Outcome::Failed(_)));
+    assert_eq!(stack.fetcher.calls_for(URL), 1);
+
+    prefetcher.set_foreground_busy(true);
+    prefetcher.set_foreground_busy(false);
+    assert!(matches!(next(&mut events).await.outcome, Outcome::Failed(_)));
+    assert_eq!((prefetcher.counters().requested, stack.fetcher.calls_for(URL)), (2, 2));
+}
+
+#[tokio::test]
+async fn inv_image_122_whole_image_refused_for_now_is_still_asked_three_times() {
+    let stack = stack().await;
+    stack.fetcher.route(URL, Script::ok(Vec::new()).status(503));
+    let prefetcher = over_proxy(&stack);
+    let mut events = prefetcher.settled();
+
+    prefetcher.keep_whole(photo(CacheStrategy::Whole));
+    assert!(matches!(next(&mut events).await.outcome, Outcome::Failed(_)));
+    assert_eq!(stack.fetcher.calls_for(URL), 3);
+}
+
+#[tokio::test]
 async fn inv_strategy_26_a_declaration_made_right_after_a_release_leaves_exactly_one_live_fetch() {
     let rig = rig();
     rig.loader.hang(URL);

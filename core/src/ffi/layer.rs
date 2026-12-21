@@ -9,6 +9,7 @@ use super::owned::{MediaPlace, MediaPlayer, MediaWholeDeclaration, MediaWindow, 
 use crate::audio::{AudioFocus, AudioOwner};
 use super::ready::Ready;
 use crate::analysis::MediaTone;
+use crate::api::ImageRetryConfig;
 use crate::api::TonePreparation;
 use crate::api::{
     assemble, placeholder_for, Placeholder, Assembly, Kind, MediaError, MediaItem, MediaState, MediaStats, Parts, PlaybackRoute,
@@ -46,7 +47,7 @@ pub struct OpenConfig {
     pub pool: PoolSettings,
     #[uniffi(default = [])]
     pub namespace_headers: Vec<String>,
-    /// Rewrites applied in order to the url of a source to get its cache key. A playlist url is never rewritten. The origin still gets the real url.
+    /// Rewrites applied in order to the url of a source to get its cache key. A playlist url is rewritten only when a rewrite with a named `token` group matches it. The origin still gets the real url.
     #[uniffi(default = [])]
     pub cache_key_rewrites: Vec<KeyRewrite>,
     /// The player switches the HLS quality itself: a master is served with all its variants. Prefetch still warms the first one only.
@@ -268,6 +269,10 @@ impl MediaLayer {
     }
 
     pub(crate) fn build(config: OpenConfig, pause: Pause) -> Result<Arc<MediaLayer>, MediaError> {
+        MediaLayer::build_retrying(config, pause, ImageRetryConfig::default())
+    }
+
+    pub(crate) fn build_retrying(config: OpenConfig, pause: Pause, image_retry: ImageRetryConfig) -> Result<Arc<MediaLayer>, MediaError> {
         let defaults = crate::limits::Limits::try_from(config.defaults)?;
         defaults.validate()?;
         let ingress = config.ingress.unwrap_or_default();
@@ -307,6 +312,7 @@ impl MediaLayer {
             ].into_iter().filter_map(|(kind, evict)| evict.map(|evict| (kind, evict.into()))).collect(),
             silent: config.silent,
             watchdog: WatchdogConfig::default(),
+            image_retry,
         };
         let layer = MediaLayer::assembling_with(runtime, assemble(assembly), config.memory_releaser, key_rule, ingress, pause, failures);
         *layer.audio.lock().unwrap_or_else(PoisonError::into_inner) = AudioOwner::new(config.audio_focus);

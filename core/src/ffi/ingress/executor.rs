@@ -79,6 +79,7 @@ pub(crate) async fn run(queue: Arc<InputQueue>, ready: Arc<Ready<Assembled>>, pa
         pause.passed().await;
         free(&queue);
         for key in book.assembled.stage.take_playback_changes() { book.publish_key(&key); }
+        book.run_retries();
         match queue.next() {
             Upcoming::Release(owner, kind) => {
                 book.release(owner, kind);
@@ -89,10 +90,14 @@ pub(crate) async fn run(queue: Arc<InputQueue>, ready: Arc<Ready<Assembled>>, pa
                     book.apply(popped.seq, popped.command, popped.reserve, popped.slot);
                 }
             }
-            Upcoming::Idle => tokio::select! {
-                _ = queue.wake().notified() => {},
-                _ = book.assembled.stage.playback_wake().notified() => {},
-            },
+            Upcoming::Idle => {
+                let due = book.retry_deadline();
+                tokio::select! {
+                    _ = queue.wake().notified() => {},
+                    _ = book.assembled.stage.playback_wake().notified() => {},
+                    _ = tokio::time::sleep_until(due.unwrap_or_else(tokio::time::Instant::now)), if due.is_some() => {},
+                }
+            }
             Upcoming::Ended(error) => {
                 book.terminate(&error);
                 answer(queue.drain(), &error);

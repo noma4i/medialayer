@@ -161,9 +161,7 @@ private fun ImageBody(source: MediaSource, preview: MediaSource?, item: MediaIte
   }
   val request = remember(media, source, pixels, scale, placementPixels, resting, animation.repeats, dimensions, rated, loadTurn) {
     val request = imageRequest(context, source, pixels, scale, media, placementPixels, resting, animation.repeats, media.viewDecodeAdmit(), dimensions, rate, playback = true)
-    request.newBuilder().apply {
-      if (loadTurn != 0uL) memoryCacheKeyExtra("retry", loadTurn.toString())
-    }.build()
+    if (loadTurn == 0uL) request else request.newBuilder().memoryCacheKeyExtra("retry", loadTurn.toString()).build()
   }
   // The shown image belongs to the load identity: a blurHash that only arrives later changes the item, not the picture.
   val state = remember(item.loadIdentity()) { mutableStateOf<MediaState>(MediaState.Idle) }
@@ -174,7 +172,9 @@ private fun ImageBody(source: MediaSource, preview: MediaSource?, item: MediaIte
     if (heardBy.value != null && heardBy.value !== mount && held != MediaState.Idle) { mount.report(held); heardBy.value = mount }
   }
   val animated = remember { mutableStateOf<Animatable?>(null) }
-  LaunchedEffect(failure.value, item) { failure.value.of(item)?.let { state.value = it } }
+  LaunchedEffect(failure.value, item) {
+    failure.value.of(item)?.let { state.value = it }
+  }
   // The load the animated drawable belongs to: after an item swap the old drawable reports nothing.
   val drawnLoad = remember { mutableStateOf<List<Any?>?>(null) }
   val currentRate by rememberUpdatedState(rate)

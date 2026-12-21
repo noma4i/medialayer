@@ -304,21 +304,27 @@ async fn inv_proxy_13_a_fifty_mebibyte_segment_streams_without_buffering_it_whol
 
 #[tokio::test]
 async fn inv_proxy_06_a_dropped_client_cancels_the_download_and_closes_everything() {
-    let rig = rig().await;
-    rig.fetcher.route(
-        "https://o.test/slow.mp4",
-        Script::filled(10 * 1024 * 1024).chunked(16 * 1024).chunk_delay(Duration::from_millis(5)),
-    );
-    let target = path_of(&rig.proxy.url_for("https://o.test/slow.mp4", &HashMap::new()).unwrap());
-    let mut stream = open(rig.proxy.port(), "GET", &target, &[]).await;
-    assert!(read_at_least(&mut stream, 64 * 1024).await >= 64 * 1024);
-    assert!(rig.proxy.live_tasks() >= 2);
-    drop(stream);
+    // A prefix within one block is kept until it is invalidated; a longer one is aborted at once.
+    for (block, kept) in [(8 * 1024 * 1024, 1), (1000, 0)] {
+        let rig = rig_with(block_config(block)).await;
+        rig.fetcher.route(
+            "https://o.test/slow.mp4",
+            Script::filled(10 * 1024 * 1024).chunked(16 * 1024).chunk_delay(Duration::from_millis(5)),
+        );
+        let target = path_of(&rig.proxy.url_for("https://o.test/slow.mp4", &HashMap::new()).unwrap());
+        let mut stream = open(rig.proxy.port(), "GET", &target, &[]).await;
+        assert!(read_at_least(&mut stream, 64 * 1024).await >= 64 * 1024);
+        assert!(rig.proxy.live_tasks() >= 2);
+        drop(stream);
 
-    assert!(eventually(|| rig.proxy.live_tasks() == 0).await, "live tasks {}", rig.proxy.live_tasks());
-    assert_eq!(rig.store.open_writers(), 0);
-    assert_eq!(rig.store.aborts(), 1);
-    assert_eq!(rig.store.count(), 0);
+        assert!(eventually(|| rig.proxy.live_tasks() == 0).await, "live tasks {}", rig.proxy.live_tasks());
+        assert_eq!((rig.store.open_writers(), rig.store.aborts()), (kept, 1 - kept), "block {block}");
+        assert_eq!(rig.store.len("https://o.test/slow.mp4").await, None, "block {block}");
+
+        rig.proxy.forget_downloads(None);
+        assert_eq!((rig.store.open_writers(), rig.store.aborts()), (0, 1), "block {block}");
+        assert_eq!(rig.store.count(), 0, "block {block}");
+    }
 }
 
 #[tokio::test]

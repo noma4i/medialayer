@@ -1,9 +1,217 @@
 use super::memory_store::{Failure, MemoryStore};
 use super::test_client::{get, open, read_at_least, request};
+use super::inner::{ParkedWriter, Representation};
 use super::*;
 use crate::fetch::mock::{MockFetcher, Script};
+use crate::fetch::{FetchError, Fetcher, Request, Response};
+use async_trait::async_trait;
+use bytes::Bytes;
+use futures_util::{stream, StreamExt};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
 use super::proxy_harness::*;
+
+const FILE: &str = "https://o.test/seg.ts";
+const TOTAL: usize = 4_653_752;
+const CUT: usize = 737_046;
+const REST: Option<(u64, Option<u64>)> = Some((737_046, Some(4_653_751)));
+
+/// The first answer stops after `CUT` bytes and stays open. `rewrite` replaces headers of later answers.
+struct Stalling {
+    origin: MockFetcher,
+    stalled: AtomicBool,
+    rewrite: Mutex<Option<(&'static str, &'static str)>>,
+}
+
+#[async_trait]
+impl Fetcher for Stalling {
+    async fn fetch(&self, request: Request) -> Result<Response, FetchError> {
+        let mut response = self.origin.fetch(request).await?;
+        if !self.stalled.swap(true, Ordering::SeqCst) {
+            let head = Bytes::from(pattern(CUT, 3));
+            response.body = stream::iter([Ok(head)]).chain(stream::pending()).boxed();
+        } else if let Some((name, value)) = *self.rewrite.lock().unwrap() {
+            response.headers.insert(name.to_string(), value.to_string());
+        }
+        Ok(response)
+    }
+}
+
+struct Cut {
+    proxy: Proxy,
+    fetcher: Arc<Stalling>,
+    store: MemoryStore,
+    target: String,
+}
+
+impl Cut {
+    async fn start() -> Cut {
+        Cut::tagged("\"v1\"").await
+    }
+
+    async fn tagged(etag: &str) -> Cut {
+        let origin = MockFetcher::new();
+        origin.route(FILE, Script::ok(pattern(TOTAL, 3)).header("ETag", etag));
+        let fetcher = Arc::new(Stalling { origin, stalled: AtomicBool::new(false), rewrite: Mutex::new(None) });
+        let store = MemoryStore::new();
+        let proxy = Proxy::start(config(8), fetcher.clone(), Arc::new(store.clone())).await.unwrap();
+        let target = path_of(&proxy.url_for(FILE, &HashMap::new()).unwrap());
+        Cut { proxy, fetcher, store, target }
+    }
+
+    /// A whole request leaves after its first bytes, with `before_leaving` run while the download is live.
+    async fn cancel_whole(&self, before_leaving: impl FnOnce(&Proxy)) {
+        let mut stream = open(self.proxy.port(), "GET", &self.target, &[]).await;
+        read_at_least(&mut stream, 1).await;
+        before_leaving(&self.proxy);
+        drop(stream);
+        assert!(eventually(|| self.proxy.live_tasks() == 0).await);
+    }
+
+    async fn rest(&self) -> super::test_client::Reply {
+        request(self.proxy.port(), "GET", &self.target, &[("Range", "bytes=737046-")]).await
+    }
+
+    fn ranges(&self) -> Vec<Option<(u64, Option<u64>)>> {
+        self.fetcher.origin.requests().iter().map(|request| request.range).collect()
+    }
+
+    async fn assert_rest(&self) {
+        let reply = self.rest().await;
+        assert_eq!((reply.status, reply.header("content-range")), (206, Some("bytes 737046-4653751/4653752")));
+        assert!(reply.body == pattern(TOTAL, 3)[CUT..], "body of {} bytes differs", reply.body.len());
+    }
+}
+
+#[tokio::test]
+async fn inv_proxy_43_a_cancelled_whole_download_continues_from_its_last_byte() {
+    let cut = Cut::start().await;
+    cut.cancel_whole(|_| {}).await;
+    cut.assert_rest().await;
+
+    assert_eq!(cut.ranges(), vec![None, REST]);
+    let condition = cut.fetcher.origin.requests()[1].headers.get("If-Range").cloned();
+    assert_eq!(condition.as_deref(), Some("\"v1\""));
+    assert!(eventually(|| cut.store.bytes(FILE).is_some_and(|data| data == pattern(TOTAL, 3))).await);
+}
+
+#[tokio::test]
+async fn inv_proxy_43_a_seek_elsewhere_uses_blocks_and_keeps_the_cancelled_prefix() {
+    let cut = Cut::start().await;
+    cut.cancel_whole(|_| {}).await;
+    let seek = request(cut.proxy.port(), "GET", &cut.target, &[("Range", "bytes=3000000-3000099")]).await;
+    assert_eq!((seek.status, seek.body), (206, pattern(TOTAL, 3)[3_000_000..3_000_100].to_vec()));
+    cut.assert_rest().await;
+
+    assert_eq!(cut.ranges().last(), Some(&REST));
+}
+
+#[tokio::test]
+async fn inv_proxy_43_a_remainder_that_does_not_match_the_prefix_drops_it() {
+    for rewrite in [
+        ("Content-Range", "bytes 737045-4653751/4653752"),
+        ("Content-Range", "bytes 737046-4653750/4653752"),
+        ("Content-Range", "bytes 737046-4653751/4653753"),
+        ("ETag", "\"v2\""),
+        ("ETag", "W/\"v1\""),
+    ] {
+        let cut = Cut::start().await;
+        cut.cancel_whole(|_| {}).await;
+        *cut.fetcher.rewrite.lock().unwrap() = Some(rewrite);
+
+        assert_eq!(cut.rest().await.status, 502, "{rewrite:?}");
+        assert!(eventually(|| cut.store.open_writers() == 0 && cut.store.count() == 0).await, "{rewrite:?}");
+    }
+}
+
+#[tokio::test]
+async fn inv_proxy_43_an_origin_that_answers_the_whole_object_restarts_from_zero() {
+    let cut = Cut::start().await;
+    cut.cancel_whole(|_| {}).await;
+    cut.fetcher.origin.route(FILE, Script::ok(pattern(TOTAL, 3)).ignoring_range());
+    cut.assert_rest().await;
+
+    assert_eq!(cut.ranges(), vec![None, REST]);
+    assert!(eventually(|| cut.store.bytes(FILE).is_some_and(|data| data == pattern(TOTAL, 3))).await);
+}
+
+#[tokio::test]
+async fn inv_proxy_43_a_weak_or_unquoted_validator_is_not_sent_in_if_range() {
+    for etag in ["W/\"v1\"", "v1"] {
+        let cut = Cut::tagged(etag).await;
+        cut.cancel_whole(|_| {}).await;
+        cut.assert_rest().await;
+
+        assert_eq!(cut.fetcher.origin.requests()[1].headers.get("If-Range"), None, "{etag}");
+    }
+}
+
+#[tokio::test]
+async fn inv_proxy_06_a_retired_download_takes_no_client_and_cannot_park_over_its_replacement() {
+    let rig = rig().await;
+    rig.fetcher.route(FILE, Script::ok(pattern(10, 0)).hanging());
+    let inner = rig.proxy.inner.clone();
+    let headers = HashMap::new();
+    let current = || inner.flights.lock().unwrap().get(FILE).cloned().unwrap();
+    let parked = |written| ParkedWriterOf { rig: &rig, written };
+
+    let first = inner.get_or_start(FILE, headers.clone(), Priority::Playback);
+    let old = current();
+    drop(first);
+    assert!(inner.retire_if_abandoned(&old));
+    assert!(inner.existing_flight(FILE, &headers).is_none());
+    let _second = inner.get_or_start(FILE, headers.clone(), Priority::Playback);
+    let new = current();
+    assert!(!Arc::ptr_eq(&old, &new));
+
+    inner.park(&new, parked(5).writer().await);
+    inner.park(&old, parked(1).writer().await);
+    assert_eq!(inner.parked_whole(FILE).map(|(written, _)| written), Some(5));
+}
+
+struct ParkedWriterOf<'a> {
+    rig: &'a Rig,
+    written: u64,
+}
+
+impl ParkedWriterOf<'_> {
+    async fn writer(self) -> ParkedWriter {
+        let writer = self.rig.store.begin_write(FILE, Meta::default()).await.unwrap();
+        let whole = Representation { total: 10, content_type: None, etag: None };
+        ParkedWriter { writer, written: self.written, whole: Some(whole) }
+    }
+}
+
+#[tokio::test]
+async fn inv_proxy_43_stopping_the_proxy_releases_the_cancelled_prefix() {
+    let cut = Cut::start().await;
+    cut.cancel_whole(|_| {}).await;
+    assert_eq!((cut.store.open_writers(), cut.store.count()), (1, 1));
+    cut.proxy.stop().await;
+
+    assert_eq!((cut.store.open_writers(), cut.store.count()), (0, 0));
+}
+
+#[tokio::test]
+async fn inv_proxy_43_a_purge_before_or_after_the_cancellation_leaves_no_prefix() {
+    for purge_while_live in [true, false] {
+        let cut = Cut::start().await;
+        cut.cancel_whole(|proxy| {
+            if purge_while_live {
+                proxy.forget_downloads(Some(FILE));
+            }
+        })
+        .await;
+        if !purge_while_live {
+            cut.proxy.forget_downloads(None);
+        }
+        assert_eq!(cut.store.open_writers(), 0, "{purge_while_live}");
+        cut.assert_rest().await;
+
+        assert!(!cut.ranges().contains(&REST), "{purge_while_live} {:?}", cut.ranges());
+    }
+}
 
 #[tokio::test(start_paused = true)]
 async fn inv_proxy_12_a_master_playlist_without_endlist_survives_a_restart_and_plays_offline() {

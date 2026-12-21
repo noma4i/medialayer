@@ -94,10 +94,10 @@ internal abstract class ExoPlayerSlotRig {
 
   protected fun idle() = shadowOf(Looper.getMainLooper()).idle()
 
-  protected fun disposedSlot(factory: ExoPlayerSlotFactory): java.lang.ref.WeakReference<ExoPlayerSlot> {
+  protected fun disposedSlot(factory: ExoPlayerSlotFactory): CollectionWatch {
     val slot = factory.createSlot(0u)
     slot.load("k", route); idle(); slot.disposing(); idle()
-    return java.lang.ref.WeakReference(slot)
+    return CollectionWatch(slot)
   }
 
   @After

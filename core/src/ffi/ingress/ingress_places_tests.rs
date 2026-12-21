@@ -296,3 +296,60 @@ fn inv_failures_11_on_screen_follows_the_place() {
     other.release();
     assert_eq!(crate::failures::Failures::default().places().state(shown), None, "a failure outside a layer has no place accounting");
 }
+
+#[test]
+fn inv_failures_11_visible_download_key_per_namespace() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut open = config(dir.path(), None, None);
+    open.namespace_headers = vec!["Authorization".to_string()];
+    let layer = MediaLayer::build(open, Pause::new()).unwrap();
+    let caller = caller();
+    let places = layer.places().clone();
+    let url = "https://o.test/image.jpg";
+    let headers = |value: &str| std::collections::HashMap::from([("Authorization".to_string(), value.to_string())]);
+    let key = layer.cache_key(url.to_string(), headers("one"));
+    let other = layer.cache_key(url.to_string(), headers("two"));
+    let place = layer.open_place(MediaItem { headers: headers("one"), ..MediaItem::bare(url, crate::api::Kind::Image) }).unwrap();
+    let visible = PlaceInput { visible: true, ..PlaceInput::default() };
+
+    place.update(visible.clone()).unwrap();
+    place.update(visible.clone()).unwrap();
+    caller.block_on(layer.stats()).unwrap();
+    assert_eq!(places.state(&key), Some(true), "the download key of a visible place");
+    assert_eq!(places.state(&other), Some(false), "the key of another namespace");
+    place.update(PlaceInput::default()).unwrap();
+    caller.block_on(layer.stats()).unwrap();
+    assert_eq!(places.state(&key), Some(false), "a place hidden once after two visible updates");
+    place.update(visible).unwrap();
+    caller.block_on(layer.stats()).unwrap();
+    assert_eq!(places.state(&key), Some(true), "a place visible again");
+    place.release();
+    caller.block_on(eventually(|| places.state(&key) == Some(false)));
+}
+
+#[test]
+fn inv_failures_11_visible_download_key_per_rewrite() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut open = config(dir.path(), None, None);
+    open.cache_key_rewrites = vec![crate::ffi::KeyRewrite { pattern: "^https?://[^/]+/hls/[^/]+/".to_string(), replacement: "kp/".to_string() }];
+    let layer = MediaLayer::build(open, Pause::new()).unwrap();
+    let caller = caller();
+    let places = layer.places().clone();
+    let (first_url, second_url) = ("https://a.test/hls/one/image.jpg", "https://b.test/hls/two/image.jpg");
+    let key = layer.cache_key(first_url.to_string(), Default::default());
+    assert_eq!(key, layer.cache_key(second_url.to_string(), Default::default()));
+    let first = layer.open_place(MediaItem::bare(first_url, crate::api::Kind::Image)).unwrap();
+    let second = layer.open_place(MediaItem::bare(second_url, crate::api::Kind::Image)).unwrap();
+    let visible = PlaceInput { visible: true, ..PlaceInput::default() };
+
+    first.update(visible.clone()).unwrap();
+    second.update(visible).unwrap();
+    caller.block_on(layer.stats()).unwrap();
+    assert_eq!(places.state(&key), Some(true), "the download key of two visible places");
+    first.release();
+    caller.block_on(eventually(|| layer.queue().audit().entries == 0));
+    caller.block_on(layer.stats()).unwrap();
+    assert_eq!(places.state(&key), Some(true), "the release of one place cleared the other");
+    second.release();
+    caller.block_on(eventually(|| places.state(&key) == Some(false)));
+}

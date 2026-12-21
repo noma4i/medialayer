@@ -30,6 +30,7 @@ internal class RecordingEvents : PlayerEvents(NoHandle) {
   override fun ended(slot: UInt, generation: ULong) { generations.add("ended:$slot:$generation"); calls.add("ended:$slot") }
   override fun foreground() { calls.add("foreground") }
   override fun background() { calls.add("background") }
+  override fun networkAvailable() { calls.add("network") }
   override fun memoryWarning(level: Pressure) { calls.add("memory:$level") }
 }
 
@@ -196,8 +197,11 @@ internal class RecordingLayer(private val events: PlayerEvents = RecordingEvents
     calls.add("retry:${item.url}")
     val turn = retries.incrementAndGet().toULong()
     listeners.filter { it.first == item.url }.forEach { it.second.changed(MediaState.Loading) }
-    recordingPlaces.filter { it.url == item.url }.forEach { it.retried(turn) }
+    coreAttempt(item.url, turn)
   }
+
+  /** The core's own retry command: the playback listener of each place of [url] hears [turn]. */
+  fun coreAttempt(url: String, turn: ULong) = recordingPlaces.filter { it.url == url }.forEach { it.retried(turn) }
 
   override suspend fun fetchImage(url: String, headers: Map<String, String>): ImageFetchResult { noteFfi("fetchImage"); calls.add("fetchImage:$url"); return ImageFetchResult(image, ImageOrigin.NETWORK) }
   override suspend fun reserveDecode(bytes: ULong): com.noma4i.medialayer.DecodeHold = object : com.noma4i.medialayer.DecodeHold(NoHandle) {
@@ -222,6 +226,25 @@ internal class RecordingLayer(private val events: PlayerEvents = RecordingEvents
   override fun close() { closed = true }
 }
 
+
+/** Objects that a release must leave unreachable. Build it while they are alive, drop them, then call [assertCollected]. */
+internal class CollectionWatch(vararg referents: Any) {
+  private val collected = java.lang.ref.ReferenceQueue<Any>()
+  private val held: Map<java.lang.ref.Reference<*>, String> =
+    referents.associate { java.lang.ref.WeakReference(it, collected) to it.javaClass.simpleName }
+
+  /** One collection, then the queue events of the whole group under one deadline. */
+  fun assertCollected(timeoutMs: Long = 5_000) {
+    val waiting = HashMap(held)
+    System.gc()
+    val deadline = System.nanoTime() + timeoutMs * 1_000_000
+    while (waiting.isNotEmpty()) {
+      val gone = collected.remove(((deadline - System.nanoTime()) / 1_000_000).coerceAtLeast(1)) ?: break
+      waiting.remove(gone)
+    }
+    org.junit.Assert.assertEquals(emptyList<String>(), waiting.values.toList())
+  }
+}
 
 internal fun kotlinx.coroutines.Deferred<MediaLayer>.blocking(): MediaLayer = kotlinx.coroutines.runBlocking { await() }.also { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle() }
 

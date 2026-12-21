@@ -1,11 +1,21 @@
-use crate::proxy::{Priority, Proxy};
+use crate::proxy::{Priority, Proxy, ProxyError};
 use async_trait::async_trait;
 use std::collections::HashMap;
 use tokio::sync::Notify;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{0}")]
-pub struct LoadError(pub String);
+#[error("{reason}")]
+pub struct LoadError {
+    pub reason: String,
+    /// True when the same request may succeed later.
+    pub transient: bool,
+}
+
+impl From<ProxyError> for LoadError {
+    fn from(error: ProxyError) -> LoadError {
+        LoadError { reason: error.to_string(), transient: error.is_transient() }
+    }
+}
 
 #[async_trait]
 pub trait Loader: Send + Sync {
@@ -48,7 +58,7 @@ impl Loader for ProxyLoader {
     }
 
     async fn load(&self, url: &str, headers: &HashMap<String, String>, priority: Priority, progress: &Notify) -> Result<u64, LoadError> {
-        self.proxy.fetch_into_store(url, headers, priority, Some(progress)).await.map_err(|error| LoadError(error.to_string()))?;
+        self.proxy.fetch_into_store(url, headers, priority, Some(progress)).await?;
         Ok(self.proxy.stored_len(url, headers).await.unwrap_or(0))
     }
 
@@ -58,7 +68,7 @@ impl Loader for ProxyLoader {
         headers: &HashMap<String, String>,
         priority: Priority,
     ) -> Result<u64, LoadError> {
-        self.proxy.fetch_first_block(url, headers, priority).await.map_err(|error| LoadError(error.to_string()))?;
+        self.proxy.fetch_first_block(url, headers, priority).await?;
         Ok(0)
     }
 
@@ -69,7 +79,7 @@ impl Loader for ProxyLoader {
         priority: Priority,
         progress: &Notify,
     ) -> Result<u64, LoadError> {
-        self.proxy.fetch_all_blocks(url, headers, priority, progress).await.map_err(|error| LoadError(error.to_string()))
+        Ok(self.proxy.fetch_all_blocks(url, headers, priority, progress).await?)
     }
 
     async fn keep(&self, url: &str, headers: &HashMap<String, String>) {

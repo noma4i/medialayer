@@ -22,6 +22,17 @@ private struct RetriedOnce: View {
   }
 }
 
+private struct SettledCell: View {
+  let url: String
+  let places: RecordingPlaces
+
+  var body: some View {
+    MediaImage(RetriedPhoto(url: url))
+    .frame(width: 50, height: 50)
+    .mediaLayer(places)
+  }
+}
+
 private struct RetryCell: View {
   let attempt: Int
   let context: MediaContext
@@ -134,6 +145,50 @@ extension GlobalMedia {
       #expect(places.recorded.filter { $0 == "mount" }.count == 1)
       #expect(places.recorded.contains("retry file:///cache/retried.png"))
       #expect(places.fetchedURLs.count == 2)
+    }
+
+    @Test
+    func inv_image_122_a_failed_load_stays_ended_until_a_new_turn_or_another_source() async throws {
+      let places = RecordingPlaces()
+      ImageMemory.install(ImageCache(), on: places)
+      places.imageResult = .failure(MediaError.Fetch(detail: "not found"))
+      let failed = "file:///cache/settled.png", other = "file:///cache/another.png"
+      let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+      let host = UIHostingController(rootView: SettledCell(url: failed, places: places))
+      window.rootViewController = host
+      window.isHidden = false
+      defer { window.isHidden = true; window.rootViewController = nil }
+
+      // The state stream of the view ends when it stops playing and opens again when it plays: each is 1 applied update.
+      await eventually("the first load failed") { places.recorded.contains { $0.hasPrefix("state failed") } && places.stateStreamCounts == [1, 0] }
+
+      // Leaving comes first: the visibility pass takes a display frame, so the failed load has returned before it cancels anything.
+      window.isHidden = true
+      await eventually("the view left") { places.visibleCalls(of: failed) == [true, false] && places.stateStreamCounts == [1, 1] }
+      window.isHidden = false
+      await eventually("the view returned") { places.visibleCalls(of: failed) == [true, false, true] && places.stateStreamCounts == [2, 1] }
+      #expect(places.fetchedURLs == [failed])
+
+      NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+      await eventually("the app left") { places.stateStreamCounts == [2, 2] }
+      NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil)
+      await eventually("the app returned") { places.stateStreamCounts == [3, 2] }
+      #expect(places.fetchedURLs == [failed])
+
+      NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+      await eventually("the app left again") { places.stateStreamCounts == [3, 3] }
+      places.imageResult = .success(pngData(side: 8))
+      NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil)
+      try await Media.retry(RetriedPhoto(url: failed))
+      await eventually("the new turn is ready") { places.recorded.contains("state ready") && places.stateStreamCounts == [4, 3] }
+      #expect(places.fetchedURLs == [failed, failed])
+      #expect(places.recorded.filter { $0 == "mount" }.count == 1)
+
+      // The exact list at the end also refuses a late extra fetch of any phase above.
+      host.rootView = SettledCell(url: other, places: places)
+      await eventually("the other source is ready") { places.recorded.filter { $0 == "state ready" }.count == 2 }
+      #expect(places.fetchedURLs == [failed, failed, other])
+      #expect(places.recorded.filter { $0 == "mount" }.count == 2)
     }
   }
 }

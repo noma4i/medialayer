@@ -93,6 +93,20 @@ pub enum ProxyError {
     QueueFull,
     #[error("{}", BUSY_REASON)]
     Busy,
+    /// A fetch that fails the same way on every try.
+    #[error("origin fetch failed: {0}")]
+    Refused(String),
+}
+
+impl ProxyError {
+    /// True when the same request may succeed later.
+    pub(crate) fn is_transient(&self) -> bool {
+        match self {
+            ProxyError::Fetch(_) | ProxyError::Busy | ProxyError::QueueFull => true,
+            ProxyError::Status(status) => matches!(status, 408 | 425 | 429 | 500..=599),
+            ProxyError::Bind(_) | ProxyError::StoreRefused | ProxyError::Refused(_) => false,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -220,7 +234,7 @@ impl Proxy {
             let key = self.key_for(url, headers);
             if let Some(length) = self.inner.store.len(&key).await.filter(|length| *length > limit) {
                 self.inner.store.remove(&key).await;
-                return Err(ProxyError::Fetch(format!("response of {length} bytes exceeds the limit of {limit}")));
+                return Err(ProxyError::Refused(format!("response of {length} bytes exceeds the limit of {limit}")));
             }
             match self.load_stored(url, headers, limit).await {
                 Stored::Bytes(bytes) => return Ok(ImageFetchResult { bytes, source }),
@@ -255,9 +269,11 @@ impl Proxy {
             Ok(Ok(response)) if response.status != 200 => Err(ProxyError::Status(response.status)),
             Ok(Ok(response)) => {
                 let body = permit.hold(response.body);
-                match flight::collect_limited(body, limit as usize, timeout, &self.inner.buffers()).await {
-                    Some(bytes) => Ok(ImageFetchResult { bytes, source: ImageOrigin::Network }),
-                    None => Err(ProxyError::Fetch(format!("response is incomplete or exceeds the limit of {limit}"))),
+                let failed = || format!("response is incomplete or exceeds the limit of {limit}");
+                match flight::collect_checked(body, limit as usize, timeout, &self.inner.buffers()).await {
+                    Ok(bytes) => Ok(ImageFetchResult { bytes, source: ImageOrigin::Network }),
+                    Err(flight::Uncollected::OverLimit) => Err(ProxyError::Refused(failed())),
+                    Err(flight::Uncollected::Incomplete) => Err(ProxyError::Fetch(failed())),
                 }
             }
         };
@@ -393,6 +409,7 @@ impl Proxy {
         self.inner.stopped.store(true, Ordering::SeqCst);
         self.shut_down(&mut listener).await;
         self.forget_playlists(None);
+        self.inner.forget_parked(None);
     }
 
     pub async fn restart(&self, preferred_port: u16) -> Result<u16, ProxyError> {

@@ -537,6 +537,7 @@ pub fn assembly(dir: &Path, fetcher: Arc<MockFetcher>, factory: Arc<MockFactory>
         eviction_overrides: Default::default(),
         silent: false,
         watchdog: fast_watchdog(),
+        image_retry: Default::default(),
     }
 }
 

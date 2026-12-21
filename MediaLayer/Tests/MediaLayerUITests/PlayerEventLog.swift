@@ -45,6 +45,7 @@ final class PlayerEventLog: PlayerEventsProtocol, @unchecked Sendable {
 
   func background() { record("background") }
   func foreground() { record("foreground") }
+  func networkAvailable() { record("networkAvailable") }
   func memoryWarning(level: Pressure) {
     lock.withLock { memory.append(level) }
     record("memoryWarning")

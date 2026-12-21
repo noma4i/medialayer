@@ -157,6 +157,7 @@ final class RecordingPlaces: MediaPlaces, @unchecked Sendable {
   func stateStream(key: String) -> AsyncStream<MediaState> {
     noteMain("stateStream")
     let pair = AsyncStream<MediaState>.makeStream()
+    pair.continuation.onTermination = { [weak self] _ in self?.lock.withLock { self?.statesEnded += 1 }; TestSignal.shared.fire() }
     lock.withLock { states.append(pair.continuation) }
     TestSignal.shared.fire()
     stateSubscriptionEvents.continuation.yield(())
@@ -175,6 +176,8 @@ final class RecordingPlaces: MediaPlaces, @unchecked Sendable {
   private var mounted: [RecordingPlace] = []
   private var states: [AsyncStream<MediaState>.Continuation] = []
   let stateSubscriptionEvents = AsyncStream<Void>.makeStream()
+  private var statesEnded = 0
+  var stateStreamCounts: [Int] { lock.withLock { [states.count, statesEnded] } }
   func emit(_ state: MediaState) {
     let plain = lock.withLock { states }
     plain.forEach { $0.yield(state) }

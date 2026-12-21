@@ -1,5 +1,6 @@
-use super::inner::{ParkedWriter, ProxyShared};
-use super::route::{answered_length, content_range_total};
+use super::inner::{ParkedWriter, ProxyShared, Representation};
+use super::route::{answered_length, content_range_total, strong_etag};
+use crate::hls::is_manifest_url;
 use super::slots::Priority;
 use crate::fetch::{header_value, BodyStream, FetchError, Request};
 use super::buffer::Buffers;
@@ -93,6 +94,8 @@ pub(super) struct Flight {
     subscribers: Arc<AtomicUsize>,
     cancel: Notify,
     forced: AtomicBool,
+    /// Set under the flight table lock: a retired flight takes no new client and yields its place.
+    retired: AtomicBool,
     promoted: AtomicBool,
     promote: Notify,
 }
@@ -110,6 +113,7 @@ impl Flight {
             subscribers: Arc::new(AtomicUsize::new(0)),
             cancel: Notify::new(),
             forced: AtomicBool::new(false),
+            retired: AtomicBool::new(false),
             promoted: AtomicBool::new(!priority.is_prefetch()),
             promote: Notify::new(),
         })
@@ -151,6 +155,14 @@ impl Flight {
     pub fn force_cancel(&self) {
         self.forced.store(true, Ordering::SeqCst);
         self.cancel.notify_one();
+    }
+
+    pub fn retire(&self) {
+        self.retired.store(true, Ordering::SeqCst);
+    }
+
+    pub fn is_retired(&self) -> bool {
+        self.retired.load(Ordering::SeqCst)
     }
 
     pub fn is_abandoned(&self) -> bool {
@@ -233,14 +245,24 @@ impl Drop for FlightSubscription {
     }
 }
 
-pub(super) async fn collect_limited(mut body: BodyStream, limit: usize, idle: Duration, buffers: &Buffers) -> Option<Vec<u8>> {
-    let _held = buffers.reserve_exact(limit).await.ok()?;
+pub(super) async fn collect_limited(body: BodyStream, limit: usize, idle: Duration, buffers: &Buffers) -> Option<Vec<u8>> {
+    collect_checked(body, limit, idle, buffers).await.ok()
+}
+
+/// Why a body was not collected.
+pub(super) enum Uncollected {
+    OverLimit,
+    Incomplete,
+}
+
+pub(super) async fn collect_checked(mut body: BodyStream, limit: usize, idle: Duration, buffers: &Buffers) -> Result<Vec<u8>, Uncollected> {
+    let _held = buffers.reserve_exact(limit).await.map_err(|_| Uncollected::Incomplete)?;
     let mut collected = Vec::new();
     loop {
         match tokio::time::timeout(idle, body.next()).await {
             Ok(Some(Ok(chunk))) => {
                 if chunk.len() > limit - collected.len() {
-                    return None;
+                    return Err(Uncollected::OverLimit);
                 }
                 if chunk.len() > collected.capacity() - collected.len() {
                     let grown = (collected.capacity() * 2).max(collected.len() + chunk.len()).min(limit);
@@ -248,8 +270,8 @@ pub(super) async fn collect_limited(mut body: BodyStream, limit: usize, idle: Du
                 }
                 collected.extend_from_slice(&chunk);
             }
-            Ok(None) => return Some(collected),
-            _ => return None,
+            Ok(None) => return Ok(collected),
+            _ => return Err(Uncollected::Incomplete),
         }
     }
 }
@@ -271,10 +293,20 @@ async fn cancellable<T>(inner: &ProxyShared, flight: &Arc<Flight>, future: impl 
     }
 }
 
-async fn keep(inner: &ProxyShared, key: &str, writer: Box<dyn StoreWriter>, written: u64, parks: bool) {
-    if parks && written > 0 {
-        crate::trace!("flight", "park {} at {written}", crate::trace::tail(key));
-        inner.park(key, ParkedWriter { writer, written });
+/// What a cut download keeps: a block after any cut, a playing whole object after a cancellation only.
+struct Keeps {
+    block: bool,
+    whole: Option<Representation>,
+}
+
+async fn keep(inner: &ProxyShared, flight: &Arc<Flight>, writer: Box<dyn StoreWriter>, written: u64, keeps: &Keeps, cancelled: bool) {
+    // One block at most, so the kept starts never add up to whole movies.
+    let whole = keeps.whole.clone().filter(|whole| {
+        cancelled && flight.promoted.load(Ordering::SeqCst) && written < whole.total && written <= inner.config.chunk_size
+    });
+    if written > 0 && !flight.forced.load(Ordering::SeqCst) && (keeps.block || whole.is_some()) {
+        crate::trace!("flight", "park {} at {written}", crate::trace::tail(&flight.key));
+        inner.park(flight, ParkedWriter { writer, written, whole });
     } else {
         writer.abort().await;
     }
@@ -306,7 +338,7 @@ pub(super) async fn download(inner: &ProxyShared, flight: &Arc<Flight>, headers:
                 priority = priority.promoted();
                 visible_since = tokio::time::Instant::now();
             }
-            permit = lane.acquire(priority, &flight.url, &flight.key, Some(flight.subscribers.clone())) => match permit {
+            permit = lane.acquire(priority, &flight.url, &flight.base_key, Some(flight.subscribers.clone())) => match permit {
                 Ok(permit) => break permit,
                 Err(QueueFull) => return FlightOutcome::QueueFull,
             },
@@ -324,15 +356,35 @@ pub(super) async fn download(inner: &ProxyShared, flight: &Arc<Flight>, headers:
     crate::trace!("flight", "permit {} waited={}ms {priority:?}", crate::trace::tail(&flight.url), queued.elapsed().as_millis());
     let timeout = inner.timeout();
     let buffers = inner.buffers();
-    let parked = match flight.range {
-        Some((start, end)) if inner.parked_len(&flight.key) < end + 1 - start => inner.parked_len(&flight.key),
+    let mut resumed = if flight.range.is_none() { inner.parked_whole(&flight.key) } else { None };
+    let mut parked = match (flight.range, &resumed) {
+        (Some((start, end)), _) if inner.parked_len(&flight.key) < end + 1 - start => inner.parked_len(&flight.key),
+        (None, Some((written, _))) => *written,
         _ => 0,
     };
-    let request = Request { url: flight.url.clone(), headers, range: flight.range.map(|(start, end)| (start + parked, Some(end))) };
+    let mut headers = headers;
+    let wanted = match (flight.range, &resumed) {
+        (Some((start, end)), _) => Some((start + parked, Some(end))),
+        (None, Some((written, held))) => {
+            if let Some(tag) = &held.etag {
+                headers.insert("If-Range".to_string(), tag.clone());
+            }
+            Some((*written, Some(held.total - 1)))
+        }
+        (None, None) => None,
+    };
+    // An object the origin cannot continue is dropped, so the next attempt starts from zero.
+    let unusable = |status: u16| {
+        if matches!(status, 412 | 416) && flight.range.is_none() {
+            drop(inner.take_parked(&flight.key));
+        }
+    };
+    let request = Request { url: flight.url.clone(), headers, range: wanted };
     let fetched = match cancellable(inner, flight, tokio::time::timeout(timeout, inner.fetcher.fetch(request))).await {
         None => return FlightOutcome::Cancelled,
         Some(Err(_)) => return FlightOutcome::Failed("origin timed out".to_string()),
         Some(Ok(Err(FetchError::Status(status)))) => {
+            unusable(status);
             return FlightOutcome::Rejected(Arc::new(Rejection { status, content_type: None, body: Bytes::new() }))
         }
         Some(Ok(Err(error))) => return FlightOutcome::Failed(error.to_string()),
@@ -341,7 +393,20 @@ pub(super) async fn download(inner: &ProxyShared, flight: &Arc<Flight>, headers:
     let mut range = flight.range;
     let mut key = &flight.key;
     let mut whole_body = false;
-    let expected = if range.is_some() { 206 } else { 200 };
+    if let Some((written, held)) = &resumed {
+        if fetched.status == 200 {
+            drop(inner.take_parked(&flight.key));
+            if held.etag.is_none() {
+                inner.mark_ignores_range(&flight.base_key, flight.epoch);
+            }
+            resumed = None;
+            parked = 0;
+        } else if fetched.status == 206 && !held.is_continued_by(&fetched.headers, *written) {
+            drop(inner.take_parked(&flight.key));
+            return FlightOutcome::Failed("origin answered another remainder".to_string());
+        }
+    }
+    let expected = if range.is_some() || resumed.is_some() { 206 } else { 200 };
     if range.is_some() && fetched.status == 200 {
         drop(inner.take_parked(&flight.key));
         inner.mark_ignores_range(&flight.base_key, flight.epoch);
@@ -349,6 +414,7 @@ pub(super) async fn download(inner: &ProxyShared, flight: &Arc<Flight>, headers:
         key = &flight.base_key;
         whole_body = true;
     } else if fetched.status != expected {
+        unusable(fetched.status);
         let content_type = header_value(&fetched.headers, "content-type").map(str::to_string);
         let Some(collected) = cancellable(inner, flight, collect_limited(fetched.body, REJECTION_BODY_LIMIT, timeout, &buffers)).await else {
             return FlightOutcome::Cancelled;
@@ -357,7 +423,11 @@ pub(super) async fn download(inner: &ProxyShared, flight: &Arc<Flight>, headers:
         return FlightOutcome::Rejected(Arc::new(Rejection { status: fetched.status, content_type, body: Bytes::from(body) }));
     }
     let total = header_value(&fetched.headers, "content-length").and_then(|value| value.trim().parse::<u64>().ok());
-    let content_type = header_value(&fetched.headers, "content-type").map(str::to_string);
+    let held = resumed.map(|(_, held)| held);
+    let content_type = match &held {
+        Some(held) => held.content_type.clone(),
+        None => header_value(&fetched.headers, "content-type").map(str::to_string),
+    };
     let object_length = match range {
         Some(_) => content_range_total(&fetched.headers),
         None => total,
@@ -365,20 +435,31 @@ pub(super) async fn download(inner: &ProxyShared, flight: &Arc<Flight>, headers:
     if let Some(length) = object_length.filter(|_| range.is_some()) {
         inner.remember_total(&flight.base_key, length, flight.epoch);
     }
-    let parked = if range.is_some() { parked } else { 0 };
+    let parked = if range.is_some() || held.is_some() { parked } else { 0 };
     let expected = match range {
         Some((start, end)) => match answered_length(&fetched.headers, start + parked, Some(end)) {
             Ok(length) => length.map(|length| length + parked),
             Err(message) => return FlightOutcome::Failed(message),
         },
-        None => total,
+        None => held.as_ref().map(|held| held.total).or(total),
     };
-    let total = total.map(|total| total + parked);
+    let total = match &held {
+        Some(held) => Some(held.total),
+        None => total.map(|total| total + parked),
+    };
+    let keeps = Keeps {
+        block: range.is_some(),
+        whole: held.or_else(|| {
+            let whole = flight.range.is_none() && !priority.is_image() && !is_manifest_url(&flight.url);
+            let etag = strong_etag(&fetched.headers).map(str::to_string);
+            total.filter(|_| whole).map(|total| Representation { total, content_type: content_type.clone(), etag })
+        }),
+    };
     let meta = Meta { content_type: content_type.clone(), total_length: object_length };
     let mut writer = if parked > 0 {
         match inner.take_parked(key) {
             Some(held) if held.written == parked => held.writer,
-            _ => return FlightOutcome::Failed("the parked part of the block vanished".to_string()),
+            _ => return FlightOutcome::Failed("the parked part of the download vanished".to_string()),
         }
     } else {
         let Some(writer) = inner.store.begin_write(key, meta).await else {
@@ -387,7 +468,6 @@ pub(super) async fn download(inner: &ProxyShared, flight: &Arc<Flight>, headers:
         };
         writer
     };
-    let parks = range.is_some();
     let mut pending_head = (!whole_body).then_some(Head { total, content_type });
     if parked > 0 {
         if let Some(head) = pending_head.take() {
@@ -404,22 +484,22 @@ pub(super) async fn download(inner: &ProxyShared, flight: &Arc<Flight>, headers:
     loop {
         let _buffer = match cancellable(inner, flight, buffers.reserve_chunk()).await {
             None => {
-                keep(inner, key, writer, written, parks).await;
+                keep(inner, flight, writer, written, &keeps, true).await;
                 return FlightOutcome::Cancelled;
             }
             Some(Err(_)) => {
-                keep(inner, key, writer, written, parks).await;
+                keep(inner, flight, writer, written, &keeps, false).await;
                 return FlightOutcome::Failed("no memory for the download".to_string());
             }
             Some(Ok(buffer)) => buffer,
         };
         let next = match cancellable(inner, flight, tokio::time::timeout(timeout, body.next())).await {
             None => {
-                keep(inner, key, writer, written, parks).await;
+                keep(inner, flight, writer, written, &keeps, true).await;
                 return FlightOutcome::Cancelled;
             }
             Some(Err(_)) => {
-                keep(inner, key, writer, written, parks).await;
+                keep(inner, flight, writer, written, &keeps, false).await;
                 return FlightOutcome::Failed("origin stalled".to_string());
             }
             Some(Ok(next)) => next,
@@ -427,7 +507,7 @@ pub(super) async fn download(inner: &ProxyShared, flight: &Arc<Flight>, headers:
         match next {
             None => break,
             Some(Err(error)) => {
-                keep(inner, key, writer, written, parks).await;
+                keep(inner, flight, writer, written, &keeps, false).await;
                 return FlightOutcome::Failed(error.to_string());
             }
             Some(Ok(chunk)) => {
@@ -450,7 +530,7 @@ pub(super) async fn download(inner: &ProxyShared, flight: &Arc<Flight>, headers:
     }
     drop(body);
     if expected.is_some_and(|expected| expected != written) {
-        keep(inner, key, writer, written, parks).await;
+        keep(inner, flight, writer, written, &keeps, false).await;
         return FlightOutcome::Failed("origin body truncated".to_string());
     }
     if let Some(head) = pending_head.take() {

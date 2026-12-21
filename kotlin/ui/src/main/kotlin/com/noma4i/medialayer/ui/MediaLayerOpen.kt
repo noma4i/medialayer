@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.res.Configuration
 import android.Manifest
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -258,6 +260,47 @@ internal fun deviceMemory(context: Context): DeviceMemory {
 
 private const val BYTES_PER_MB = 1024L * 1024L
 
+/** INV-IMAGE-122: tells once when a network is usable again or the default one changes. */
+internal class NetworkReturn<Identity : Any> {
+  private var seen = false
+  private var online = false
+  private var known: Identity? = null
+
+  /** The first input is the state found at the start and tells nothing. */
+  fun tells(satisfied: Boolean, identity: Identity?): Boolean {
+    val told = seen && satisfied && (!online || known != identity)
+    seen = true
+    online = satisfied
+    known = identity
+    return told
+  }
+}
+
+/** INV-IMAGE-122, INV-ANDROID-09: the system side can keep a callback after unregister, so this one holds only the events until [stop]. */
+internal class NetworkWatch(events: PlayerEventsInterface) : ConnectivityManager.NetworkCallback() {
+  private val lock = Any()
+  private val rule = NetworkReturn<Network>()
+  private var events: PlayerEventsInterface? = events
+
+  /** The start state enters the rule first; a callback that comes during [register] waits for the lock. */
+  fun start(current: Network?, register: () -> Unit): Unit = synchronized(lock) {
+    rule.tells(current != null, current)
+    register()
+  }
+
+  /** Final: a callback after it tells nothing. */
+  fun stop(): Unit = synchronized(lock) { events = null }
+
+  override fun onAvailable(network: Network) = report(true, network)
+
+  override fun onLost(network: Network) = report(false, null)
+
+  private fun report(satisfied: Boolean, network: Network?): Unit = synchronized(lock) {
+    val listener = events ?: return@synchronized
+    if (rule.tells(satisfied, network)) listener.networkAvailable()
+  }
+}
+
 @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
 internal class SystemSignals(
   private val context: Context,
@@ -268,12 +311,15 @@ internal class SystemSignals(
   private val registrationLock = Any()
   private var registered = false
   private var unregistered = false
+  private var networks: ConnectivityManager? = null
+  private var networkWatch: NetworkWatch? = null
 
   fun register(): Unit = synchronized(registrationLock) {
     if (registered || unregistered) return
     SystemReduceMotion.install(context)
     context.registerComponentCallbacks(this)
     registered = true
+    watchNetwork()
     onMain { synchronized(registrationLock) { if (registered) lifecycle.addObserver(this) } }
   }
 
@@ -287,10 +333,34 @@ internal class SystemSignals(
           unregistered = true
           context.unregisterComponentCallbacks(this@SystemSignals)
           lifecycle.removeObserver(this@SystemSignals)
+          networkWatch?.let { watch ->
+            try {
+              networks?.unregisterNetworkCallback(watch)
+            } finally {
+              watch.stop()
+              networkWatch = null
+              networks = null
+            }
+          }
         }
       }.fold({ done.complete(Unit) }, { done.completeExceptionally(it) })
     }
     done.await()
+  }
+
+  /** Called under [registrationLock]. */
+  private fun watchNetwork() {
+    val manager = context.getSystemService(ConnectivityManager::class.java)
+      ?: return Media.recordNativeFailure(com.noma4i.medialayer.FailureSource.DEVICE, IllegalStateException("ConnectivityManager is missing"))
+    val watch = NetworkWatch(events)
+    try {
+      watch.start(manager.activeNetwork) { manager.registerDefaultNetworkCallback(watch) }
+      networks = manager
+      networkWatch = watch
+    } catch (error: RuntimeException) {
+      watch.stop()
+      Media.recordNativeFailure(com.noma4i.medialayer.FailureSource.DEVICE, error)
+    }
   }
 
   private val isBackground = AtomicBoolean(false)

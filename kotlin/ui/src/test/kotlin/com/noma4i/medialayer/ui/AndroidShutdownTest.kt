@@ -67,14 +67,19 @@ class AndroidShutdownTest {
 
   private fun open(): MediaLayer = openMediaLayer(app, settings = SharedPreferencesSettings(app), lifecycle = owner.lifecycle) { MediaLayer.open(it) }.blocking()
 
-  private fun closedResources(): Pair<MediaLayer, List<java.lang.ref.WeakReference<Any>>> {
+  private fun closedResources(): Pair<MediaLayer, CollectionWatch> {
     val media = open()
-    val binding = media.binding!!
-    val references = listOf(binding.factory, binding.signals, binding.imageLoader).map { java.lang.ref.WeakReference(it) }
-    media.close()
-    untilMain { media.binding == null }
+    val resources: CollectionWatch
+    try {
+      val binding = media.binding!!
+      resources = CollectionWatch(binding.factory, binding.signals, binding.imageLoader)
+      onWorker { media.awaitClosed() }
+    } finally {
+      media.close()
+    }
+    assertNull(media.binding)
     shadowOf(Looper.getMainLooper()).idle()
-    return media to references
+    return media to resources
   }
 
   private fun untilMain(timeoutMs: Long = 10_000, condition: () -> Boolean) {
@@ -84,12 +89,8 @@ class AndroidShutdownTest {
 
   @Test
   fun inv_android_09_closed_owner_does_not_retain_android_resources() {
-    val (media, references) = closedResources()
-    repeat(100) {
-      System.gc()
-      if (references.any { it.get() != null }) Thread.sleep(10)
-    }
-    assertEquals(emptyList<String>(), references.mapNotNull { it.get()?.javaClass?.simpleName })
+    val (media, resources) = closedResources()
+    resources.assertCollected()
     assertTrue(media.uniffiIsDestroyed)
   }
 

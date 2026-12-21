@@ -149,7 +149,7 @@ impl MockLoader {
             self.released.notified().await;
         }
         if failing {
-            return Err(LoadError(format!("{url} refused")));
+            return Err(LoadError { reason: format!("{url} refused"), transient: true });
         }
         Ok(bytes)
     }

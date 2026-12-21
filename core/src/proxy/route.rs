@@ -42,6 +42,16 @@ pub fn answered_length(headers: &HashMap<String, String>, start: u64, end: Optio
     }
 }
 
+/// Whether the answer is exactly the bytes from `start` to the end of an object of `total` bytes.
+pub fn is_remainder(headers: &HashMap<String, String>, start: u64, total: u64) -> bool {
+    header_value(headers, "content-range").and_then(answered_span) == Some((start, total - 1)) && content_range_total(headers) == Some(total)
+}
+
+/// The validator usable in `If-Range`: a weak one does not promise equal bytes.
+pub fn strong_etag(headers: &HashMap<String, String>) -> Option<&str> {
+    header_value(headers, "etag").filter(|tag| tag.len() > 1 && tag.starts_with('"') && tag.ends_with('"'))
+}
+
 pub fn proxy_url(port: u16, original: &str) -> String {
     let encoded: String = form_urlencoded::byte_serialize(original.as_bytes()).collect();
     format!("http://127.0.0.1:{port}{QUERY_ROUTE_PREFIX}{}?{QUERY_PARAMETER}={encoded}", extension_of(original))

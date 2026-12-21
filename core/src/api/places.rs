@@ -11,6 +11,9 @@ struct Place {
     is_declared: bool,
     hub: Option<Hub<MediaState>>,
     attempt: u64,
+    /// An owner outside the stage keeps the attempt and the failure while the key is off screen.
+    is_held: bool,
+    failure: Option<String>,
 }
 
 #[cfg(test)]
@@ -19,7 +22,7 @@ mod cleanup_tests;
 
 impl Place {
     fn idle() -> Place {
-        Place { machine: Lifecycle.state_machine(), is_declared: false, hub: None, attempt: 0 }
+        Place { machine: Lifecycle.state_machine(), is_declared: false, hub: None, attempt: 0, is_held: false, failure: None }
     }
 
     fn state(&self) -> MediaState {
@@ -35,6 +38,12 @@ impl Place {
         if after == before {
             return false;
         }
+        match &after {
+            MediaState::Failed { detail } if self.is_held => self.failure = Some(detail.clone()),
+            MediaState::Failed { .. } => {}
+            MediaState::Ready | MediaState::Rendered | MediaState::Ended => self.failure = None,
+            MediaState::Idle | MediaState::Loading => {}
+        }
         if let Some(hub) = &self.hub {
             hub.publish(after);
         }
@@ -42,7 +51,7 @@ impl Place {
     }
 
     fn is_unused(&self) -> bool {
-        !self.is_owned() && self.state() == MediaState::Idle
+        !self.is_owned() && !self.is_held && self.state() == MediaState::Idle
     }
 
     fn is_owned(&self) -> bool {
@@ -78,7 +87,7 @@ impl Places {
             drop(subscription);
             let Some(entries) = entries.upgrade() else { return };
             let mut entries = entries.lock().unwrap_or_else(PoisonError::into_inner);
-            if entries.get(&key).is_some_and(|place| !place.is_owned()) {
+            if entries.get(&key).is_some_and(|place| !place.is_owned() && !place.is_held) {
                 entries.remove(&key);
             }
         })
@@ -97,6 +106,41 @@ impl Places {
         true
     }
 
+    pub(crate) fn hold(&self, key: &str) {
+        self.entries().entry(key.to_string()).or_insert_with(Place::idle).is_held = true;
+    }
+
+    /// The last holder is gone: the attempt and the failure end with it.
+    pub(crate) fn release_hold(&self, key: &str) {
+        let mut entries = self.entries();
+        let Some(place) = entries.get_mut(key).filter(|place| place.is_held) else { return };
+        (place.is_held, place.attempt, place.failure) = (false, 0, None);
+        if !place.is_owned() {
+            entries.remove(key);
+        }
+    }
+
+    /// The app asked for a new load: a later return has no failure to restore.
+    pub(crate) fn forget_failure(&self, key: &str) {
+        if let Some(place) = self.entries().get_mut(key) {
+            place.failure = None;
+        }
+    }
+
+    /// A held key still remembers the failure of its last load.
+    pub(crate) fn holds_failure(&self, key: &str) -> bool {
+        self.entries().get(key).is_some_and(|place| place.failure.is_some())
+    }
+
+    /// Puts back the failure that leaving the screen cleared.
+    pub(crate) fn restore_failure(&self, key: &str) {
+        let mut entries = self.entries();
+        let Some(place) = entries.get_mut(key).filter(|place| matches!(place.state(), MediaState::Idle | MediaState::Loading)) else { return };
+        if let Some(detail) = place.failure.clone() {
+            place.signal(Signal::Failed(detail));
+        }
+    }
+
     pub fn is_declared(&self, key: &str) -> bool {
         self.entries().get(key).is_some_and(|place| place.is_declared)
     }
@@ -108,13 +152,16 @@ impl Places {
     pub fn declared(&self, key: &str, is_cached: bool) {
         self.with(key, |place| {
             place.is_declared = true;
-            place.signal(if is_cached { Signal::Cached } else { Signal::Loading });
+            // For a held image the answer of a cache check is not a new load: it does not end a failure.
+            if !(place.is_held && matches!(place.state(), MediaState::Failed { .. })) {
+                place.signal(if is_cached { Signal::Cached } else { Signal::Loading });
+            }
         });
     }
 
     pub fn item_state(&self, key: &str, state: MediaState) {
         let mut entries = self.entries();
-        let Some(place) = entries.get_mut(key).filter(|place| place.is_owned()) else { return };
+        let Some(place) = entries.get_mut(key).filter(|place| place.is_owned() || place.is_held) else { return };
         let before = place.state();
         place.signal(Signal::from_item(state));
         Self::settle(&mut entries, key, &before);

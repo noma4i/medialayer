@@ -211,6 +211,21 @@ async fn inv_failures_09_handed_out_grant_keeps_waiter_url() {
 }
 
 #[tokio::test]
+async fn inv_failures_11_a_block_download_holder_is_on_screen_by_its_base_identity() {
+    let url = "https://o.test/video.mp4";
+    let (rig, _collected, _subscription) = watched_rig(config(1)).await;
+    rig.fetcher.route(url, Script::ok(pattern(3000, 1)).hanging());
+    let places = rig.proxy.failures().places().clone();
+    places.attach();
+    places.enter(url);
+    let subscription = rig.proxy.inner.get_or_start_block(url, 0, None, HashMap::new(), Priority::Playback);
+    assert!(eventually(|| rig.fetcher.calls_for(url) == 1).await);
+    let on_screen: Vec<Option<bool>> = rig.proxy.inner.slots.capacity(&places).holders.iter().map(|held| held.on_screen).collect();
+    assert_eq!(on_screen, vec![Some(true)]);
+    drop(subscription);
+}
+
+#[tokio::test]
 async fn inv_heal_18_non_timeout_failure_has_no_download_capacity() {
     let (rig, collected, _subscription) = watched_rig(config(8)).await;
     rig.fetcher.set_offline(true);

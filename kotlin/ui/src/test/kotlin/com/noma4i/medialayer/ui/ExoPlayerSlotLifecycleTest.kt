@@ -59,12 +59,9 @@ internal class ExoPlayerSlotLifecycleTest : ExoPlayerSlotRig() {
   @Test
   fun inv_pool_21_the_factory_keeps_no_reference_to_a_disposed_slot() {
     val factory = factory()
-    val reference = disposedSlot(factory)
-    repeat(100) {
-      System.gc()
-      if (reference.get() != null) Thread.sleep(10)
-    }
-    assertNull(reference.get())
+    val disposed = disposedSlot(factory)
+    disposed.assertCollected()
+    java.lang.ref.Reference.reachabilityFence(factory)
   }
 
   @Test

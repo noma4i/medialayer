@@ -25,6 +25,8 @@ pub(super) struct WholeHold {
     pub(super) owners: HashSet<u64>,
     /// Queued, suspended or running: the hold takes one place of the whole queue. A failed hold is kept without it.
     pub(super) pending: bool,
+    /// The origin refused the last load for good: only a declaration or a retry asks again, a restart does not.
+    pub(super) rejected: bool,
     /// A place shows the source: the entry limit does not refuse it.
     pub(super) shown: bool,
     pub(super) traced: bool,
@@ -46,10 +48,17 @@ pub(super) enum WindowKey {
     Image(String),
 }
 
+/// One source of the last declaration of a window.
+pub(super) struct WindowSource {
+    pub(super) source: Source,
+    /// The origin refused it for good: only a declaration or a retry asks again, a restart does not.
+    pub(super) rejected: bool,
+}
+
 pub(super) struct PrefetchState {
     pub(super) ledger: PrefetchLedger,
     pub(super) windows: HashMap<WindowKey, Vec<PrefetchJob>>,
-    pub(super) last: HashMap<WindowKey, (Vec<PrefetchJob>, HashMap<String, Source>)>,
+    pub(super) last: HashMap<WindowKey, (Vec<PrefetchJob>, HashMap<String, WindowSource>)>,
     pub(super) running: HashMap<String, Job>,
     pub(super) wholes: HashMap<String, WholeHold>,
     /// The number of holds in `wholes` with `pending`; changed only by the methods below.
@@ -97,6 +106,14 @@ impl PrefetchState {
     pub(super) fn drop_whole(&mut self, key: &str) {
         self.set_whole_pending(key, false);
         self.wholes.remove(key);
+    }
+
+    pub(super) fn set_rejected(&mut self, key: &str, rejected: bool) {
+        for (_, declared) in self.last.values_mut() {
+            if let Some(declared) = declared.get_mut(key) {
+                declared.rejected = rejected;
+            }
+        }
     }
 
     pub(super) fn is_wanted(&self, key: &str) -> bool {
