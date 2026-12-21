@@ -55,6 +55,7 @@ run_bounded() {
 # The library script defines `steps` (lines "lane|name|limit seconds|paths|command"), then calls
 # run_checks "$@". Lanes run one after another (never 2 build commands of one check): cheap first, table order, final last, the first red lane stops the run.
 # --fast keeps the steps whose paths prefix a changed file ("*" always): the same commands, a subset of the full run.
+# --fast never keeps lane "ship": its paths only key the release evidence.
 # Lane "final" runs last, only when every lane passed (checks of their outputs). --list prints the selected steps. --only <lane> runs one lane.
 
 # CPU seconds of processes the waited-children counter (`times`) cannot see, sampled once per second: processes below a
@@ -90,8 +91,9 @@ changed_files() {
 }
 
 step_selected() {
-  local paths="$1" prefix file prefixes
+  local lane="$1" paths="$2" prefix file prefixes
   [ "$fast" -eq 0 ] && return 0
+  [ "$lane" = ship ] && return 1
   read -ra prefixes <<< "$paths"
   for prefix in "${prefixes[@]}"; do
     [ "$prefix" = "*" ] && return 0
@@ -144,7 +146,7 @@ run_checks() {
   for line in "${steps[@]}"; do
     IFS='|' read -r lane lane_name _ paths _ <<< "$line"
     [ -n "$only" ] && [ "$lane" != "$only" ] && continue
-    step_selected "$paths" && selected+=("$line")
+    step_selected "$lane" "$paths" && selected+=("$line")
   done
   if [ "$list" -eq 1 ]; then
     printf '%s\n' "${selected[@]}"

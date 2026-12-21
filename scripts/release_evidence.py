@@ -29,6 +29,8 @@ def input_hash(paths, ref="HEAD"):
     prefixes = paths.split()
     listing = subprocess.check_output(["git", "-C", str(root), "ls-tree", "-r", "-z", ref], text=True).split("\0")
     chosen = [entry for entry in listing if entry and ("*" in prefixes or any(entry.split("\t", 1)[1].startswith(prefix) for prefix in prefixes))]
+    if not chosen:
+        raise ValueError(f"no files match the step inputs: {paths}")
     return hashlib.sha256("\n".join(chosen).encode()).hexdigest()
 
 

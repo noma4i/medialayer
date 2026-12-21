@@ -26,6 +26,9 @@ with tempfile.TemporaryDirectory() as temporary:
     for path in (swift, kotlin):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(path.suffix)
+    core = root / "core/src/lib.rs"
+    core.parent.mkdir(parents=True)
+    core.write_text("core source")
     env = dict(os.environ, GIT_AUTHOR_NAME="test", GIT_AUTHOR_EMAIL="test@example.invalid", GIT_COMMITTER_NAME="test", GIT_COMMITTER_EMAIL="test@example.invalid")
     def git(*args):
         return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True, env=env).stdout.strip()
@@ -85,6 +88,21 @@ with tempfile.TemporaryDirectory() as temporary:
     lane("mac", changed_tree)
     evidence("merge", *args, success=False)
     print("ok release evidence rejects changed artifacts and source trees")
+    def reusable():
+        return evidence("reusable", "mac", base / "mac.json").split()
+    if "ios-device" not in reusable():
+        raise AssertionError("ios-device is not reused on unchanged inputs")
+    core.write_text("changed core")
+    listed = subprocess.run(["bash", str(root / "scripts/check_medialayer.sh"), "--fast", "--list"], check=True, capture_output=True, text=True, env=env).stdout
+    if "|cargo-test|" not in listed or "ship|" in listed:
+        raise AssertionError(f"--fast selected the wrong steps: {listed}")
+    git("add", ".")
+    git("commit", "-m", "Change core")
+    if "ios-device" in reusable():
+        raise AssertionError("ios-device is reused after a core change")
+    for selector in ("-", "absent/ missing.txt"):
+        evidence("inputhash", selector, success=False)
+    print("ok ios-device evidence follows its inputs and empty selectors fail closed")
 
 with tempfile.TemporaryDirectory() as temporary:
     base = Path(temporary)

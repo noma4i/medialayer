@@ -2,7 +2,7 @@
 # The whole MediaLayer check. Cheap checks run first, then the cargo, swift, kotlin and ship lanes one after another: the check
 # runs one bounded command at a time and the first red lane stops the run.
 # Every step has a time limit and its process group is killed past it. --fast runs the cheap lane plus the lanes of
-# the touched paths. --list prints the steps. --only <lane> runs one lane.
+# the touched paths, never the ship lane. --list prints the steps. --only <lane> runs one lane.
 set -uo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -29,7 +29,7 @@ steps=(
   "kotlin|api-schema-kotlin|600|kotlin/ core/ gen/ Cargo.|$slot gradle-step bash scripts/api_schema.sh kotlin"
   "kotlin|doc-fences-kotlin|600|README.md docs/ scripts/doc_fences.py scripts/doc-fences/ kotlin/ core/ gen/ Cargo.|$slot gradle-step python3 scripts/doc_fences.py kotlin $gradle -p kotlin :ui:compileDebugUnitTestKotlin --console=plain --no-watch-fs -Dorg.gradle.daemon.idletimeout=600000 -Dorg.gradle.jvmargs=\"-Xmx3g -XX:ErrorFile=$root/target/check-owner-\$CHECK_OWNER_ID-%p.log\" -Pkotlin.compiler.execution.strategy=in-process"
   "ship|android-release|900|-|$slot bash-step bash scripts/build_kotlin.sh --release"
-  "ship|ios-device|600|-|$slot bash-step bash scripts/build_ios.sh --device"
+  "ship|ios-device|600|core/ bindgen/ Cargo. scripts/build_ios.sh scripts/build_common.sh scripts/swift_cancellation.py scripts/swift_async.swift|$slot bash-step bash scripts/build_ios.sh --device"
 )
 
 select_lane_steps() {
