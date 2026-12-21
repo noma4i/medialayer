@@ -20,6 +20,7 @@
 - A visible image waits for a busy download lane while other downloads still progress.
 - HLS films with many audio tracks start without loading each track on Android.
 - A cancelled playback download keeps up to one block and can resume it.
+- A visible `whole` image makes one origin request per retry attempt.
 
 ## 3.75.0 - 2026-12-21
 
