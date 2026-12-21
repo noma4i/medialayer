@@ -12139,6 +12139,10 @@ public enum AppliedResult: Equatable, Hashable {
     case busy
     case failed(code: Int64
     )
+    /**
+     * The system audio services are dead: no session exists and only their reset, the foreground or a new demand asks again.
+     */
+    case servicesLost
 
 
 
@@ -12167,6 +12171,8 @@ public struct FfiConverterTypeAppliedResult: FfiConverterRustBuffer {
         case 3: return .failed(code: try FfiConverterInt64.read(from: &buf)
         )
         
+        case 4: return .servicesLost
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -12187,6 +12193,10 @@ public struct FfiConverterTypeAppliedResult: FfiConverterRustBuffer {
             writeInt(&buf, Int32(3))
             FfiConverterInt64.write(code, into: &buf)
             
+        
+        case .servicesLost:
+            writeInt(&buf, Int32(4))
+        
         }
     }
 }
