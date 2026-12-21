@@ -1,5 +1,22 @@
 import XCTest
 
+/// Helpers both UI test cases use.
+struct Failure: Error, CustomStringConvertible { let description: String }
+
+extension XCTestCase {
+  func attachScreen(_ name: String, keep: XCTAttachment.Lifetime = .deleteOnSuccess) {
+    let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    attachment.name = name
+    attachment.lifetime = keep
+    add(attachment)
+  }
+
+  func waitLabel(_ element: XCUIElement, _ expected: String, timeout: TimeInterval) -> Bool {
+    let match = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", expected), object: element)
+    return XCTWaiter().wait(for: [match], timeout: timeout) == .completed
+  }
+}
+
 /// Answers the camera and microphone prompts of MediaLayerProbe, and nothing else.
 /// Only a SpringBoard alert of this app, with the known title and usage text of the expected step, gets a tap.
 final class GrantTests: XCTestCase {
@@ -14,7 +31,6 @@ final class GrantTests: XCTestCase {
     }
   }
 
-  private struct Failure: Error, CustomStringConvertible { let description: String }
   private struct NoPrompt: Error, CustomStringConvertible { let description: String }
 
   private static let bound: TimeInterval = 5
@@ -37,10 +53,7 @@ final class GrantTests: XCTestCase {
   }
 
   private func shot(_ name: String) {
-    let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-    attachment.name = name
-    attachment.lifetime = .deleteOnSuccess
-    add(attachment)
+    attachScreen(name)
     print("PROBE_GRANTS shot \(name)")
   }
 
@@ -65,8 +78,7 @@ final class GrantTests: XCTestCase {
   }
 
   private func waitText(_ id: String, _ expected: String) -> Bool {
-    let match = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", expected), object: app.staticTexts[id])
-    return XCTWaiter().wait(for: [match], timeout: Self.bound) == .completed
+    waitLabel(app.staticTexts[id], expected, timeout: Self.bound)
   }
 
   /// Presses the step button and waits for the alert itself: the app is covered by it.

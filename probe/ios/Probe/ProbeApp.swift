@@ -27,6 +27,8 @@ struct ProbeApp: App {
     WindowGroup {
       if CommandLine.arguments.contains("-ProbePermissionsOnly") {
         GrantsView()
+      } else if CommandLine.arguments.contains("-ProbeMediaReset") {
+        MediaResetView().mediaLayer(opening: Self.opening)
       } else {
         ProbeView().mediaLayer(opening: Self.opening)
       }

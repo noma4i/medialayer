@@ -11,7 +11,7 @@ fails=0 count=0
 bin="$work/bin"; mkdir -p "$bin"
 cat > "$bin/stub" <<'STUB'
 #!/usr/bin/env bash
-# Scripted by env: grants=ok|nomarker|stall|fail, recover=ok|fail, hosted=ok|fail|hang|zero|wrong, shot, uninstall, xcodegen, build=ok|fail|stall, ids=ok|mismatch.
+# Scripted by env: resetrun=ok|one|fail, grants=ok|nomarker|stall|fail, recover=ok|fail, hosted=ok|fail|hang|zero|wrong, shot, uninstall, xcodegen, build=ok|fail|stall, ids=ok|mismatch.
 echo "$(basename "$0") $*" >> "$STUB_LOG"
 say() { echo "Test case '$1' passed on 'iPhone'"; }
 plist() { mkdir -p "$1"; printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>%s</string></dict></plist>\n' "$2" > "$1/Info.plist"; }
@@ -41,6 +41,13 @@ case "$(basename "$0") $*" in
       nomarker) say GrantTests.testGrants ;;
       stall) echo "launch"; sleep 30 ;;
       fail) echo "Test case 'GrantTests.testGrants' failed"; exit 1 ;;
+    esac ;;
+  "xcodebuild test-without-building"*ProbeGrants*MediaResetTests*)
+    echo "PROBE_RESET launch stub"
+    case "$resetrun" in
+      ok) say MediaResetTests.testResumesAfterReset; say MediaResetTests.testPausedStaysPaused ;;
+      one) say MediaResetTests.testResumesAfterReset ;;
+      fail) echo "Test case 'MediaResetTests.testResumesAfterReset' failed"; exit 1 ;;
     esac ;;
   "xcodebuild test-without-building"*ProbeGrants*testDismissPending*)
     [ "$recover" = ok ] && { say GrantTests.testDismissPending; echo PROBE_GRANTS_CLEAR; } || { echo "still pending"; exit 1; } ;;
@@ -78,7 +85,7 @@ run_case() {
   done
   PATH="$bin:/usr/bin:/bin" STUB_LOG="$log" PROBE_STALL_S=2 PROBE_BUILD_STALL_S=2 PROBE_POLL_S=0.2 PROBE_SETTLE_S=0.1 \
     grants="${grants:-ok}" recover="${recover:-ok}" hosted="${hosted:-ok}" shot="${shot:-ok}" uninstall="${uninstall:-ok}" \
-    PROBE_ONLY_STUB=test_open xcodegen="${xcodegen:-ok}" build="${build:-ok}" ids="${ids:-ok}" \
+    PROBE_ONLY_STUB=test_open resetrun="${resetrun:-ok}" PROBE_RESET="${PROBE_RESET:-}" xcodegen="${xcodegen:-ok}" build="${build:-ok}" ids="${ids:-ok}" \
     python3 -I -c 'import os,signal,sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp("bash", ["bash"] + sys.argv[1:])' \
     "$fake/scripts/check_device_ios.sh" UDID1 > "$fake/out.log" 2>&1 & # a background job ignores INT on entry, python resets it before exec
   local pid=$!
@@ -98,7 +105,7 @@ expect() { # <name> <condition as test expression string>
 before() { local a b; a="$(line "$1")"; b="$(line "$2")"; [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]; }
 none() { ! grep -q -E -- "$1" "$log"; }
 
-reset() { unset grants recover hosted shot SIG WAIT PROBE_ONLY uninstall xcodegen build ids; }
+reset() { unset grants recover hosted shot SIG WAIT PROBE_ONLY uninstall xcodegen build ids PROBE_RESET resetrun; }
 no_device() { none "^xcrun"; } # not a single device call in the log
 
 echo "case success"; reset; PROBE_ONLY="MediaLayerProbeTests/ProbeTests/test_open" run_case
@@ -185,6 +192,21 @@ expect "exact Apple names pass" '[ "$rc" -eq 0 ] && grep -q "verdict: PASS" <<< 
 
 echo "case hosted stall"; reset; hosted=hang run_case
 expect "stall shot, then recovery, then uninstall, rc nonzero" '[ "$rc" -ne 0 ] && before "capture screenshot.*stall-hosted.png" "testDismissPending" && before "testDismissPending" "uninstall app"'
+
+echo "case PROBE_RESET ok"; reset; PROBE_RESET=1 run_case
+expect "rc 0 and PASS" '[ "$rc" -eq 0 ] && grep -q "verdict: PASS" <<< "$out"'
+expect "only the ProbeGrants build" 'grep -q "build-for-testing.*ProbeGrants" "$log" && none "scheme MediaLayerProbe "'
+expect "both tests by exact name" 'grep -q "only-testing:GrantTests/MediaResetTests/testResumesAfterReset -only-testing:GrantTests/MediaResetTests/testPausedStaysPaused -parallel-testing-enabled NO" "$log"'
+expect "no grants, recovery or file copy" 'none "testGrants" && none "testDismissPending" && none "device copy"'
+expect "progress lines shown" 'grep -q "PROBE_RESET launch" <<< "$out" && grep -q "PHASE reset" <<< "$out"'
+expect "uninstall probe and runner, then final proof" 'grep -q "uninstall app --device UDID1 com.noma4i.medialayer.probe$" "$log" && before "granttests.xctrunner" "capture screenshot.*final.png"'
+
+echo "case PROBE_RESET fail"; reset; PROBE_RESET=1 resetrun=fail run_case
+expect "rc nonzero, no recovery" '[ "$rc" -ne 0 ] && none "testDismissPending" && grep -q "verdict: FAIL" <<< "$out"'
+expect "still uninstalled with final proof" 'before "uninstall app" "capture screenshot.*final.png"'
+
+echo "case PROBE_RESET one test passed only"; reset; PROBE_RESET=1 resetrun=one run_case
+expect "rc nonzero" '[ "$rc" -ne 0 ] && ! grep -q "verdict: PASS" <<< "$out"'
 
 echo "probe exit: $count_ok checks passed, $fails failed"
 [ "$fails" -eq 0 ]

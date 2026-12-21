@@ -26,6 +26,13 @@ Workflow (the script prints `PHASE <name>` markers, also in `phases.log`):
 Recovery: exit code 3 and `URGENT` mean the clear proof is missing. The app stays installed. Look at the phone, press Don't Allow only on the pending dialog of MediaLayerProbe itself, never on another dialog, read `recovery-failed.png`, then uninstall by hand.
 Offline check of this path with stub commands: `bash scripts/check_probe_exit.sh`.
 
+Media services reset (INV-AUDIO-121): `PROBE_RESET=1 bash scripts/check_device_ios.sh <device UDID>` runs only `MediaResetTests`.
+The app (`-ProbeMediaReset`) plays a quiet looping tone, the test leaves it, taps Settings > Developer > `Reset Media Services` > `Reset All Media Services` once and returns.
+A playing sound must continue without a second `play()`, a paused one must stay paused. It needs an English phone with Developer Mode.
+In both cases the position must come back to where the player stood before the app left, not to 0.
+The reset affects every app on the phone. An alert or a missing row fails the test and nothing else is tapped. After an aborted run, look at Settings by hand.
+On a simulator without the row the tests are skipped after the app part.
+
 Checks: `open` (READY in 5 s), `take_front_5s` (circle), `take_back_5s` (moment), `take_front_15s` (pause after stop not above 1.5 s), `trace_rules` (angle, no frameOutput commit while bound, audio track, no rewrite),
 `coverage` (the coverage line as printed, `coverage=absent` before it exists; no take refused), `voice_5s`,
 Moment API (`CaptureMode.photoVideo`): `testM1_photoVideoFactsPhotoMoviePhoto`, `testM2_zoomMainLensUnits`, `testM3_focusSettles`, `testM4_torchAndPhotoFlash`, `testM5_frontScreenFlash`.

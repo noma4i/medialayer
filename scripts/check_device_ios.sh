@@ -2,6 +2,7 @@
 # check_device_ios.sh <device UDID>: runs the MediaLayerProbe tests on a real iPhone (real camera and microphone) and saves the run under target/device-ios/<time>/.
 # The team comes from probe/ios/Local.xcconfig (untracked, see Local.xcconfig.example) or from the environment DEVELOPMENT_TEAM and PROBE_BUNDLE_ID.
 # Phases: build both schemes, ProbeGrants (testGrants, answers the prompts), hosted MediaLayerProbe, recovery on any failure, cleanup, final screenshot.
+# PROBE_RESET=1 runs only MediaResetTests (INV-AUDIO-121, resets the media services of the phone): build ProbeGrants, phase reset, cleanup, final screenshot.
 set -euo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -15,6 +16,7 @@ stall="${PROBE_STALL_S:-30}"; [ "$stall" -le 30 ] || stall=30  # no phone phase 
 poll="${PROBE_POLL_S:-1}" settle="${PROBE_SETTLE_S:-3}"
 build_stall="${PROBE_BUILD_STALL_S:-120}"
 status=0 child="" grants_started=0 grants_ok=0 hosted_ok=0 bundle="" runner=""
+reset_only=""; [ "${PROBE_RESET:-}" != 1 ] || reset_only=1  # grants_started then means: the reset tests ran on the phone
 
 phase() { echo "PHASE $1" | tee -a "$run/phases.log"; }
 shot() { xcrun devicectl device capture screenshot --device "$udid" --destination "$1" > /dev/null 2>&1; }
@@ -72,7 +74,8 @@ plist_id() { plutil -extract CFBundleIdentifier raw -o - "$1/Info.plist" 2>/dev/
 verify_ids() {
   local want="${PROBE_BUNDLE_ID:-$(sed -n 's/^PROBE_BUNDLE_ID *= *//p' "$project/Local.xcconfig")}" p="Build/Products/Debug-iphoneos" h g r
   want="${want:-com.noma4i.medialayer.probe}"
-  h="$(plist_id "$hdd/$p/MediaLayerProbe.app")"; g="$(plist_id "$gdd/$p/MediaLayerProbe.app")"; r="$(plist_id "$gdd/$p/GrantTests-Runner.app")"
+  local hosted_dd="$hdd"; [ -z "$reset_only" ] || hosted_dd="$gdd"  # the reset run builds no hosted scheme
+  h="$(plist_id "$hosted_dd/$p/MediaLayerProbe.app")"; g="$(plist_id "$gdd/$p/MediaLayerProbe.app")"; r="$(plist_id "$gdd/$p/GrantTests-Runner.app")"
   if [ -z "$h" ] || [ "$h" != "$g" ] || [ "$h" != "$want" ] || [ "$r" != "$want.granttests.xctrunner" ]; then
     echo "check_device_ios: built products do not match (hosted '$h', grants '$g', runner '$r', expected '$want'), the phone is not used" >&2
     return 1
@@ -86,6 +89,16 @@ passed_cases() {
 }
 # Literal check: the exact Class.method passed, no prefix or pattern match.
 case_passed() { grep -Fxq -- "$2" <<< "$(passed_cases "$1")"; }
+
+# PROBE_RESET: both tests of MediaResetTests by exact name. No prompt is raised, a test fails on any alert and names it.
+reset_run() { local rc=0 test only_reset=() log="$run/xcodebuild.log"
+  local tests="testResumesAfterReset testPausedStaysPaused"
+  for test in $tests; do only_reset+=("-only-testing:GrantTests/MediaResetTests/$test"); done
+  watched reset "$log" "$stall" 480 xb test-without-building ProbeGrants "$gdd" "${only_reset[@]}" \
+    -parallel-testing-enabled NO -resultBundlePath "$run/reset.xcresult" || rc=$?
+  [ "$rc" -eq 0 ] || return 1
+  for test in $tests; do case_passed "$log" "MediaResetTests.$test" || return 1; done
+}
 
 # Hosted proof: real passed test cases, and the exact class and method of every PROBE_ONLY name among them. rc 0 with 0 tests is no proof.
 hosted_proof() {
@@ -106,7 +119,7 @@ cleanup() {
     echo "verdict: FAIL before the phone was used ($run)"
     exit "$status"
   fi
-  if [ "$grants_started" -eq 1 ] && ! { [ "$grants_ok" -eq 1 ] && [ "$hosted_ok" -eq 1 ]; }; then
+  if [ -z "$reset_only" ] && [ "$grants_started" -eq 1 ] && ! { [ "$grants_ok" -eq 1 ] && [ "$hosted_ok" -eq 1 ]; }; then
     phase recovery
     if ! grants_run testDismissPending recover; then
       shot "$run/recovery-failed.png"
@@ -118,7 +131,7 @@ cleanup() {
   phase cleanup
   # The files the tests wrote: the clips, the first frames and probe.log of the app container.
   mkdir -p "$run/files"
-  xcrun devicectl device copy from --device "$udid" --domain-type appDataContainer --domain-identifier "$bundle" \
+  [ -n "$reset_only" ] || xcrun devicectl device copy from --device "$udid" --domain-type appDataContainer --domain-identifier "$bundle" \
     --source "Documents/probe/$probe_run" --destination "$run/files" > "$run/copy.log" 2>&1 || echo "check_device_ios: the files were not copied, see $run/copy.log" >&2
   # The phone is shared: the probe app never stays alive after a run, checked, not assumed.
   # The test host can come back a moment after xcodebuild returns, so the check repeats until the app has stayed gone for two looks in a row.
@@ -154,6 +167,7 @@ cleanup() {
     echo "check_device_ios: the final screenshot after the uninstall failed, no proof" >&2
     status=1
   fi
+  if [ -n "$reset_only" ]; then grep '^PROBE_RESET ' "$run/xcodebuild.log" 2>/dev/null; fi
   grep -h '^PROBE ' "$run/xcodebuild.log" "$run"/files/probe.log "$run"/files/*/probe.log 2>/dev/null | sort -u
   grep -E "Test Suite 'All tests'|Executed [0-9]+ tests|TEST (SUCCEEDED|FAILED)|error:" "$run/xcodebuild.log" 2>/dev/null | tail -n 12
   if [ "$status" -eq 0 ]; then echo "verdict: PASS ($run)"; else echo "verdict: FAIL ($run)"; fi
@@ -174,12 +188,20 @@ if ! grep -q 'ios-arm64</string>' "$root/MediaLayer/MediaLayerFFI.xcframework/In
 fi
 
 (cd "$project" && xcodegen generate --quiet)
-for scheme in ProbeGrants MediaLayerProbe; do
+schemes="ProbeGrants MediaLayerProbe"; [ -z "$reset_only" ] || schemes=ProbeGrants
+for scheme in $schemes; do
   phase "build-$scheme"
   dd="$hdd"; [ "$scheme" != ProbeGrants ] || dd="$gdd"
   watched "build-$scheme" "$run/build-$scheme.log" "$build_stall" 600 xb build-for-testing "$scheme" "$dd" || { echo "check_device_ios: build for testing of $scheme failed" >&2; exit 1; }
 done
 verify_ids || exit 1
+
+if [ -n "$reset_only" ]; then
+  phase reset
+  grants_started=1
+  reset_run || { echo "check_device_ios: the media reset tests failed or did not both pass, see $run/xcodebuild.log" >&2; exit 1; }
+  exit 0
+fi
 
 phase grants
 grants_started=1
