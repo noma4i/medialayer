@@ -11,10 +11,16 @@ final class PrepareSerial<Value>: @unchecked Sendable {
   func update<Result>(_ body: (inout Value) -> Result) -> Result { queue.sync { body(&value) } }
 }
 
-struct PrepareAudio {
+package struct PrepareAudio {
   let bitrate: UInt32
   let channels: UInt32
-  let sampleRate: UInt32
+  package let sampleRate: UInt32
+
+  package init(bitrate: UInt32, channels: UInt32, sampleRate: UInt32) {
+    self.bitrate = bitrate
+    self.channels = channels
+    self.sampleRate = sampleRate
+  }
 }
 
 struct PrepareEncoding {
@@ -26,7 +32,7 @@ struct PrepareEncoding {
   var crop: PixelRect?
 }
 
-final class PrepareRunning: @unchecked Sendable {
+package final class PrepareRunning: @unchecked Sendable {
   private struct State {
     var task: Task<MediaPrepareOutcome, Never>?
     var job: PrepareEncodeJob?
@@ -34,6 +40,8 @@ final class PrepareRunning: @unchecked Sendable {
   }
 
   private let state = PrepareSerial(State())
+
+  package init() {}
 
   func hold(_ task: Task<MediaPrepareOutcome, Never>) {
     let stop = state.update { state -> Bool in
@@ -51,7 +59,7 @@ final class PrepareRunning: @unchecked Sendable {
     if stop { job.cancel() }
   }
 
-  func cancel() {
+  package func cancel() {
     let (task, job) = state.update { state -> (Task<MediaPrepareOutcome, Never>?, PrepareEncodeJob?) in
       state.cancelled = true
       return (state.task, state.job)
@@ -61,8 +69,8 @@ final class PrepareRunning: @unchecked Sendable {
   }
 }
 
-enum PrepareVideoWrite {
-  static func run(
+package enum PrepareVideoWrite {
+  package static func run(
     source: URL, output: URL, plan: VideoPlan, audio: PrepareAudio, mirror: Bool, hevc: Bool = false, crop: PixelRect? = nil, entry: PrepareRunning, report: @escaping @Sendable (Double) -> Void
   ) async throws {
     let asset = PrepareContainer.asset(source)
@@ -304,9 +312,11 @@ private final class PreparePumpGate: @unchecked Sendable {
 }
 
 
-struct PrepareFailure: LocalizedError {
+package struct PrepareFailure: LocalizedError {
   let message: String
-  var errorDescription: String? { message }
+  package var errorDescription: String? { message }
+
+  package init(message: String) { self.message = message }
 
   /// The message with the platform error named as `<domain>#<code> <description>`; the bare message without one.
   static func platform(_ message: String, _ error: Error?) -> PrepareFailure {

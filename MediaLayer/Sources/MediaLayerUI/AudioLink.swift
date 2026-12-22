@@ -27,24 +27,24 @@ private final class Admission: @unchecked Sendable {
   var isCancelled: Bool { lock.withLock { cancelled } }
 }
 
-protocol AudioInputOwner: AnyObject, Sendable {
+package protocol AudioInputOwner: AnyObject, Sendable {
   func restore(_ input: AudioInputHandle, generation: UInt64)
   func stop(generation: UInt64)
 }
 
-final class AudioInputHandle: @unchecked Sendable {
+package final class AudioInputHandle: @unchecked Sendable {
   let id: UInt64
   private weak var link: AudioLink?
 
   init(id: UInt64, link: AudioLink) { self.id = id; self.link = link }
   deinit { close() }
 
-  func sound(generation: UInt64, heard: Bool) { link?.send(.noSound(id: id, generation: generation, on: !heard)) }
-  func restoreFailed(generation: UInt64) { link?.send(.restoreFailed(id: id, generation: generation)) }
-  func close() { link?.closeInput(id: id) }
+  package func sound(generation: UInt64, heard: Bool) { link?.send(.noSound(id: id, generation: generation, on: !heard)) }
+  package func restoreFailed(generation: UInt64) { link?.send(.restoreFailed(id: id, generation: generation)) }
+  package func close() { link?.closeInput(id: id) }
 }
 
-final class AudioLink: @unchecked Sendable {
+package final class AudioLink: @unchecked Sendable {
   private let inputs: AudioInputs
   private let ports: AudioPorts
   let inbox = DispatchQueue(label: "MediaLayer.audio.inbox")
@@ -99,7 +99,7 @@ final class AudioLink: @unchecked Sendable {
     }
   }
 
-  func admit(_ kind: RecordingKind) async -> Result<RecordingTicket, Error> {
+  package func admit(_ kind: RecordingKind) async -> Result<RecordingTicket, Error> {
     let admission = Admission()
     return await withTaskCancellationHandler {
       await withCheckedContinuation { continuation in
@@ -139,7 +139,7 @@ final class AudioLink: @unchecked Sendable {
     }
   }
 
-  func openInput(_ kind: RecordingKind, owner: AudioInputOwner) -> AudioInputHandle {
+  package func openInput(_ kind: RecordingKind, owner: AudioInputOwner) -> AudioInputHandle {
     let handle = AudioInputHandle(id: allocate(), link: self)
     inbox.async {
       guard !self.closed else { return }
@@ -192,7 +192,7 @@ final class AudioLink: @unchecked Sendable {
 
   func send(_ input: AudioInput) { inbox.async { self.process(input) } }
 
-  func onClose(_ action: @escaping @Sendable () -> Void) {
+  package func onClose(_ action: @escaping @Sendable () -> Void) {
     inbox.async { if self.closed { action() } else { self.closeActions.append(action) } }
   }
 
@@ -504,8 +504,8 @@ private final class CallSignals: @unchecked Sendable {
   }
 }
 
-final class RecordingTicket: @unchecked Sendable {
-  let revoked: AsyncStream<RecordingRefusal>
+package final class RecordingTicket: @unchecked Sendable {
+  package let revoked: AsyncStream<RecordingRefusal>
   private let sink: AsyncStream<RecordingRefusal>.Continuation
   private let id: UInt64
   private weak var link: AudioLink?
@@ -514,7 +514,7 @@ final class RecordingTicket: @unchecked Sendable {
   private var revokedReason: RecordingRefusal?
   private var revokeObservers: [@Sendable (RecordingRefusal) -> Void] = []
   private let stopped = DispatchGroup()
-  var isActive: Bool { lock.withLock { !ended && revokedReason == nil } }
+  package var isActive: Bool { lock.withLock { !ended && revokedReason == nil } }
   var isEnded: Bool { lock.withLock { ended } }
 
   init(id: UInt64, link: AudioLink) {
@@ -536,7 +536,7 @@ final class RecordingTicket: @unchecked Sendable {
   }
 
   /// Tells the revoke of this ticket, at once when it is already revoked. For a start that waits before the take observes `revoked`.
-  func whenRevoked(_ action: @escaping @Sendable (RecordingRefusal) -> Void) {
+  package func whenRevoked(_ action: @escaping @Sendable (RecordingRefusal) -> Void) {
     let reason = lock.withLock { () -> RecordingRefusal? in
       if let revokedReason { return revokedReason }
       revokeObservers.append(action)
@@ -544,21 +544,21 @@ final class RecordingTicket: @unchecked Sendable {
     }
     if let reason { action(reason) }
   }
-  func start<T>(_ operation: () throws -> T) throws -> T {
+  package func start<T>(_ operation: () throws -> T) throws -> T {
     try lock.withLock {
       if let revokedReason { throw revokedReason }
       guard !ended else { throw RecordingRefusal.interrupted }
       return try operation()
     }
   }
-  func end() {
+  package func end() {
     guard lock.withLock({ if ended { return false }; ended = true; return true }) else { return }
     stopped.leave()
     sink.finish()
     link?.endTicket(id: id)
   }
   /// A camera take begins or ends: the core refuses a voice during a take and gives the voice the microphone of an idle preview.
-  func taking(_ on: Bool) {
+  package func taking(_ on: Bool) {
     guard !isEnded else { return }
     link?.send(.captureTake(id: id, taking: on))
   }

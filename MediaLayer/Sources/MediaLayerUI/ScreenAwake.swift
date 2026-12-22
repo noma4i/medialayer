@@ -4,14 +4,14 @@ import Foundation
   import UIKit
 #endif
 
-enum ScreenHoldKind {
+package enum ScreenHoldKind {
   case sound
   case always
 }
 
 /// One process counter of holders. A `sound` holder counts while the global mute is off, an `always` holder counts always. The system port is called inside the counter order when "any counted holder" flips.
-final class ScreenAwake: @unchecked Sendable {
-  static let shared = ScreenAwake(muted: Media.muted, apply: { value in
+package final class ScreenAwake: @unchecked Sendable {
+  package static let shared = ScreenAwake(muted: Media.muted, apply: { value in
     DispatchQueue.main.async {
       #if os(iOS)
         if UIApplication.shared.isIdleTimerDisabled != value { UIApplication.shared.isIdleTimerDisabled = value }
@@ -58,14 +58,14 @@ final class ScreenAwake: @unchecked Sendable {
 }
 
 /// One hold of one owner: a place (`sound`: while it plays and is not muted), a voice recorder, a camera or a call (`always`).
-final class ScreenAwakeHold: @unchecked Sendable {
+package final class ScreenAwakeHold: @unchecked Sendable {
   private let awake: ScreenAwake
   private let kind: ScreenHoldKind
   private let lock = NSLock()
   private var playing = false
   private var muted = false
 
-  init(kind: ScreenHoldKind = .always, awake: ScreenAwake = .shared) {
+  package init(kind: ScreenHoldKind = .always, awake: ScreenAwake = .shared) {
     self.kind = kind
     self.awake = awake
   }
@@ -74,7 +74,7 @@ final class ScreenAwakeHold: @unchecked Sendable {
     awake.set(ObjectIdentifier(self), kind: kind, on: false)
   }
 
-  func set(playing value: Bool) {
+  package func set(playing value: Bool) {
     update { playing = value }
   }
 

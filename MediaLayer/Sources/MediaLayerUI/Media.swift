@@ -59,9 +59,9 @@ final class MutedFlag: @unchecked Sendable {
 
 public enum Media {
   private static let flag = MutedFlag()
-  nonisolated(unsafe) static weak var current: MediaPlaces?
+  nonisolated(unsafe) package static weak var current: MediaPlaces?
   nonisolated(unsafe) public internal(set) static var audio: MediaAudioSession?
-  nonisolated(unsafe) static var link: AudioLink?
+  nonisolated(unsafe) package static var link: AudioLink?
 
   public static var muted: Bool { flag.value }
 
@@ -95,12 +95,12 @@ public enum Media {
 
   public static var failures: AsyncStream<NativeFailure> { NativeFailures.events }
 
-  static func publishFailure(_ failure: NativeFailure) {
+  package static func publishFailure(_ failure: NativeFailure) {
     NativeFailures.publish(failure)
     flag.failure = .Unexpected(detail: failure.message)
   }
 
-  static func recordNativeFailure(_ error: Error, source: FailureSource) {
+  package static func recordNativeFailure(_ error: Error, source: FailureSource) {
     let native = error as NSError
     publishFailure(NativeFailure(source: source, domain: native.domain, code: Int64(native.code), message: native.localizedDescription))
   }

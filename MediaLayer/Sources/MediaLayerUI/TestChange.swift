@@ -1,6 +1,6 @@
 import Foundation
 
-enum TestChange {
+package enum TestChange {
   private static let lock = NSLock()
   nonisolated(unsafe) private static var callback: (@Sendable () -> Void)?
 
@@ -8,7 +8,7 @@ enum TestChange {
     lock.withLock { self.callback = callback }
   }
 
-  static func fire() {
+  package static func fire() {
     #if DEBUG
     lock.withLock { callback }?()
     #endif

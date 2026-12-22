@@ -14,8 +14,8 @@ func photoFileFacts(_ url: URL) -> (Bool?, Int64?) {
   }
 }
 
-enum PrepareImageWrite {
-  static func run(source sourceURL: URL, output: URL, plan: PhotoPlan, quality: Double, format: ImageFormat, probeFacts: (Bool?, Int64?)? = nil, photoFailure: (@Sendable (PhotoReadFailure) -> Void)? = nil) throws {
+package enum PrepareImageWrite {
+  package static func run(source sourceURL: URL, output: URL, plan: PhotoPlan, quality: Double, format: ImageFormat, probeFacts: (Bool?, Int64?)? = nil, photoFailure: (@Sendable (PhotoReadFailure) -> Void)? = nil) throws {
     func report(_ stage: String) {
       guard let photoFailure, let probeFacts else { return }
       let read = photoFileFacts(sourceURL)

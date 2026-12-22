@@ -171,7 +171,7 @@ public struct AudioPlayhead: Sendable {
     return min(max(anchor.fraction + elapsed * anchor.perMs, 0), 1)
   }
 
-  static func milliseconds(_ date: Date) -> UInt64 {
+  package static func milliseconds(_ date: Date) -> UInt64 {
     UInt64(max(0, date.timeIntervalSince1970) * 1000)
   }
 }

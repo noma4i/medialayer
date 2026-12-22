@@ -2,7 +2,7 @@ import Foundation
 import MediaLayer
 import os
 
-enum MediaTrace {
+package enum MediaTrace {
   static let subsystem = "com.noma4i.medialayer"
 
   /// `ML_TRACE` in the environment, or the `MLTrace` default (the launch argument `-MLTrace YES` sets it). Read once, at the first emit.
@@ -16,7 +16,7 @@ enum MediaTrace {
     environment["ML_TRACE"] != nil || defaults.bool(forKey: "MLTrace")
   }
 
-  static func emit(_ source: String, _ message: @autoclosure () -> String) {
+  package static func emit(_ source: String, _ message: @autoclosure () -> String) {
     emit(source, message(), on: isOn, write: write)
   }
 
