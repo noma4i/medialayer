@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.78.0 - 2026-12-22
 
 ### Added
 
