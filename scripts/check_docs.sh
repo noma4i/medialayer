@@ -40,6 +40,9 @@ for document, text in documents.items():
         if not (document.parent / target).exists():
             problems.append(f"{name}: broken link: {target}")
 
+versions = len(re.findall(r"^## \d", (root / "CHANGELOG.md").read_text(), re.M))
+if versions > 10:
+    problems.append(f"CHANGELOG.md: {versions} versions, keep the 10 newest")
 
 # Examples must use the real API: names, constructors and labels are looked up in the platform sources.
 def read_all(patterns):

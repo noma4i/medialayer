@@ -4,7 +4,7 @@ The owner chooses the version and authorizes publication. The release script nev
 
 ## Steps
 
-1. Replace `## Unreleased` in `CHANGELOG.md` with `## X.Y.Z - YYYY-MM-DD`. Keep non-empty sections in `Added`, `Changed`, `Fixed`, `Removed` order. Use one sentence of at most 15 words per entry.
+1. Replace `## Unreleased` in `CHANGELOG.md` with `## X.Y.Z - YYYY-MM-DD`. Keep non-empty sections in `Added`, `Changed`, `Fixed`, `Removed` order. Use one sentence of at most 15 words per entry. Keep the 10 newest versions in the file and delete older ones.
 2. Update `core/Cargo.toml`, `gen/Cargo.toml`, their `Cargo.lock` entries, and the Swift and Kotlin `version()` assertions. Commit these changes and the changelog as `Release X.Y.Z` on `master`.
 3. On brick, put Gradle 9 in `PATH` or set `GRADLE` to its executable. Run `make release-android VERSION=X.Y.Z OUT_DIR=/path/to/android-result`. This builds all four Android ABIs, stages all three Maven modules, and checks the AAR files.
 4. Copy the result directory to the Mac. Run `bash scripts/release.sh X.Y.Z --prepare --android /path/to/android-result` to build the release stage.
