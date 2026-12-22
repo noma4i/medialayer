@@ -4,6 +4,7 @@ import CoreMedia
 import Foundation
 import MediaLayer
 import Testing
+@testable import MediaLayerCapture
 @testable import MediaLayerUI
 
 /// The native PCM boundary of a voice take, the only fake of these tests. The audio core, the ticket, the owner of the input, `SystemVoiceCapture`, the m4a writer and `MediaVoiceRecorder` are the real ones.

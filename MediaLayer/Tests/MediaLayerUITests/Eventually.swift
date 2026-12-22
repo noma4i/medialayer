@@ -1,6 +1,7 @@
 import Foundation
 import ObjectiveC
 import Testing
+@testable import MediaLayerCapture
 @testable import MediaLayerUI
 
 final class TestSignal: @unchecked Sendable {

@@ -11,7 +11,8 @@ let package = Package(
   products: [
     .library(name: "MediaLayer", targets: ["MediaLayer"]),
     .library(name: "MediaLayerUI", targets: ["MediaLayerUI"]),
-    .library(name: "MediaLayerTesting", targets: ["MediaLayerTesting"])
+    .library(name: "MediaLayerTesting", targets: ["MediaLayerTesting"]),
+    .library(name: "MediaLayerCapture", targets: ["MediaLayerCapture"])
   ],
   dependencies: [
     .package(url: "https://github.com/kean/Nuke", from: "13.2.0")
@@ -36,13 +37,18 @@ let package = Package(
       dependencies: ["MediaLayer", "MediaLayerUI"],
       swiftSettings: [.swiftLanguageMode(.v5)]
     ),
+    .target(
+      name: "MediaLayerCapture",
+      dependencies: ["MediaLayer", "MediaLayerUI"],
+      swiftSettings: [.swiftLanguageMode(.v5)]
+    ),
     .testTarget(
       name: "MediaLayerTests",
       dependencies: ["MediaLayer", "MediaLayerTesting"]
     ),
     .testTarget(
       name: "MediaLayerUITests",
-      dependencies: ["MediaLayerUI", "MediaLayer", "MediaLayerTesting"],
+      dependencies: ["MediaLayerUI", "MediaLayerCapture", "MediaLayer", "MediaLayerTesting"],
       resources: [.copy("Fixtures")],
       swiftSettings: [.swiftLanguageMode(.v5)]
     )

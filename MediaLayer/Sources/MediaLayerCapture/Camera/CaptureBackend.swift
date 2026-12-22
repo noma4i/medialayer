@@ -4,6 +4,7 @@ import CoreGraphics
 import CoreVideo
 import Foundation
 import MediaLayer
+import MediaLayerUI
 
 /// A frame of the camera for analysis in the app. `orientation` tells how the buffer is turned against an upright picture.
 public struct CameraFrame: @unchecked Sendable {
@@ -128,27 +129,6 @@ struct CameraServices {
       signals: .system,
       clock: { DispatchTime.now().uptimeNanoseconds / 1_000_000 }
     )
-  }
-}
-
-/// The capture directory in the cache: the files of captures that the app has not taken yet.
-enum CaptureFiles {
-  static var directory: URL {
-    let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
-    return base.appendingPathComponent("capture", isDirectory: true)
-  }
-
-  static func name(_ kind: CaptureFileKind, in directory: URL) -> URL {
-    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    return directory.appendingPathComponent(captureFileName(kind: kind, id: UUID().uuidString))
-  }
-
-  /// Removes the files a capture of an earlier run left behind. Runs when the layer opens, when no camera of this run holds a file yet.
-  static func sweepOrphans(in directory: URL = CaptureFiles.directory) {
-    let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-    for name in names where isCaptureOrphan(name: name) {
-      NativeFailures.removeFile(directory.appendingPathComponent(name))
-    }
   }
 }
 #endif

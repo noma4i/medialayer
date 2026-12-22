@@ -2,6 +2,7 @@
 @preconcurrency import AVFoundation
 import Foundation
 import MediaLayer
+import MediaLayerUI
 
 /// The upright pass of a take: the system writer stores the turn of the sensor as a matrix. Only when this pass encodes (mirror, crop or scale) does it turn the pixels so the file has an identity matrix. Otherwise the file keeps its matrix.
 /// The front mirror of the profile and the framing (a centered square crop and a smaller output) are applied in the same pass, in pixels.

@@ -5,6 +5,7 @@ import Foundation
 import MediaLayer
 import MediaLayerTesting
 import Testing
+@testable import MediaLayerCapture
 @testable import MediaLayerUI
 
 /// One buffer of 1024 silent 16-bit mono samples at 48 kHz.

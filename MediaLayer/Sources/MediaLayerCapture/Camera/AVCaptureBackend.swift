@@ -3,6 +3,7 @@
 import CoreMedia
 import Foundation
 import MediaLayer
+import MediaLayerUI
 
 /// The two process-wide Center Stage controls of AVFoundation.
 protocol CenterStageNative: AnyObject {

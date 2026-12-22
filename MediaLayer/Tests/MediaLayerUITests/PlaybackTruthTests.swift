@@ -6,6 +6,7 @@ import Observation
 import SwiftUI
 import Testing
 import UIKit
+@testable import MediaLayerCapture
 @testable import MediaLayerUI
 
 private struct Clip: MediaSource {

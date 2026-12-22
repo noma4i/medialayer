@@ -2,6 +2,7 @@ import AVFoundation
 import CoreMedia
 import Foundation
 import MediaLayer
+import MediaLayerUI
 
 protocol CameraMicrophoneListener: AnyObject, Sendable {
   func microphoneHeard(generation: UInt64)

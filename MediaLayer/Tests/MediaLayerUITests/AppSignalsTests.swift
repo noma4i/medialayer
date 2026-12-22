@@ -2,6 +2,7 @@
 import Foundation
 import MediaLayer
 import Testing
+@testable import MediaLayerCapture
 @testable import MediaLayerUI
 
 func refusedApply(_ code: Int, domain: String = NSOSStatusErrorDomain) -> NSError {

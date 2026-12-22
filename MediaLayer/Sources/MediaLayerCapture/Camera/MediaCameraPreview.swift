@@ -1,6 +1,7 @@
 #if os(iOS)
 import AVFoundation
 import MediaLayer
+import MediaLayerUI
 import SwiftUI
 import UIKit
 

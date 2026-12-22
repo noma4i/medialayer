@@ -1,6 +1,7 @@
 #if os(iOS)
 import Foundation
 import MediaLayer
+import MediaLayerUI
 
 /// The photo of a profile with a `photoSize`: the raw file becomes a JPEG of exactly that size in one pass, a centered crop and a scale in pixels.
 enum PresetPhoto {

@@ -2,6 +2,7 @@ import Foundation
 import AVFoundation
 import MediaLayer
 import Testing
+@testable import MediaLayerCapture
 @testable import MediaLayerUI
 
 private final class FakeCapture: VoiceCapture, @unchecked Sendable {

@@ -1,5 +1,6 @@
 import MediaLayer
 import Testing
+@testable import MediaLayerCapture
 @testable import MediaLayerUI
 
 private func voice(_ phase: VoicePhase, recordedMs: UInt64, take: UInt64) -> VoiceState {

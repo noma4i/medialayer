@@ -5,6 +5,7 @@ import ImageIO
 import MediaLayer
 import Testing
 import UniformTypeIdentifiers
+@testable import MediaLayerCapture
 @testable import MediaLayerUI
 
 struct FixtureClip {

@@ -1,6 +1,7 @@
 @preconcurrency import AVFoundation
 import Foundation
 import MediaLayer
+import MediaLayerUI
 
 /// A finished voice recording: an m4a file (AAC, mono) and its length.
 public struct VoiceRecording: Sendable, Equatable {

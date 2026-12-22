@@ -2,6 +2,7 @@ import Foundation
 import MediaLayer
 import MediaLayerTesting
 import Testing
+@testable import MediaLayerCapture
 @testable import MediaLayerUI
 
 @Suite(.serialized, .timeLimit(.minutes(1)))

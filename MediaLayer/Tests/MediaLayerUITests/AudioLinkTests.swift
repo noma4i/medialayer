@@ -3,6 +3,7 @@ import Foundation
 import MediaLayer
 import MediaLayerTesting
 import Testing
+@testable import MediaLayerCapture
 @testable import MediaLayerUI
 
 final class FakeSessionPort: AudioSessionPort, @unchecked Sendable {

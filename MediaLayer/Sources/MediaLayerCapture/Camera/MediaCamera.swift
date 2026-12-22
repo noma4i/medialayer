@@ -3,6 +3,7 @@ import AVFoundation
 import Foundation
 import ImageIO
 import MediaLayer
+import MediaLayerUI
 
 private final class CameraBindHolds: @unchecked Sendable {
   private let lock = NSLock()
