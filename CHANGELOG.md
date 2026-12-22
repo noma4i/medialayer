@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.79.0 - 2026-12-22
 
 ### Added
 
@@ -109,14 +109,3 @@
 
 - A response the cache cannot store reaches the player without a second download.
 - Long HLS playlists reach the player without a delay that grew with each playlist.
-
-## 3.71.0 - 2026-12-20
-
-### Added
-
-- Disk budget caps per media kind beside the shared budget.
-- Cache key rewrite patterns let tokenized media URLs share one cache entry.
-
-### Changed
-
-- Android supports API level 30 and later.

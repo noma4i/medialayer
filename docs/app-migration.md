@@ -2,7 +2,7 @@
 
 What an app changes when it moves to a new MediaLayer version. Each section names the removed API, its replacement, and what the app shows.
 
-## Unreleased
+## 3.79.0
 
 On iOS `MediaCamera`, `MediaCameraPreview`, `MediaVoiceRecorder` and `MediaTakeProgress` moved from `MediaLayerUI` to the product `MediaLayerCapture`. Add the product to the target and `import MediaLayerCapture`. Names and signatures are unchanged. Kotlin is unchanged.
 
