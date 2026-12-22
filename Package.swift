@@ -8,7 +8,8 @@ let package = Package(
   products: [
     .library(name: "MediaLayer", targets: ["MediaLayer"]),
     .library(name: "MediaLayerUI", targets: ["MediaLayerUI"]),
-    .library(name: "MediaLayerTesting", targets: ["MediaLayerTesting"])
+    .library(name: "MediaLayerTesting", targets: ["MediaLayerTesting"]),
+    .library(name: "MediaLayerCapture", targets: ["MediaLayerCapture"])
   ],
   dependencies: [
     .package(url: "https://github.com/kean/Nuke", from: "13.2.0")
@@ -16,8 +17,8 @@ let package = Package(
   targets: [
     .binaryTarget(
       name: "MediaLayerBridge",
-      url: "https://github.com/noma4i/medialayer/releases/download/3.78.1/MediaLayerFFI.xcframework.zip",
-      checksum: "7c2e19db61e73147c0d806b8e9b968eee60b928e502246c663dcfeca9161a31b"
+      url: "https://github.com/noma4i/medialayer/releases/download/3.79.0/MediaLayerFFI.xcframework.zip",
+      checksum: "7a869a74ba0953d7c4d42bdd0d6a2de3921dc08920f1dec220d09006b09ff3ab"
     ),
     .target(
       name: "MediaLayer",
@@ -35,6 +36,12 @@ let package = Package(
       name: "MediaLayerTesting",
       dependencies: ["MediaLayer", "MediaLayerUI"],
       path: "MediaLayer/Sources/MediaLayerTesting",
+      swiftSettings: [.swiftLanguageMode(.v5)]
+    ),
+    .target(
+      name: "MediaLayerCapture",
+      dependencies: ["MediaLayer", "MediaLayerUI"],
+      path: "MediaLayer/Sources/MediaLayerCapture",
       swiftSettings: [.swiftLanguageMode(.v5)]
     )
   ]
