@@ -1,5 +1,7 @@
 # Camera capture
 
+On iOS the camera and the voice recorder are the product `MediaLayerCapture`: add it to the target and write `import MediaLayerCapture`. An app that links this product needs `NSCameraUsageDescription` and `NSMicrophoneUsageDescription`. On Android both live in the `medialayer-ui` module.
+
 `MediaCamera` takes photos and records video with a preview, on iOS (`AVCaptureSession`) and Android (CameraX). The app declares a profile and a preview, the library owns the session.
 The app has no `prepare`, `resume` or `close` step: the camera runs only while its preview is on screen and the app is in front. Leaving the screen, going to the background
 or letting the camera go releases the camera, the microphone focus and the memory budget by itself. A camera at rest holds no session, no timer and no frame output.

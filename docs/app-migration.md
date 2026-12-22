@@ -2,6 +2,10 @@
 
 What an app changes when it moves to a new MediaLayer version. Each section names the removed API, its replacement, and what the app shows.
 
+## Unreleased
+
+On iOS `MediaCamera`, `MediaCameraPreview`, `MediaVoiceRecorder` and `MediaTakeProgress` moved from `MediaLayerUI` to the product `MediaLayerCapture`. Add the product to the target and `import MediaLayerCapture`. Names and signatures are unchanged. Kotlin is unchanged.
+
 ## 3.49.0
 
 `prepareVideo` and `prepareImage` are removed on both platforms. An app prepares media with `MediaPreparer` and a descriptor from `mediaPrepareDescriptor`, see [Preparing media for sending](declaring-media.md#preparing-media-for-sending).

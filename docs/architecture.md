@@ -48,7 +48,7 @@ While a place plays, the core samples its player and reloads it when the positio
 
 ## Implementing the platform interfaces
 
-`MediaLayerUI` and its Kotlin twin already contain the fetcher, the settings store, the player slots and the memory signals. Write your own only when you need something different. The settings store is the smallest one.
+`MediaLayerUI` and its Kotlin twin already contain the fetcher, the settings store, the player slots and the memory signals. Write your own only when you need something different. The settings store is the smallest one. On iOS the camera and the voice recorder are in `MediaLayerCapture`, a product on top of `MediaLayerUI`.
 
 ### Swift
 

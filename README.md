@@ -19,7 +19,7 @@ Gradle dependencies: `implementation("com.noma4i:medialayer:X.Y.Z")` and `implem
 | `medialayer-android.zip` | Android libraries for four ABIs and generated Kotlin bindings | Unzip into `kotlin/` |
 | `medialayer-gen-macos-universal` | Generator for macOS arm64 and x86_64 | Run as `medialayer-gen` |
 
-Your Swift code keeps `import MediaLayer`, `import MediaLayerUI` and `import MediaLayerTesting`. The generated types moved to the `MediaLayerBridge` module, so rebuild every app and library that uses MediaLayer.
+The Swift package has 4 products: `MediaLayer`, `MediaLayerUI`, `MediaLayerCapture` and `MediaLayerTesting`. The generated types moved to the `MediaLayerBridge` module, so rebuild every app and library that uses MediaLayer.
 
 ## Highlights
 

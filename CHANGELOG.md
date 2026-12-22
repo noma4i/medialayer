@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Add the iOS product MediaLayerCapture for the camera and voice recorder.
+
+### Changed
+
+- iOS camera and voice recording need `import MediaLayerCapture`.
+
 ## 3.78.1 - 2026-12-22
 
 ### Fixed
