@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Several native callbacks that return their first results at once do not crash Android.
+
 ## 3.77.0 - 2026-12-22
 
 ### Changed

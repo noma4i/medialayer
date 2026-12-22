@@ -92,7 +92,7 @@ elif tool == "uniffi-bindgen":
         write(out / "medialayer.swift", os.environ["BUILD_TEST_BINDING"])
         write(out / "medialayerFFI.h")
         write(out / "medialayerFFI.modulemap", 'module medialayerFFI {\\n  header "medialayerFFI.h"\\n  export *\\n}\\n')
-    else: write(out / "com/noma4i/medialayer/medialayer.kt")
+    else: write(out / "com/noma4i/medialayer/medialayer.kt", '        Native.register(UniffiLib::class.java, findLibraryName(componentName = "medialayer"))\\n')
 elif tool == "xcrun":
     command = args[2:]
     if command == ["--show-sdk-path"]: print("/sdk/" + args[1])

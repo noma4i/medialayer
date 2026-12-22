@@ -28,4 +28,12 @@ if [ "$part" != --abis ]; then
   (cd -- "$root/core" && "$bindgen" generate \
     --library "$library" --language kotlin --no-format \
     --out-dir "$module/src/main/kotlin")
+  # UniffiLib initialises once before any native call, so the result layouts go right after its registration.
+  generated="$module/src/main/kotlin/com/noma4i/medialayer/medialayer.kt"
+  register='        Native.register(UniffiLib::class.java, findLibraryName(componentName = "medialayer"))'
+  layout='        ForeignResults.layOut()'
+  [ "$(grep -cxF -- "$register" "$generated")" = 1 ] || { echo "build_kotlin.sh: expected exactly 1 UniffiLib Native.register line in medialayer.kt, the UniFFI template changed" >&2; exit 1; }
+  awk -v register="$register" -v layout="$layout" '{ print } $0 == register { print layout }' "$generated" > "$generated.laid_out"
+  mv "$generated.laid_out" "$generated"
+  [ "$(grep -cxF -- "$layout" "$generated")" = 1 ] || { echo "build_kotlin.sh: expected exactly 1 inserted ForeignResults.layOut() line in medialayer.kt, the UniFFI template changed" >&2; exit 1; }
 fi
