@@ -367,6 +367,7 @@ private func files(_ rig: Rig) -> [String] {
   ((try? FileManager.default.contentsOfDirectory(atPath: rig.directory.path)) ?? []).sorted()
 }
 
+extension GlobalMedia {
 @Suite(.serialized, .timeLimit(.minutes(1)))
 struct MediaCameraTests {
   @Test(arguments: [CaptureKind.photo, .moment, .circle])
@@ -1598,7 +1599,7 @@ struct MediaCameraTests {
 
     if command == "flash" { rig.camera.setTorch(true) } else { rig.camera.zoom(by: 2) }
 
-    await eventually("\(command): the failure reached the app") { failures.values.contains { $0.source == .camera } }
+    await eventually("\(command): the failure reached the app") { failures.values.contains { $0.source == .camera } && (rig.camera.state.torch, rig.camera.state.zoom) == (false, 1) }
     let failure = try #require(failures.values.first { $0.source == .camera })
     #expect((failure.domain, failure.code) == (AVFoundationErrorDomain, -11852))
     #expect((rig.camera.state.torch, rig.camera.state.zoom) == (false, 1), "\(command)")
@@ -1709,6 +1710,7 @@ struct MediaCameraTests {
     #expect(ZoomRamp.rate(from: 2, to: 2, rampMs: 200) == 0)
     #expect(ZoomRamp.rate(from: 1, to: 4, rampMs: 0) == 0)
   }
+}
 }
 
 extension GlobalMedia {

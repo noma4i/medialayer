@@ -5,6 +5,7 @@ import Testing
 @testable import MediaLayerCapture
 @testable import MediaLayerUI
 
+extension GlobalMedia {
 @Suite(.serialized, .timeLimit(.minutes(1)))
 struct AudioDriverTests {
   @Test
@@ -76,6 +77,7 @@ struct AudioDriverTests {
     await eventually("granted") { availability.last == .available }
     await app.close()
   }
+}
 }
 
 private final class LiveInputOwner: AudioInputOwner, @unchecked Sendable {

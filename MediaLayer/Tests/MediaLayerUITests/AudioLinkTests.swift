@@ -186,6 +186,7 @@ extension GlobalMedia {
   }
 }
 
+extension GlobalMedia {
 @Suite(.serialized, .timeLimit(.minutes(1)))
 struct AudioLinkTests {
   @Test
@@ -367,6 +368,7 @@ struct AudioLinkTests {
     }
   }
 
+}
 }
 
 final class StatesSeen: @unchecked Sendable {

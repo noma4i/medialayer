@@ -186,6 +186,7 @@ private final class Ticks: @unchecked Sendable {
   func advance(_ ms: UInt64) { lock.withLock { value += ms } }
 }
 
+extension GlobalMedia {
 @Suite(.serialized, .timeLimit(.minutes(1)))
 struct MediaVoiceRecorderTests {
   private func file() -> URL {
@@ -499,6 +500,7 @@ struct MediaVoiceRecorderTests {
     #expect(SystemVoiceCapture.settings[AVEncoderBitRateKey] as? Int == 128_000)
   }
 }
+}
 
 private func appRecorder(_ capture: VoiceCapture, ticks: Ticks, maxMs: UInt64 = 60_000) -> MediaVoiceRecorder {
   MediaVoiceRecorder(capture: capture, maxDurationMs: maxMs, clock: { ticks.read() }, levelInterval: .milliseconds(5))
@@ -687,7 +689,7 @@ extension GlobalMedia {
 
       app.session.send(.interruptionBegan)
 
-      await eventually("the refused take reported its file") { failures.values.contains { $0.source == .file } }
+      await eventually("the refused take reported its file") { failures.values.contains { $0.source == .file } && states.last?.phase == .idle }
       #expect(failures.values.filter { $0.source == .file }.count == 1, "\(failures.values)")
       #expect(states.last == VoiceState(take: 1, phase: .idle, outcome: .refused(reason: .interrupted), recordedMs: 0))
       await app.close()

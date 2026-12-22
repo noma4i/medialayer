@@ -154,7 +154,7 @@ extension GlobalMedia {
         retry.fire(MicrophoneRetry.pauseMs)
       }
 
-      await eventually("the failure reached the app") { failures.values.contains { $0.source == .camera } }
+      await eventually("the failure reached the app") { failures.values.contains { $0.source == .camera } && !issues.values.isEmpty }
       let failure = try #require(failures.values.first { $0.source == .camera })
       #expect((failure.domain, failure.code) == (AVFoundationErrorDomain, Int64(AVError.deviceInUseByAnotherApplication.rawValue)))
       #expect(issues.values == [.microphoneBusy])

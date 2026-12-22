@@ -540,7 +540,7 @@ extension GlobalMedia {
 
       voice.source.drop()
 
-      await eventually("one typed failure") { if case .failed? = states.last?.outcome { true } else { false } }
+      await eventually("one typed failure") { if case .failed? = states.last?.outcome { failures.values.contains { $0.source == .recorder } } else { false } }
       #expect(!FileManager.default.fileExists(atPath: file.path))
       #expect(states.values.filter { $0.outcome != nil }.count == 1)
       #expect(failures.values.filter { $0.source == .recorder }.count == 1, "\(failures.values)")
