@@ -2,6 +2,26 @@
 set -euo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+
+inv_api_75_capture_api_outside_media_layer_ui() {
+  local copy output
+  copy="$(mktemp -d)"
+  mkdir -p "$copy/scripts" "$copy/MediaLayer"
+  cp "$root/scripts/release_manifest.py" "$copy/scripts/"
+  cp "$root/MediaLayer/Package.swift" "$copy/MediaLayer/"
+  cp -R "$root/MediaLayer/Sources" "$copy/MediaLayer/"
+  mkdir -p "$copy/MediaLayer/Sources/MediaLayerUI/Nested"
+  printf 'import AVFoundation\nlet probe = AVCaptureDevice.self\n' > "$copy/MediaLayer/Sources/MediaLayerUI/Nested/Probe.swift"
+  if output="$(python3 -B "$copy/scripts/release_manifest.py" check 2>&1)" || [[ $output != *"Nested/Probe.swift references AVCapture"* ]]; then
+    rm -rf "$copy"
+    echo "release manifest check accepted AVCapture in MediaLayerUI: $output" >&2
+    return 1
+  fi
+  rm -rf "$copy"
+  echo "ok release manifest check refuses AVCapture in MediaLayerUI"
+}
+inv_api_75_capture_api_outside_media_layer_ui
+
 python3 - "$root" <<'PY'
 import hashlib
 import json
@@ -117,6 +137,8 @@ def run_case(publish):
         (root / "MediaLayer/Sources/MediaLayer/Media.swift").write_text("public struct Media {}\n")
         (root / "MediaLayer/Sources/MediaLayerUI").mkdir(parents=True)
         (root / "MediaLayer/Sources/MediaLayerTesting").mkdir(parents=True)
+        (root / "MediaLayer/Sources/MediaLayerCapture").mkdir(parents=True)
+        (root / "MediaLayer/Sources/MediaLayerCapture/MediaLayerCapture.swift").write_text("public struct MediaLayerCapture {}\n")
         (root / "MediaLayer/Sources/MediaLayerUI/MediaLayerUI.swift").write_text("public struct MediaLayerUI {}\n")
         (root / "MediaLayer/Sources/MediaLayerTesting/MediaLayerTesting.swift").write_text("public struct MediaLayerTesting {}\n")
         (root / "core").mkdir()

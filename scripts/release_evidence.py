@@ -82,7 +82,7 @@ def swift_schema(directory):
 
 def require_swift_modules(schema):
     modules = {json.loads(item)["module"]["name"] for item in schema or []}
-    missing = {"MediaLayer", "MediaLayerBridge", "MediaLayerUI", "MediaLayerTesting"} - modules
+    missing = {"MediaLayer", "MediaLayerBridge", "MediaLayerUI", "MediaLayerTesting", "MediaLayerCapture"} - modules
     if missing:
         raise ValueError("Swift API schema is incomplete, missing " + ", ".join(sorted(missing)))
 

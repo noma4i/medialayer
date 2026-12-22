@@ -1,5 +1,6 @@
 import AVFoundation
 import MediaLayer
+@testable import MediaLayerCapture
 @testable import MediaLayerProbe
 @testable import MediaLayerUI
 import UIKit

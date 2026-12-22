@@ -10,7 +10,7 @@ case "${1:-}" in
     mkdir -p "$root/target/api-schema"
     output="$(mktemp -d "$root/target/api-schema/swift.XXXXXX")"
     sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"
-    for module in MediaLayerBridge MediaLayer MediaLayerUI MediaLayerTesting; do
+    for module in MediaLayerBridge MediaLayer MediaLayerUI MediaLayerTesting MediaLayerCapture; do
       xcrun swift-symbolgraph-extract -module-name "$module" -target "$target" -sdk "$sdk" -I "$products" -F "$products" -minimum-access-level public -output-dir "$output"
     done
     # A client of MediaLayer alone gets the public API and none of the C bindings.

@@ -5,6 +5,7 @@ import AVFoundation
 import Observation
 import MediaLayer
 import MediaLayerUI
+import MediaLayerCapture
 import MediaLayerTesting
 
 struct MomentVideo: MediaSource {

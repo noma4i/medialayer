@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory() as temporary:
     source_tree = evidence("tree")
     schema = root / "target/api-schema/swift"
     schema.mkdir(parents=True)
-    for module in ("MediaLayer", "MediaLayerBridge", "MediaLayerUI", "MediaLayerTesting"):
+    for module in ("MediaLayer", "MediaLayerBridge", "MediaLayerUI", "MediaLayerTesting", "MediaLayerCapture"):
         (schema / f"{module}.symbols.json").write_text('{"module":{"name":"' + module + '"}}')
     (schema.parent / "swift-path").write_text(str(schema))
     for directory in ("kotlin", "kotlin/ui", "kotlin/testing"):
@@ -230,7 +230,7 @@ with tempfile.TemporaryDirectory() as temporary:
     current_tree = evidence("tree")
     schema = root / "target/api-schema/swift"
     schema.mkdir(parents=True)
-    for module in ("MediaLayer", "MediaLayerBridge", "MediaLayerUI", "MediaLayerTesting"):
+    for module in ("MediaLayer", "MediaLayerBridge", "MediaLayerUI", "MediaLayerTesting", "MediaLayerCapture"):
         (schema / f"{module}.symbols.json").write_text('{"module":{"name":"' + module + '"}}')
     (schema.parent / "swift-path").write_text(str(schema))
     for directory in ("kotlin", "kotlin/ui", "kotlin/testing"):

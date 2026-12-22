@@ -141,11 +141,12 @@ for file in "${attachments[@]}"; do [ -s "$stage/$file" ] || fail "missing relea
 checksum="$(swift package compute-checksum "$stage/MediaLayerFFI.xcframework.zip")"
 
 python3 -B "$root/scripts/release_manifest.py" render "$version" "$checksum" > "$tmp/Package.swift"
-mkdir -p "$tmp/package/MediaLayer/Sources/MediaLayer" "$tmp/package/MediaLayer/Sources/MediaLayerUI" "$tmp/package/MediaLayer/Sources/MediaLayerTesting"
+mkdir -p "$tmp/package/MediaLayer/Sources/MediaLayer" "$tmp/package/MediaLayer/Sources/MediaLayerUI" "$tmp/package/MediaLayer/Sources/MediaLayerTesting" "$tmp/package/MediaLayer/Sources/MediaLayerCapture"
 cp "$tmp/Package.swift" "$tmp/package/Package.swift"
 cp MediaLayer/Sources/MediaLayer/*.swift "$tmp/package/MediaLayer/Sources/MediaLayer/"
 cp MediaLayer/Sources/MediaLayerUI/*.swift "$tmp/package/MediaLayer/Sources/MediaLayerUI/"
 cp MediaLayer/Sources/MediaLayerTesting/*.swift "$tmp/package/MediaLayer/Sources/MediaLayerTesting/"
+cp MediaLayer/Sources/MediaLayerCapture/*.swift "$tmp/package/MediaLayer/Sources/MediaLayerCapture/"
 swift package --package-path "$tmp/package" dump-package > "$tmp/package.json"
 
 notes="$stage/NOTES.md"

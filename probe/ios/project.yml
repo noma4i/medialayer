@@ -23,6 +23,8 @@ targets:
         product: MediaLayer
       - package: MediaLayer
         product: MediaLayerUI
+      - package: MediaLayer
+        product: MediaLayerCapture
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(PROBE_BUNDLE_ID:default=com.noma4i.medialayer.probe)

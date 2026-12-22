@@ -1,5 +1,6 @@
 import AVFoundation
 import MediaLayer
+import MediaLayerCapture
 import MediaLayerUI
 import SwiftUI
 
