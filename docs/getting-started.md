@@ -17,6 +17,8 @@ Gradle dependencies: `implementation("com.noma4i:medialayer:X.Y.Z")` and `implem
 
 Your Swift code keeps `import MediaLayer`, `import MediaLayerUI` and `import MediaLayerTesting`. The generated types moved to the `MediaLayerBridge` module, so rebuild every app and library that uses MediaLayer.
 
+`MediaLayer` runs on iOS and macOS. `MediaLayerUI` and `MediaLayerTesting` run only on iOS, so build and test them for an iOS device or simulator.
+
 ## Requirements
 
 | Tool | Why |
