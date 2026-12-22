@@ -187,10 +187,10 @@ fn inv_session_08_error_retries_follow_the_delay_table_then_fail_with_the_descri
 #[test]
 fn inv_session_08_failure_without_play_intent_is_not_retried() {
     let mut state = state_with(false);
-    assert_eq!(next_action(&mut state, Event::PlaybackFailed { reason: "boom".into() }, 0), Action::Fail("boom".into()));
+    assert_eq!(next_action(&mut state, Event::PlaybackFailed { reason: "boom".into() }, 0), Action::FailUnwanted("boom".into()));
     next_action(&mut state, Event::Play { position_ms: 0 }, 0);
     next_action(&mut state, Event::Pause, 1);
-    assert_eq!(next_action(&mut state, Event::PlaybackFailed { reason: "boom".into() }, 2), Action::Fail("boom".into()));
+    assert_eq!(next_action(&mut state, Event::PlaybackFailed { reason: "boom".into() }, 2), Action::FailUnwanted("boom".into()));
 }
 
 #[test]

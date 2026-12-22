@@ -39,7 +39,10 @@ pub enum Action {
     RefreshRoute,
     Retry(u64),
     Replay,
+    /// The player gave up on a source that should play.
     Fail(String),
+    /// A source nobody wants to play failed: it fails with no retry, and the player did not give up.
+    FailUnwanted(String),
     ForegroundPass,
     ForegroundRetry(u64),
 }
@@ -74,7 +77,7 @@ impl Shared {
 
     fn fail(&mut self, reason: &str) -> Action {
         if !self.wants_play {
-            return Action::Fail(reason.to_string());
+            return Action::FailUnwanted(reason.to_string());
         }
         self.next_retry_delay().map_or_else(|| Action::Fail(reason.to_string()), Action::Retry)
     }

@@ -18,16 +18,7 @@ enum Wake {
 impl Stage {
     pub fn retry(&self, item: &crate::api::MediaItem) {
         self.inner.prefetcher.retry(&item.for_prefetch());
-        let id = {
-            let mut state = self.state();
-            state.tasks.remove(&item.url);
-            state.loaded.get_mut(&item.url).map(|loaded| {
-                loaded.recovery = crate::session::RecoveryState::new(self.inner.watchdog.clone());
-                crate::session::next_action(&mut loaded.recovery, Event::Source { key: item.url.clone(), via_proxy_hls: loaded.route.generation.is_some() && crate::hls::is_manifest_url(&item.url) }, self.now());
-                loaded.failed = false;
-                LoadId { key: item.url.clone(), slot: loaded.slot, generation: loaded.generation }
-            })
-        };
+        let id = self.restart_recovery(&mut self.state(), &item.url);
         if let Some(id) = id { self.reload(&id, true); }
         else if item.url.is_empty() { self.refuse_source(&item.url); }
         else if item.kind != crate::api::Kind::Image {
@@ -36,6 +27,17 @@ impl Stage {
             self.dispatch(state, commands);
         }
     }
+
+    /// Drops the pending work and the used retries of a loaded key; the caller reloads the returned load.
+    pub(super) fn restart_recovery(&self, state: &mut super::StageState, key: &str) -> Option<LoadId> {
+        state.tasks.remove(key);
+        let loaded = state.loaded.get_mut(key)?;
+        loaded.recovery = crate::session::RecoveryState::new(self.inner.watchdog.clone());
+        crate::session::next_action(&mut loaded.recovery, Event::Source { key: key.to_string(), via_proxy_hls: loaded.route.generation.is_some() && crate::hls::is_manifest_url(key) }, self.now());
+        loaded.failed = false;
+        Some(LoadId { key: key.to_string(), slot: loaded.slot, generation: loaded.generation })
+    }
+
     pub fn ready(&self, slot: usize, generation: u64) {
         crate::trace!("event", "ready slot={slot} generation={generation}");
         {
@@ -322,24 +324,27 @@ impl Stage {
                 });
             }
             Action::RefreshRoute => self.refresh_route(&id),
-            Action::Fail(reason) => {
-                let mut state = self.state();
-                if !state.is_loaded_as(&id.key, id.slot, id.generation) { return; }
-                if let Some(loaded) = state.loaded.get(&id.key) {
-                    let failure = MediaFailure { kind: loaded.source.kind, url: loaded.source.url.clone(), stage: FailureStage::Play, reason: reason.clone(), download: None };
-                    self.inner.failures.report(failure);
-                }
-                self.inner.places.failed(&id.key, &reason);
-                let orders = state.leases.get(&id.key).copied().map(|lease| state.election.set_intent(&id.key, lease, Intent::Idle)).unwrap_or_default();
-                let commands = state.commands_for(orders, self.now());
-                self.dispatch(state, commands);
-            }
+            Action::Fail(reason) => self.fail_source(&id, &reason, true),
+            Action::FailUnwanted(reason) => self.fail_source(&id, &reason, false),
             Action::ForegroundPass => {
                 if let Some((is_ok, current)) = self.foreground_pass(&id) {
                     self.feed_id(&current, Event::ForegroundPassDone { is_ok });
                 }
             }
         }
+    }
+
+    fn fail_source(&self, id: &LoadId, reason: &str, is_reported: bool) {
+        let mut state = self.state();
+        if !state.is_loaded_as(&id.key, id.slot, id.generation) { return; }
+        if let Some(loaded) = state.loaded.get(&id.key).filter(|_| is_reported) {
+            let failure = MediaFailure { kind: loaded.source.kind, url: loaded.source.url.clone(), stage: FailureStage::Play, reason: reason.to_string(), download: None };
+            self.inner.failures.report(failure);
+        }
+        self.inner.places.failed(&id.key, reason);
+        let orders = state.leases.get(&id.key).copied().map(|lease| state.election.set_intent(&id.key, lease, Intent::Idle)).unwrap_or_default();
+        let commands = state.commands_for(orders, self.now());
+        self.dispatch(state, commands);
     }
 
     fn wake_after(&self, id: LoadId, delay_ms: u64, wake: Wake) {

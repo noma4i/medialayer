@@ -36,11 +36,9 @@ impl Stage {
             crate::trace!("stage", "command {command:?}");
             if let Command::Play { slot } = &command {
                 if !loads.iter().any(|(loaded_slot, _)| loaded_slot == slot) {
-                    if let Some(key) = state.slot_keys.get(slot) {
-                        if let Some(loaded) = state.loaded.get(key).filter(|loaded| loaded.failed) {
-                            effects.reload_on_play.push(LoadId { key: key.clone(), slot: *slot, generation: loaded.generation });
-                            continue;
-                        }
+                    if let Some(key) = state.slot_keys.get(slot).filter(|key| state.loaded.get(*key).is_some_and(|loaded| loaded.failed)).cloned() {
+                        effects.reload_on_play.extend(self.restart_recovery(&mut state, &key));
+                        continue;
                     }
                 }
             }

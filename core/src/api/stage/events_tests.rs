@@ -1143,6 +1143,74 @@ async fn inv_api_72_a_final_playback_failure_reaches_the_failure_listeners() {
     assert_eq!(reported, vec![expected]);
 }
 
+/// The player is never Ready here, so a low limit would replace it and split the load count between two players.
+fn keeps_its_player(config: &mut crate::api::Assembly) {
+    config.watchdog.first_window_ms = 3_600_000;
+    config.watchdog.slot_no_ready_limit = u32::MAX;
+}
+
+/// Fails the current load `retries` times; each failure must bring exactly one more load.
+async fn fail_and_reload(rig: &Rig, slot: usize, player: &crate::api::test_support::MockSlot, retries: usize) {
+    let stage = &rig.parts.stage;
+    for _ in 0..retries {
+        let next = player.loads() + 1;
+        stage.failed(slot, stage.generation_at(slot), 0, "decoder died".to_string());
+        eventually(|| player.loads() == next && stage.commands_idle()).await;
+    }
+}
+
+fn play_failure(url: String) -> crate::failures::MediaFailure {
+    crate::failures::MediaFailure { kind: Kind::Video, url, stage: crate::failures::FailureStage::Play, reason: "decoder died".to_string(), download: None }
+}
+
+#[tokio::test]
+async fn inv_failures_13_a_neighbour_that_failed_before_it_was_wanted_is_reported_only_after_its_own_retries() {
+    let rig = rig_with(keeps_its_player).await;
+    let stage = &rig.parts.stage;
+    let log = Arc::new(FailureLog::default());
+    let _subscription = stage.inner.failures.subscribe(log.clone());
+    let key = url_of(0);
+    rig.parts.places.declared(&key, false);
+    stage.replace_window(0, vec![Some(video(&key))]);
+    eventually(|| rig.factory.slot_holding(&key).is_some() && stage.commands_idle()).await;
+    let (slot, player) = rig.holder(&key);
+    let slot = slot as usize;
+
+    stage.failed(slot, stage.generation_at(slot), 0, "neighbour died".to_string());
+    assert_eq!(rig.parts.places.state(&key), MediaState::Failed { detail: "neighbour died".to_string() });
+    stage.set_playing(&key, true, &[]);
+    eventually(|| player.loads() == 2 && player.calls().contains(&SlotCall::Play) && stage.commands_idle()).await;
+    fail_and_reload(&rig, slot, &player, 5).await;
+    stage.failed(slot, stage.generation_at(slot), 0, "decoder died".to_string());
+    eventually(|| stage.commands_idle()).await;
+
+    assert_eq!(failures_until_closed(&stage.inner.failures, &log).await, vec![play_failure(key)]);
+    assert_eq!(player.loads(), 7);
+}
+
+#[tokio::test]
+async fn inv_heal_19_play_again_after_the_retries_ran_out_starts_a_full_retry_table() {
+    let rig = rig_with(keeps_its_player).await;
+    let stage = &rig.parts.stage;
+    let log = Arc::new(FailureLog::default());
+    let _subscription = stage.inner.failures.subscribe(log.clone());
+    let key = url_of(0);
+    let (slot, player) = playing(&rig, video(&key)).await;
+    let slot = slot as usize;
+    fail_and_reload(&rig, slot, &player, 5).await;
+    stage.failed(slot, stage.generation_at(slot), 0, "decoder died".to_string());
+    eventually(|| player.calls().last() == Some(&SlotCall::Pause) && stage.commands_idle()).await;
+
+    stage.set_playing(&key, true, &[]);
+    eventually(|| player.loads() == 7 && stage.commands_idle()).await;
+    fail_and_reload(&rig, slot, &player, 5).await;
+    stage.failed(slot, stage.generation_at(slot), 0, "decoder died".to_string());
+    eventually(|| stage.commands_idle()).await;
+
+    assert_eq!(failures_until_closed(&stage.inner.failures, &log).await, vec![play_failure(key.clone()), play_failure(key)]);
+    assert_eq!(player.loads(), 12);
+}
+
 #[tokio::test]
 async fn inv_api_72_a_failure_followed_by_a_successful_retry_reports_nothing() {
     let failures: Arc<crate::failures::Failures> = Arc::default();
