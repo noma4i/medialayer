@@ -264,7 +264,7 @@ The library keeps every player muted on the iOS Simulator and on an Android emul
 | `audioFocus` | `mix` | What the players do to other apps' music: `exclusive`, `mix` or `duck`. See [audio focus](audio-focus.md) |
 | `imageMemoryBytes` | Swift: 128 MiB, Kotlin: `null` | Android picks `min(128 MiB, 25% memoryClass)`. An explicit positive value replaces the automatic cache budget |
 
-Android lets ExoPlayer pick the next available decoder after an init error. The default decoder order stays. A software decoder can use more CPU.
+Android lets ExoPlayer pick the next available decoder after an init error. A video decoder that fails twice on a video goes last for that video. After another decoder plays 2 such videos, the phone remembers the order until a firmware update or for 30 days. A software decoder can use more CPU.
 
 ## Local files
 

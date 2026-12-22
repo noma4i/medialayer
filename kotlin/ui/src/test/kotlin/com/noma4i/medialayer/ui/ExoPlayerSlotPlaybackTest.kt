@@ -7,7 +7,6 @@ import android.media.MediaCodec
 import android.view.Surface
 import androidx.media3.common.Format
 import androidx.media3.common.PlaybackException
-import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecRenderer
 import androidx.media3.exoplayer.video.MediaCodecVideoDecoderException
 import androidx.media3.common.Player
@@ -294,13 +293,7 @@ internal class ExoPlayerSlotPlaybackTest : ExoPlayerSlotRig() {
     assertEquals(listOf("[$fields, cause=surface released] x", "[$fields] x"), events.failureDetails.toList())
   }
 
-  private val decoder get() = MediaCodecInfo.newInstance("c2.test.avc", "video/avc", "video/avc", null, false, false, false, false, false)
-
-  private fun codecException(errorCode: Int, actionCode: Int): MediaCodec.CodecException =
-    MediaCodec.CodecException::class.java
-      .getDeclaredConstructor(Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, String::class.java)
-      .apply { isAccessible = true }
-      .newInstance(errorCode, actionCode, "codec failed")
+  private val decoder get() = codecInfo("c2.test.avc")
 
   @Test
   fun aRealPlayerReachesReadyAndReportsItWithTheSlotNumber() {

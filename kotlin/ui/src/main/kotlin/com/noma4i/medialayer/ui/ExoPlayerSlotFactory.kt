@@ -102,7 +102,12 @@ class ExoPlayerSlotFactory(
   @Volatile private var multiplier = 1f
   internal val appContext: Context = context.applicationContext
   internal val allocator = DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE)
-  internal var renderersFactory: RenderersFactory = DefaultRenderersFactory(appContext).setEnableDecoderFallback(true)
+  internal var decoders = DecoderChoice(SharedPreferencesSettings(appContext, "medialayer-decoders"))
+  /** Test seam: replaces the renderers of every slot. */
+  internal var renderersFactory: RenderersFactory? = null
+  /** Renderers of one slot: its decoder order depends on the video that [key] names. */
+  internal fun renderersFor(key: () -> String?): RenderersFactory =
+    renderersFactory ?: DefaultRenderersFactory(appContext).setEnableDecoderFallback(true).setMediaCodecSelector(decoders.selectorFor(key))
   internal var clock: Clock = Clock.DEFAULT
   internal var looperFor: (UInt) -> Looper = { id -> HandlerThread("medialayer-player-$id").apply { start() }.looper }
   internal var mediaSourceFor: (PlaybackRoute) -> MediaSource = HttpMediaSources(appContext, callFactory)::create

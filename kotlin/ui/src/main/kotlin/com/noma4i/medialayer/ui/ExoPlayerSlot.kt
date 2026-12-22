@@ -6,11 +6,13 @@ import android.os.Looper
 import android.os.Trace
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException
 import androidx.media3.exoplayer.mediacodec.MediaCodecRenderer
 import androidx.media3.exoplayer.video.MediaCodecVideoDecoderException
@@ -74,13 +76,20 @@ class ExoPlayerSlot internal constructor(private val id: UInt, private val host:
     override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) = refresh()
   }
 
+  private var videoDecoder: String? = null
+  internal val decoderEvents = object : AnalyticsListener {
+    override fun onVideoDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
+      videoDecoder = decoderName
+    }
+  }
+
   private inner class LoadEvents(private val generation: ULong) : Player.Listener {
     override fun onPlaybackStateChanged(playbackState: Int) {
       if (released) return
       when (playbackState) {
         Player.STATE_READY -> { hasBeenReady = true; host.events?.ready(id, generation) }
         Player.STATE_BUFFERING -> if (hasBeenReady) host.events?.stalled(id, generation, currentPosition().toULong())
-        Player.STATE_ENDED -> if (!looping) { refresh(); host.events?.ended(id, generation) }
+        Player.STATE_ENDED -> if (!looping) { finishVideo(); refresh(); host.events?.ended(id, generation) }
       }
       MediaTrace.emit("player") { "slot=$id state=$playbackState generation=$generation looping=$looping key=${key.orEmpty().takeLast(24)}" }
     }
@@ -91,14 +100,20 @@ class ExoPlayerSlot internal constructor(private val id: UInt, private val host:
       try {
         host.videoOutputCounters?.count("firstFrame")
         frameRendered = true
+        key?.let { current -> videoDecoder?.let { host.decoders.rendered(current, it) } }
         host.events?.visualReady(id, generation)
       } finally {
         Trace.endSection()
       }
     }
 
+    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+      if (!released && reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) finishVideo()
+    }
+
     override fun onPlayerError(error: PlaybackException) {
       if (released) return
+      key?.let { host.decoders.fault(it, error) }
       host.events?.failed(id, generation, httpStatus(error), failureDetail(error))
     }
   }
@@ -140,6 +155,7 @@ class ExoPlayerSlot internal constructor(private val id: UInt, private val host:
 
   private fun doLoad(key: String, route: PlaybackRoute, generation: ULong) {
     val exo = player ?: createPlayer()
+    finishVideo()
     retract()
     this.key = key
     this.route = route
@@ -156,7 +172,12 @@ class ExoPlayerSlot internal constructor(private val id: UInt, private val host:
     refresh()
   }
 
+  private fun finishVideo() {
+    key?.let(host.decoders::finished)
+  }
+
   private fun doUnload() {
+    finishVideo()
     player?.setPlaybackSpeed(1f)
     player?.let { exo -> loadEvents?.let(exo::removeListener) }
     loadEvents = null
@@ -243,10 +264,12 @@ class ExoPlayerSlot internal constructor(private val id: UInt, private val host:
   private fun releaseNow() {
     if (released) return
     released = true
+    finishVideo()
     host.forget(this)
     host.link?.audible(id.toULong(), false)
     hideFromView()
     player?.removeListener(housekeeping)
+    player?.removeAnalyticsListener(decoderEvents)
     player?.let { exo -> loadEvents?.let(exo::removeListener) }
     loadEvents = null
     player?.let {
@@ -276,7 +299,7 @@ class ExoPlayerSlot internal constructor(private val id: UInt, private val host:
       val control = host.loadControl.create(host.allocator)
       readaheadMs?.let { control.setReadaheadMs(it) }
       loadControl = control
-      val exo = ExoPlayer.Builder(host.appContext, host.renderersFactory)
+      val exo = ExoPlayer.Builder(host.appContext, host.renderersFor { key })
         .setLoadControl(control)
         .setAudioAttributes(attributes, false)
         .setHandleAudioBecomingNoisy(false)
@@ -287,6 +310,7 @@ class ExoPlayerSlot internal constructor(private val id: UInt, private val host:
       volumeNow = exo.volume
       output = LooperPlayer(exo)
       exo.addListener(housekeeping)
+      exo.addAnalyticsListener(decoderEvents)
       player = exo
       return exo
     } finally {

@@ -94,8 +94,13 @@ object Media {
     this.failure = failure as? MediaException ?: MediaException.Unexpected(failure.toString()).also { it.initCause(failure) }
   }
 
-  internal fun recordNativeFailure(failure: NativeFailure) {
+  /** An event for [failures] that leaves [failure] as it is: the library recovers by itself. */
+  internal fun publishNativeFailure(failure: NativeFailure) {
     failureEvents.tryEmit(failure)
+  }
+
+  internal fun recordNativeFailure(failure: NativeFailure) {
+    publishNativeFailure(failure)
     recordFailure(MediaException.Unexpected(failure.message))
   }
 

@@ -268,3 +268,13 @@ internal class ManualTimer : RetryTimer {
     entry.run()
   }
 }
+
+internal fun codecInfo(name: String, mime: String = "video/avc"): androidx.media3.exoplayer.mediacodec.MediaCodecInfo =
+  androidx.media3.exoplayer.mediacodec.MediaCodecInfo.newInstance(name, mime, mime, null, false, false, false, false, false)
+
+/** [actionCode] 1 is a transient error, 0 a fatal one. */
+internal fun codecException(errorCode: Int, actionCode: Int): android.media.MediaCodec.CodecException =
+  android.media.MediaCodec.CodecException::class.java
+    .getDeclaredConstructor(Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, String::class.java)
+    .apply { isAccessible = true }
+    .newInstance(errorCode, actionCode, "codec failed")
