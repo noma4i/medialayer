@@ -36,5 +36,16 @@ struct ImagePassTests {
     #expect(ImagePass.contentState(shown: false, state: .idle, failure: nil) == .idle)
     #expect(ImagePass.drawsPlaceholder(playing: true, shown: false))
   }
+
+  @Test
+  func inv_image_123_a_pass_without_an_image_never_gives_a_ready_state() {
+    let failed = MediaState.failed(detail: "core")
+    let cases: [(state: MediaState, expected: MediaState)] = [
+      (.idle, .idle), (.loading, .loading), (.ready, .loading), (.rendered, .loading), (.ended, .loading), (failed, failed)
+    ]
+    for (state, expected) in cases {
+      #expect(ImagePass.contentState(shown: false, state: state, failure: nil) == expected, "not shown, core state \(state)")
+    }
+  }
 }
 #endif

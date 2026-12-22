@@ -403,15 +403,15 @@ public struct MediaImage<Content: View>: View {
   }
 }
 
-/// What one render pass of `MediaImage` draws: the image and a loading state or a placeholder never share a pass.
+/// What one render pass of `MediaImage` draws: the image and a loading state or a placeholder never share a pass, and a ready state never comes without the image.
 enum ImagePass {
   static func drawsPlaceholder(playing: Bool, shown: Bool) -> Bool { playing && !shown }
 
   static func contentState(shown: Bool, state: MediaState, failure: MediaState?) -> MediaState {
     if let failure { return failure }
-    guard shown else { return state }
     switch state {
-    case .idle, .loading: return .ready
+    case .idle, .loading: return shown ? .ready : state
+    case .ready, .rendered, .ended: return shown ? state : .loading
     default: return state
     }
   }

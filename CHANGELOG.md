@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- iOS image content gets a ready state only with the drawn image.
+
 ## 3.78.0 - 2026-12-22
 
 ### Added

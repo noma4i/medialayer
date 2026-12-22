@@ -105,6 +105,30 @@ extension GlobalMedia {
     }
 
     @Test
+    func inv_image_123_a_ready_core_state_reaches_content_only_with_the_image() async {
+      let places = RecordingPlaces()
+      ImageMemory.install(ImageCache(), on: places)
+      places.imageResult = .success(pngData(side: 8))
+      let latch = Latch()
+      places.fetchLatch = latch
+      defer { latch.open() }
+      let context = MediaContext(places: places)
+      let drawn = DrawnStates()
+      let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+      window.rootViewController = UIHostingController(rootView: HashedCell(hash: nil, context: context, drawn: drawn))
+      window.isHidden = false
+      defer { window.isHidden = true; window.rootViewController = nil }
+
+      await until("the load is held and the view follows the state") { places.fetchedURLs.count == 1 && places.stateStreamCounts == [1, 0] }
+      places.emit(.ready)
+      await until("the core state reaches content") { drawn.all.last != .idle }
+      #expect(drawn.all.allSatisfy { $0 == .idle || $0 == .loading }, "no image is drawn yet: \(drawn.all)")
+
+      latch.open()
+      await until("the image is drawn") { drawn.all.last == .ready }
+    }
+
+    @Test
     func inv_placeholder_12_anImageShownKeepsItWhenItsBlurHashArrivesForTheSameUrl() async {
       let places = RecordingPlaces()
       ImageMemory.install(ImageCache(), on: places)
