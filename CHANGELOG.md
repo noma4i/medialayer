@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.78.1 - 2026-12-22
 
 ### Fixed
 
@@ -110,9 +110,3 @@
 ### Changed
 
 - Android supports API level 30 and later.
-
-## 3.70.0 - 2026-12-20
-
-### Changed
-
-- Android supports API level 31 and later.
