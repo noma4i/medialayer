@@ -6,6 +6,6 @@ import org.junit.Test
 class BridgeProbeTest {
   @Test
   fun versionComesFromRust() {
-    assertEquals("3.77.0", version())
+    assertEquals("3.77.1", version())
   }
 }
