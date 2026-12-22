@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Android plays a video with another decoder after two decoder failures.
+- Android remembers the decoder that works on the phone until a firmware update.
+
+### Fixed
+
+- A video that fails before the user sees it reports no playback failure.
+- A failed video gets all its retries again when the user returns to it.
+
 ## 3.77.1 - 2026-12-22
 
 ### Fixed
