@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.80.0 - 2026-12-23
 
 ### Added
 
@@ -101,17 +101,3 @@
 
 - A busy download failure names the downloads that hold the download lane.
 - Video preparation failures on iOS name the platform error.
-
-## 3.72.0 - 2026-12-21
-
-### Added
-
-- HLS playlists load in their own parallel lane, eight at once by default.
-- A cache key pattern with a token group caches playlists and serves them with the current token.
-- The cache keeps 500 MiB of device storage free and shrinks its budget itself.
-- Cached playlists unopened for seven days are removed.
-
-### Fixed
-
-- A response the cache cannot store reaches the player without a second download.
-- Long HLS playlists reach the player without a delay that grew with each playlist.
