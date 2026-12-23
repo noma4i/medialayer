@@ -557,6 +557,19 @@ val position = rememberPlayheadProgress(VoiceClip(url = clip.url))
 Box(Modifier.drawBehind { drawRect(Color.Black, size = androidx.compose.ui.geometry.Size(size.width * position.value, 4f)) })
 ```
 
+For a countdown label use `MediaVideoRemainingSeconds` (Swift) or `rememberVideoRemainingSeconds` (Kotlin) instead of a ring. The value is `durationSeconds` times the remaining fraction, truncated to whole seconds. Before the player reports, it is the full number of whole seconds. A nonpositive or nonfinite `durationSeconds` gives 0. It follows the shared player samples at a nominal 100 ms and changes on whole seconds only. It has no timer of its own, uses no frame callbacks and starts no playback.
+
+```swift
+MediaVideoRemainingSeconds(VoiceClip(url: clip.url), durationSeconds: 38.0) { seconds in
+  Text(String(seconds))
+}
+```
+
+```kotlin
+val seconds = rememberVideoRemainingSeconds(VoiceClip(url = clip.url), durationSeconds = 38.0)
+Text(seconds.value.toString())
+```
+
 ## Audio speed
 
 `rate` sets the speed of an audio place. The default is 1. The library keeps values from 0.25 to 4 and ignores values that are not numbers. `audio.setRate(_:)` on Swift and `audio.rate = ` on Kotlin change it while the place is shown. The rate resets to 1 when the player is reused for another source.

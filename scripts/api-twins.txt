@@ -110,6 +110,8 @@ kotlin:com/noma4i/medialayer/ui/OutgoingRemoteKt.installOutgoing | platform idio
 kotlin:com/noma4i/medialayer/ui/OutgoingRemoteKt.resetOutgoing | platform idiom | Opt-in entry of the outgoing test seam; Swift keeps it package access
 swift:MediaVideoProgress | platform idiom | SwiftUI wrapper for the video playhead
 kotlin:com/noma4i/medialayer/ui/PlayheadProgressKt.rememberPlayheadProgress | platform idiom | Compose state of the video playhead, Swift has MediaVideoProgress
+swift:MediaVideoRemainingSeconds | platform idiom | SwiftUI wrapper for the video remaining seconds
+kotlin:com/noma4i/medialayer/ui/PlayheadProgressKt.rememberVideoRemainingSeconds | platform idiom | Compose state of the video remaining seconds, Swift has MediaVideoRemainingSeconds
 swift:MediaTakeProgress | platform idiom | SwiftUI wrapper for the take progress
 kotlin:com/noma4i/medialayer/ui/PlayheadProgressKt.rememberTakeProgress | platform idiom | Compose state of the take progress, Swift has MediaTakeProgress
 kotlin:com/noma4i/medialayer/ui/CameraPreviewMode | platform idiom | PreviewView picks TextureView or SurfaceView; the iOS preview layer is always composited by Core Animation
