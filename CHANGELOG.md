@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.80.2 - 2026-12-23
+
+### Fixed
+
+- SwiftUI images load when the source changes before the first frame.
+
 ## 3.80.1 - 2026-12-23
 
 ### Fixed
@@ -94,9 +100,3 @@
 - A disposed iOS player cannot silence a new player.
 - Playback keeps its position after a media services reset on iOS.
 - An interruption before the first sound keeps the play wish.
-
-## 3.74.0 - 2026-12-21
-
-### Added
-
-- Each busy download holder reports its waiting requests and whether it is on screen.
