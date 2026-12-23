@@ -218,10 +218,13 @@ public struct MediaImage<Content: View>: View {
 
   @ViewBuilder private var mounted: some View {
     if let context {
+      // GeometryReader runs its content later: state first read there can miss a change made before that read, so the body reads it here.
+      let loadsSource = isPlaying && claimsSource
+      let turn = loadTurn
       GeometryReader { geometry in
         ImageRequestView(source: source, context: context, points: geometry.size, scale: displayScale, contentMode: contentMode, waiting: { waitingFrame(context: context, size: geometry.size) }) { key, request in
           let shown = shownImage(for: key, request: request)
-          let job = ImageLoad(attempt: ImageAttempt(key: key, turn: loadTurn), active: isPlaying && claimsSource)
+          let job = ImageLoad(attempt: ImageAttempt(key: key, turn: turn), active: loadsSource)
           ZStack(alignment: alignment) {
             if ImagePass.drawsPlaceholder(playing: isPlaying, shown: shown != nil) {
               PlaceholderView(item: source.item, ready: false, context: context)
