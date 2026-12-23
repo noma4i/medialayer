@@ -9,6 +9,8 @@ final class PlaybackProgress {
     var player: AVPlayer?
     var observer: Any?
     var consumers: [UUID: AsyncStream<Double>.Continuation] = [:]
+    /// Consumers that fall back to zero when no position of the current slot stands behind their last value.
+    var resetting: Set<UUID> = []
     var reporters: [UUID: AsyncStream<PlayheadReport>.Continuation] = [:]
     var last: Double?
     var previousMs: UInt64?
@@ -39,12 +41,13 @@ final class PlaybackProgress {
 
   init(slots: LoadedSlots) { self.slots = slots }
 
-  func stream(for key: String) -> AsyncStream<Double> {
+  func stream(for key: String, resetsOnSlotLoss: Bool = false) -> AsyncStream<Double> {
     let id = UUID()
     let pair = AsyncStream<Double>.makeStream(bufferingPolicy: .bufferingNewest(1))
     let demand = demands[key] ?? Demand()
     demands[key] = demand
     demand.consumers[id] = pair.continuation
+    if resetsOnSlotLoss { demand.resetting.insert(id) }
     if let last = demand.last { pair.continuation.yield(last) }
     pair.continuation.onTermination = { [weak self] _ in
       Task { @MainActor in self?.remove(id, key: key) }
@@ -69,7 +72,8 @@ final class PlaybackProgress {
   func changed(_ key: String) {
     guard let demand = demands[key] else { return }
     let slot = slots.slot(for: key)
-    if demand.slot !== slot {
+    let replaced = demand.slot !== slot
+    if replaced {
       demand.stop()
       demand.last = nil
       demand.previousMs = nil
@@ -84,6 +88,10 @@ final class PlaybackProgress {
       }
     }
     emit(key)
+    // A slot that died before this call leaves nothing to compare with, so no slot counts on its own.
+    if slot == nil || (replaced && demand.last == nil) {
+      for id in demand.resetting { demand.consumers[id]?.yield(0) }
+    }
   }
 
   /// A position behind the previous one while the player plays and no seek is in flight is the loop wrap: the ring jumps, it does not wait.
@@ -119,6 +127,7 @@ final class PlaybackProgress {
   private func remove(_ id: UUID, key: String) {
     guard let demand = demands[key] else { return }
     demand.consumers[id] = nil
+    demand.resetting.remove(id)
     demand.reporters[id] = nil
     if demand.consumers.isEmpty && demand.reporters.isEmpty {
       demand.stop()

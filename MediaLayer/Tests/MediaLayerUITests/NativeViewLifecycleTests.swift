@@ -89,10 +89,157 @@ private final class Screen {
   }
 }
 
+@MainActor
+private final class CountdownInputs: ObservableObject {
+  @Published var url = "first"
+  @Published var duration = 10.0
+}
+
+@MainActor
+private final class CountdownLog {
+  var labels: [Int] = []
+  var fractions: [Double] = []
+
+  func label(_ seconds: Int) { labels.append(seconds); TestSignal.shared.fire() }
+  func fraction(_ value: Double) { fractions.append(value); TestSignal.shared.fire() }
+}
+
+private struct Countdowns: View {
+  @ObservedObject var inputs: CountdownInputs
+  let context: MediaContext
+  let log: CountdownLog
+
+  var body: some View {
+    VStack {
+      MediaVideoRemainingSeconds(Source(url: inputs.url, kind: .video), durationSeconds: inputs.duration) { seconds in
+        let _ = log.label(seconds)
+        Color.clear
+      }
+      MediaVideoRemainingSeconds(Source(url: inputs.url, kind: .video), durationSeconds: inputs.duration) { _ in Color.clear }
+    }
+    .environment(\.mediaContext, context)
+    .frame(width: 80, height: 80)
+  }
+}
+
 extension GlobalMedia {
   @MainActor
   @Suite(.serialized, .timeLimit(.minutes(2)))
   struct NativeViewLifecycleTests {
+    @Test
+    func inv_playhead_17_remainingSeconds() async throws {
+      #expect(RemainingSeconds.of(durationSeconds: 38.9, fraction: 0) == 38)
+      #expect(RemainingSeconds.of(durationSeconds: 38, fraction: 0.001) == 37)
+      #expect(RemainingSeconds.of(durationSeconds: 38, fraction: -1) == 38)
+      #expect(RemainingSeconds.of(durationSeconds: 38, fraction: 2) == 0)
+      #expect(RemainingSeconds.of(durationSeconds: 1e300, fraction: 0) == Int(Int32.max))
+      for invalid in [-1, 0, Double.nan, Double.infinity] {
+        #expect(RemainingSeconds.of(durationSeconds: invalid, fraction: 0) == 0)
+      }
+
+      SourceKey.read = { $0.url }
+      defer { SourceKey.read = SourceKey.core }
+      let slots = LoadedSlots()
+      let factory = AVQueuePlayerSlotFactory(startMuted: true, slots: slots)
+      let first = await factory.makeSlot(0)
+      let second = await factory.makeSlot(1)
+      defer { first.close(); second.close() }
+      // The fixture lasts 500 ms, the label counts the supplied duration by the fraction of the player.
+      let clip = Bundle.module.url(forResource: "silent", withExtension: "mp4", subdirectory: "Fixtures")!.absoluteString
+      await first.load(key: "first", route: PlaybackRoute(url: clip, headers: [:], generation: nil, hls: false, looping: false))
+      await second.load(key: "second", route: PlaybackRoute(url: clip, headers: [:], generation: nil, hls: false, looping: true))
+      await second.seek(positionMs: 100)
+
+      let inputs = CountdownInputs()
+      let log = CountdownLog()
+      let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
+      defer {
+        window.isHidden = true
+        window.rootViewController = nil
+      }
+      window.rootViewController = UIHostingController(rootView: Countdowns(inputs: inputs, context: MediaContext(places: RecordingPlaces(), slots: slots), log: log))
+      window.isHidden = false
+      await eventually("full duration") { log.labels.last == 10 && slots.progress.producerCount == 1 }
+      let stream = slots.progress.stream(for: "first")
+      let probe = Task { for await value in stream { log.fraction(value) } }
+      defer { probe.cancel() }
+
+      await first.seek(positionMs: 250)
+      await eventually("half") { log.labels.last == 5 }
+      let steady = log.labels.count
+      await first.seek(positionMs: 260)
+      await eventually("next second") { log.labels.last == 4 }
+      await first.seek(positionMs: 270)
+      await eventually("sample in the same second") { (log.fractions.last ?? 0) > 0.53 }
+      await first.seek(positionMs: 100)
+      await eventually("seek back") { log.labels.last == 8 }
+      #expect(Array(log.labels.dropFirst(steady)) == [4, 8])
+      await first.seek(positionMs: 500)
+      await eventually("end") { log.labels.last == 0 }
+      await first.seek(positionMs: 0)
+      await eventually("replay") { log.labels.last == 10 }
+
+      await first.seek(positionMs: 250)
+      await eventually("half again") { log.labels.last == 5 }
+      var mark = log.labels.count
+      inputs.duration = 100
+      await eventually("new duration") { log.labels.last == 50 }
+      #expect(log.labels.dropFirst(mark).allSatisfy { $0 == 100 || $0 == 50 })
+
+      probe.cancel()
+      await probe.value
+      mark = log.labels.count
+      inputs.url = "second"
+      await eventually("new source") { log.labels.last == 80 }
+      #expect(log.labels.dropFirst(mark).allSatisfy { $0 == 100 || $0 == 80 })
+      await eventually("one shared producer") { slots.progress.producerCount == 1 }
+      await second.play()
+      await eventually("one shared observer") { slots.progress.periodicObserverCount == 1 }
+
+      window.rootViewController = nil
+      await eventually("unsubscribed") { slots.progress.producerCount == 0 && slots.progress.periodicObserverCount == 0 }
+    }
+
+    @Test
+    func inv_playhead_17_slotRelease() async throws {
+      SourceKey.read = { $0.url }
+      defer { SourceKey.read = SourceKey.core }
+      let slots = LoadedSlots()
+      let slot = await AVQueuePlayerSlotFactory(startMuted: true, slots: slots).makeSlot(0)
+      defer { slot.close() }
+      let clip = Bundle.module.url(forResource: "silent", withExtension: "mp4", subdirectory: "Fixtures")!.absoluteString
+      await slot.load(key: "first", route: PlaybackRoute(url: clip, headers: [:], generation: nil, hls: false, looping: false))
+
+      let log = CountdownLog()
+      let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
+      defer {
+        window.isHidden = true
+        window.rootViewController = nil
+      }
+      window.rootViewController = UIHostingController(rootView: Countdowns(inputs: CountdownInputs(), context: MediaContext(places: RecordingPlaces(), slots: slots), log: log))
+      window.isHidden = false
+      await eventually("full duration") { log.labels.last == 10 && slots.progress.producerCount == 1 }
+      let stream = slots.progress.stream(for: "first")
+      let probe = Task { for await value in stream { log.fraction(value) } }
+      defer { probe.cancel() }
+      await slot.seek(positionMs: 250)
+      await eventually("half") { log.labels.last == 5 && log.fractions.last == 0.5 }
+      let reported = log.fractions
+
+      slots.release(key: "first", slot: slot)
+      await eventually("no producer") { slots.progress.producerCount == 0 }
+      await eventually("full duration without a slot") { log.labels.last == 10 }
+      #expect(log.labels.last == 10, "label after release")
+      #expect(log.fractions == reported, "progress stream after release")
+
+      slots.assign(slot, key: "first")
+      await eventually("slot again") { slots.progress.producerCount == 1 && log.labels.last == 5 }
+
+      window.rootViewController = nil
+      probe.cancel()
+      await eventually("unsubscribed") { slots.progress.producerCount == 0 && slots.progress.periodicObserverCount == 0 }
+    }
+
     @Test
     func inv_idle_05_two_consumers_share_one_progress_sample_and_release_it() async throws {
       let slots = LoadedSlots()
