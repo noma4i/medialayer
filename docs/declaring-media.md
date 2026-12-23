@@ -557,7 +557,7 @@ val position = rememberPlayheadProgress(VoiceClip(url = clip.url))
 Box(Modifier.drawBehind { drawRect(Color.Black, size = androidx.compose.ui.geometry.Size(size.width * position.value, 4f)) })
 ```
 
-For a countdown label use `MediaVideoRemainingSeconds` (Swift) or `rememberVideoRemainingSeconds` (Kotlin) instead of a ring. The value is `durationSeconds` times the remaining fraction, truncated to whole seconds. Before the player reports, it is the full number of whole seconds. A nonpositive or nonfinite `durationSeconds` gives 0. It follows the shared player samples at a nominal 100 ms and changes on whole seconds only. It has no timer of its own, uses no frame callbacks and starts no playback.
+For a countdown label use `MediaVideoRemainingSeconds` (Swift) or `rememberVideoRemainingSeconds` (Kotlin) instead of a ring. The value is `durationSeconds` times the remaining fraction, truncated to whole seconds. While the source has no slot, or before the first position, the value is the full `durationSeconds` truncated to whole seconds. The value stays within 0 to 2147483647. A pause holds the value. After a seek, a resume or a loop, it follows the player reports. A new source or `durationSeconds` resets the value, then calculates it again. A nonpositive or nonfinite `durationSeconds` gives 0. It follows the shared player samples at a nominal 100 ms and changes on whole seconds only. It has no timer of its own, uses no frame callbacks and starts no playback.
 
 ```swift
 MediaVideoRemainingSeconds(VoiceClip(url: clip.url), durationSeconds: 38.0) { seconds in

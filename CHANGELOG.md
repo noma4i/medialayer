@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Show remaining video seconds without updating the countdown on every frame.
+
 ## 3.80.2 - 2026-12-23
 
 ### Fixed
