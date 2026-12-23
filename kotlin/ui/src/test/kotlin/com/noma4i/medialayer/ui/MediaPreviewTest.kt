@@ -71,6 +71,26 @@ class MediaPreviewTest {
   }
 
   @Test
+  fun inv_image_89_aVisibleReplacementLoadsBeforeTheFirstImageFinishes() {
+    val replacement = PreviewPhoto("https://o.test/replacement.png")
+    var shown by mutableStateOf<MediaSource>(main)
+    rule.setContent {
+      MediaLayerProvider(CompletableDeferred(layer), loader, slots.players) { MediaImage(shown, Modifier.size(50.dp)) }
+    }
+    rule.waitUntil(COMPOSE_WAIT_MS) { looper.idle(); main.url in asked && "visible:${main.url}:true" in layer.calls }
+
+    shown = replacement
+    rule.waitUntil(COMPOSE_WAIT_MS) { looper.idle(); "itemState:${replacement.url}:Ready" in layer.calls && "release:${main.url}" in layer.calls }
+
+    assertEquals(listOf(main.url, replacement.url), asked.toList())
+    gate.complete(Unit)
+    rule.waitForIdle()
+    drainFfi()
+    assertEquals(listOf("visible:${replacement.url}:true"), layer.calls.filter { it.startsWith("visible:${replacement.url}") || it == "release:${replacement.url}" })
+    assertTrue(layer.calls.toString(), "itemState:${main.url}:Ready" !in layer.calls)
+  }
+
+  @Test
   fun inv_placeholder_13_aSourceSwitchedFromALocalFileToARemoteUrlWithThatFileAsPreviewNeverDropsThePreviewNode() {
     var shown by mutableStateOf<MediaSource>(local)
     rule.mainClock.autoAdvance = false
