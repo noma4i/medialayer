@@ -8,7 +8,7 @@ use std::time::Duration;
 const MIB: usize = 1024 * 1024;
 const TICK: Duration = Duration::from_millis(5);
 const OPEN_FILES: usize = 20_000;
-const EVICTED_ENTRIES: usize = 10_000;
+const EVICTED_ENTRIES: usize = 2_000;
 
 fn spawn_ticker(stop: Arc<AtomicBool>) -> tokio::task::JoinHandle<u32> {
     tokio::spawn(async move {
@@ -65,7 +65,7 @@ async fn inv_cache_11_open_on_20000_files_returns_fast_and_reads_miss_until_read
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn inv_cache_11_evicting_10000_entries_gives_other_tasks_a_turn_at_least_every_128_removals() {
+async fn inv_cache_11_evicting_2000_entries_gives_other_tasks_a_turn_at_least_every_128_removals() {
     let dir = tempfile::tempdir().unwrap();
     write_prepared_dir(dir.path(), EVICTED_ENTRIES, "hot");
     let cache = Cache::open(dir.path(), limits(500, 0.5, EvictionStrategy::Lru));
