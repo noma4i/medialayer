@@ -1,6 +1,6 @@
 import Foundation
 
-#if os(iOS)
+#if os(iOS) || os(tvOS)
   import UIKit
 #endif
 
@@ -13,7 +13,7 @@ package enum ScreenHoldKind {
 package final class ScreenAwake: @unchecked Sendable {
   package static let shared = ScreenAwake(muted: Media.muted, apply: { value in
     DispatchQueue.main.async {
-      #if os(iOS)
+      #if os(iOS) || os(tvOS)
         if UIApplication.shared.isIdleTimerDisabled != value { UIApplication.shared.isIdleTimerDisabled = value }
       #endif
     }

@@ -8,6 +8,7 @@ import Testing
 extension GlobalMedia {
 @Suite(.serialized, .timeLimit(.minutes(1)))
 struct AudioDriverTests {
+  #if os(iOS)
   @Test
   func inv_audio_80_a_call_of_another_app_ends_a_voice_take_with_in_call_and_names_it_in_availability() async throws {
     let app = try await AppLayer.open()
@@ -36,6 +37,7 @@ struct AudioDriverTests {
     await eventually("silent") { recorder.state.outcome == .refused(reason: .microphoneSilent) }
     await app.close()
   }
+  #endif
 
   @Test
   func inv_audio_81_a_silenced_input_shows_no_sound_and_comes_back_with_the_sound() async throws {
@@ -56,6 +58,7 @@ struct AudioDriverTests {
     await app.close()
   }
 
+  #if os(iOS)
   @Test
   func inv_audio_82_an_interruption_and_a_revoked_permission_end_a_voice_take_and_show_in_availability() async throws {
     let app = try await AppLayer.open()
@@ -77,6 +80,7 @@ struct AudioDriverTests {
     await eventually("granted") { availability.last == .available }
     await app.close()
   }
+  #endif
 }
 }
 

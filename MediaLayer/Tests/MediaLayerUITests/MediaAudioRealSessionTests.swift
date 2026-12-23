@@ -53,6 +53,7 @@ extension GlobalMedia {
       }
     }
 
+    #if os(iOS)
     @Test
     func anIdleSessionLeavesTheCategoryOfTheAppAlone() async throws {
       let real = AVAudioSession.sharedInstance()
@@ -90,5 +91,6 @@ extension GlobalMedia {
       #expect(real.categoryOptions.contains(.mixWithOthers))
       link.audible(slot: 1, false)
     }
+    #endif
   }
 }

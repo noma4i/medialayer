@@ -164,6 +164,8 @@ slices = {
     "aarch64-apple-darwin": ("macosx", "arm64-apple-macosx14.0", "arm64-apple-macos"),
     "aarch64-apple-ios": ("iphoneos", "arm64-apple-ios17.0", "arm64-apple-ios"),
     "aarch64-apple-ios-sim": ("iphonesimulator", "arm64-apple-ios17.0-simulator", "arm64-apple-ios-simulator"),
+    "aarch64-apple-tvos": ("appletvos", "arm64-apple-tvos17.0", "arm64-apple-tvos"),
+    "aarch64-apple-tvos-sim": ("appletvsimulator", "arm64-apple-tvos17.0-simulator", "arm64-apple-tvos-simulator"),
 }
 rejected = {
     "frozen": ("@frozen " + binding, cargo_manifest, "already has @frozen"),
@@ -180,9 +182,9 @@ rejected = {
 import json
 ios = {
     "--device": ["aarch64-apple-ios"],
-    "--check": ["aarch64-apple-darwin", "aarch64-apple-ios-sim"],
+    "--check": ["aarch64-apple-darwin", "aarch64-apple-ios-sim", "aarch64-apple-tvos-sim"],
     "--ios": ["aarch64-apple-ios", "aarch64-apple-ios-sim"],
-    "": ["aarch64-apple-darwin", "aarch64-apple-ios", "aarch64-apple-ios-sim"],
+    "": ["aarch64-apple-darwin", "aarch64-apple-ios", "aarch64-apple-ios-sim", "aarch64-apple-tvos", "aarch64-apple-tvos-sim"],
 }
 android = {
     "--release": ["arm64-v8a", "armeabi-v7a"],
@@ -357,12 +359,12 @@ PY
 targets_with_ambient_target_dir() {
   local outer file status=0
   outer="$(mktemp -d)"
-  for file in aarch64-apple-ios/release/libmedialayer.a aarch64-apple-ios-sim/release/libmedialayer.a aarch64-apple-darwin/release/libmedialayer.a debug/uniffi-bindgen; do
+  for file in aarch64-apple-{ios,ios-sim,tvos,tvos-sim,darwin}/release/libmedialayer.a debug/uniffi-bindgen; do
     mkdir -p "$outer/$(dirname "$file")"
     printf sentinel > "$outer/$file"
   done
   CARGO_TARGET_DIR="$outer" check_modes targets || status=$?
-  for file in aarch64-apple-ios/release/libmedialayer.a aarch64-apple-ios-sim/release/libmedialayer.a aarch64-apple-darwin/release/libmedialayer.a debug/uniffi-bindgen; do
+  for file in aarch64-apple-{ios,ios-sim,tvos,tvos-sim,darwin}/release/libmedialayer.a debug/uniffi-bindgen; do
     [ "$(cat "$outer/$file")" = sentinel ] || { echo "FAIL ambient CARGO_TARGET_DIR overwritten: $file"; status=1; }
   done
   rm -rf "$outer"

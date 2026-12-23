@@ -2,7 +2,7 @@
 
 Images, video and audio for Swift and Kotlin. You describe your media sources once, MediaLayer fetches, streams, caches and prefetches them, and hands your app ready URLs and requests. Native players and image decoders stay yours.
 
-One Rust core serves iOS and Android. It contains a local caching HTTP proxy, a single disk cache with a configurable eviction strategy, prefetch and the policy for a pool of players. Swift and Kotlin only get thin bindings and a typed API generated from your media files.
+One Rust core serves iOS, tvOS and Android. It contains a local caching HTTP proxy, a single disk cache with a configurable eviction strategy, prefetch and the policy for a pool of players. Swift and Kotlin only get thin bindings and a typed API generated from your media files.
 
 ## Use a release
 
@@ -14,12 +14,14 @@ Gradle dependencies: `implementation("com.noma4i:medialayer:X.Y.Z")` and `implem
 
 | File | What | Where |
 | --- | --- | --- |
-| `MediaLayerFFI.xcframework.zip` | Binary `MediaLayerBridge` module: generated Swift binding and Rust libraries for iOS device, arm64 simulator and macOS arm64 | SwiftPM binary target |
+| `MediaLayerFFI.xcframework.zip` | Binary `MediaLayerBridge` module: generated Swift binding and Rust libraries for iOS and tvOS devices, arm64 simulators and macOS arm64 | SwiftPM binary target |
 | `medialayer.swift` | Generated Swift binding, for information only | Release attachment, SwiftPM does not compile it |
 | `medialayer-android.zip` | Android libraries for four ABIs and generated Kotlin bindings | Unzip into `kotlin/` |
 | `medialayer-gen-macos-universal` | Generator for macOS arm64 and x86_64 | Run as `medialayer-gen` |
 
 The Swift package has 4 products: `MediaLayer`, `MediaLayerUI`, `MediaLayerCapture` and `MediaLayerTesting`. The generated types moved to the `MediaLayerBridge` module, so rebuild every app and library that uses MediaLayer.
+
+Apple TV (tvOS 17+) runs `MediaLayer`, `MediaLayerUI` and `MediaLayerTesting`. tvOS has no `MediaLayerCapture`, `MediaCrop`, `MediaCropper`, phone call detection or speaker switch.
 
 ## Highlights
 

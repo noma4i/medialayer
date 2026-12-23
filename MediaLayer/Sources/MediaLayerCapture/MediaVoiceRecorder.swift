@@ -1,3 +1,4 @@
+#if os(iOS)
 @preconcurrency import AVFoundation
 import Foundation
 import MediaLayer
@@ -584,3 +585,4 @@ private final class FirstPCM: @unchecked Sendable {
     }
   }
 }
+#endif

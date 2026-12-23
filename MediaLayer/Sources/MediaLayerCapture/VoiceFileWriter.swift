@@ -1,3 +1,4 @@
+#if os(iOS)
 @preconcurrency import AVFoundation
 import CoreMedia
 import Foundation
@@ -66,3 +67,4 @@ final class AssetVoiceWriter: VoiceFileWriter, @unchecked Sendable {
     if let writer, writer.status == .writing { writer.cancelWriting() }
   }
 }
+#endif

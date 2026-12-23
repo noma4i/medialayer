@@ -10,21 +10,23 @@ Gradle dependencies: `implementation("com.noma4i:medialayer:X.Y.Z")` and `implem
 
 | File | What | Where |
 | --- | --- | --- |
-| `MediaLayerFFI.xcframework.zip` | Binary `MediaLayerBridge` module: generated Swift binding and Rust libraries for iOS device, arm64 simulator and macOS arm64 | SwiftPM binary target |
+| `MediaLayerFFI.xcframework.zip` | Binary `MediaLayerBridge` module: generated Swift binding and Rust libraries for iOS and tvOS devices, arm64 simulators and macOS arm64 | SwiftPM binary target |
 | `medialayer.swift` | Generated Swift binding, for information only | Release attachment, SwiftPM does not compile it |
 | `medialayer-android.zip` | Android libraries for four ABIs and generated Kotlin bindings | Unzip into `kotlin/` |
 | `medialayer-gen-macos-universal` | Generator for macOS arm64 and x86_64 | Run as `medialayer-gen` |
 
 The Swift package has 4 products: `MediaLayer`, `MediaLayerUI`, `MediaLayerCapture` and `MediaLayerTesting`. The generated types moved to the `MediaLayerBridge` module, so rebuild every app and library that uses MediaLayer.
 
-`MediaLayer` runs on iOS and macOS. `MediaLayerUI`, `MediaLayerCapture` and `MediaLayerTesting` run only on iOS, so build and test them for an iOS device or simulator.
+`MediaLayer` runs on iOS, tvOS and macOS. `MediaLayerUI` and `MediaLayerTesting` run on iOS and tvOS. `MediaLayerCapture` runs only on iOS. Build and test them for a device or simulator of that platform.
+
+On tvOS these are absent: `MediaLayerCapture`, `MediaCrop`, `MediaCropper`, phone call detection (the call list is empty) and the speaker switch (the request fails).
 
 ## Requirements
 
 | Tool | Why |
 | ---- | --- |
-| Xcode (iOS 17+, macOS 14+) | Swift package and iOS simulator build |
-| Homebrew `rustup` with the iOS and Android targets | Rust core for every platform |
+| Xcode (iOS 17+, tvOS 17+, macOS 14+) | Swift package and simulator builds |
+| Homebrew `rustup` with the iOS, tvOS (`aarch64-apple-tvos`, `aarch64-apple-tvos-sim`) and Android targets | Rust core for every platform |
 | `cargo-ndk` and Android NDK | Android libraries |
 | JDK 17 and Gradle 9, on brick only | Kotlin module |
 
@@ -41,8 +43,8 @@ On macOS the Kotlin lane and every Gradle step stop at once with `gradle runs on
 | ------- | ------ |
 | `bash scripts/build_ios.sh --device` | Release XCFramework containing only `aarch64-apple-ios`, for App Store archives |
 | `bash scripts/build_ios.sh --ios` | Release iOS device and arm64 simulator slices |
-| `bash scripts/build_ios.sh --check` | Release macOS arm64 and iOS arm64 simulator slices |
-| `bash scripts/build_ios.sh` | Release macOS arm64, iOS device and arm64 simulator slices |
+| `bash scripts/build_ios.sh --check` | Release macOS arm64, iOS and tvOS arm64 simulator slices |
+| `bash scripts/build_ios.sh` | Release macOS arm64, iOS and tvOS device and arm64 simulator slices |
 | `bash scripts/build_kotlin.sh --release` | Release `arm64-v8a` and `armeabi-v7a` libraries and Kotlin bindings, for Android AAB builds |
 | `bash scripts/build_kotlin.sh --abis` | All 4 Android ABIs, including `x86` and `x86_64`, without regenerating bindings |
 | `bash scripts/build_kotlin.sh --host` | Linux debug library and Kotlin bindings for JNA tests |

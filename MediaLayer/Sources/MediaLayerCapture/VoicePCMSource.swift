@@ -1,3 +1,4 @@
+#if os(iOS)
 @preconcurrency import AVFoundation
 import CoreMedia
 import Foundation
@@ -176,3 +177,4 @@ final class AVCaptureVoiceSource: NSObject, VoicePCMSource, AVCaptureAudioDataOu
     }
   }
 }
+#endif

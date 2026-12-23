@@ -103,6 +103,8 @@ archive_entries="$(unzip -Z1 "$stage/MediaLayerFFI.xcframework.zip")"
 grep -Fxq 'MediaLayerFFI.xcframework/Info.plist' <<< "$archive_entries" || fail 'xcframework archive is missing Info.plist'
 grep -Fq 'MediaLayerFFI.xcframework/ios-arm64/' <<< "$archive_entries" || fail 'xcframework archive is missing the iOS device slice'
 grep -Fq 'MediaLayerFFI.xcframework/ios-arm64-simulator/' <<< "$archive_entries" || fail 'xcframework archive is missing the iOS simulator slice'
+grep -Fq 'MediaLayerFFI.xcframework/tvos-arm64/' <<< "$archive_entries" || fail 'xcframework archive is missing the tvOS device slice'
+grep -Fq 'MediaLayerFFI.xcframework/tvos-arm64-simulator/' <<< "$archive_entries" || fail 'xcframework archive is missing the tvOS simulator slice'
 macos_slice="$(python3 - "$tmp/archive/MediaLayerFFI.xcframework/Info.plist" <<'PY'
 import plistlib
 import sys
@@ -136,6 +138,8 @@ check_slice() {
 check_slice device ios-arm64 arm64-apple-ios
 check_slice simulator ios-arm64-simulator arm64-apple-ios-simulator
 check_slice macOS "$macos_slice" arm64-apple-macos
+check_slice 'tvOS device' tvos-arm64 arm64-apple-tvos
+check_slice 'tvOS simulator' tvos-arm64-simulator arm64-apple-tvos-simulator
 check_archs "$stage/medialayer-gen-macos-universal" 'arm64 x86_64'
 for file in "${attachments[@]}"; do [ -s "$stage/$file" ] || fail "missing release attachment: $file"; done
 checksum="$(swift package compute-checksum "$stage/MediaLayerFFI.xcframework.zip")"

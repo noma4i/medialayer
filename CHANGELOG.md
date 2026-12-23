@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Add Apple TV support (tvOS 17) in MediaLayer and MediaLayerUI.
+
 ## 3.79.0 - 2026-12-22
 
 ### Added

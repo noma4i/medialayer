@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import AVFoundation
 import MediaLayer
@@ -767,3 +768,4 @@ private struct SplitMix {
     return z ^ (z >> 31)
   }
 }
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import AVFoundation
 import CoreMedia
 import Foundation
@@ -208,3 +209,4 @@ final class CameraAudioInput: AudioInputOwner, CameraMicrophoneListener, @unchec
 
   deinit { close() }
 }
+#endif

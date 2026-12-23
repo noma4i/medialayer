@@ -1,5 +1,7 @@
 @preconcurrency import AVFoundation
-@preconcurrency import CallKit
+#if !os(tvOS)
+  @preconcurrency import CallKit
+#endif
 import Foundation
 import MediaLayer
 
@@ -59,7 +61,7 @@ struct SystemAudioSession: AudioSessionPort {
         let current = session.currentRoute.outputs.map(\.portType)
         sink(.routeChanged(reason, hadPrivateOutput: hadPrivateOutput(previous) && !hadPrivateOutput(current)))
       })
-      if #available(iOS 27.0, *) {
+      if #available(iOS 27.0, tvOS 27.0, *) {
         tokens.append(center.addObserver(forName: AVAudioSession.resumptionRecommendationNotification, object: session, queue: nil) { note in
           guard let context = note.userInfo?[AVAudioSession.resumptionContextKey] as? AVAudioSession.ResumptionContext else { return }
           sink(.resumption(shouldResume: context.recommendation == .shouldResume))
@@ -97,7 +99,13 @@ struct SystemAudioSession: AudioSessionPort {
   }
 
   func overrideSpeaker(_ on: Bool) throws {
-    try AVAudioSession.sharedInstance().overrideOutputAudioPort(on ? .speaker : .none)
+    #if os(tvOS)
+      // Apple TV has no speaker port: the refusal keeps the route and reaches the app as a failure.
+      if on { throw NSError(domain: NSOSStatusErrorDomain, code: AVAudioSession.ErrorCode.badParam.rawValue) }
+      try AVAudioSession.sharedInstance().overrideOutputAudioPort(.none)
+    #else
+      try AVAudioSession.sharedInstance().overrideOutputAudioPort(on ? .speaker : .none)
+    #endif
   }
 
   func outputVolume() -> Float { AVAudioSession.sharedInstance().outputVolume }
@@ -135,6 +143,17 @@ struct SystemRecordingPermission: MicrophonePermissionPort {
   }
 }
 
+#if os(tvOS)
+/// Apple TV observes no calls: every sink gets 1 empty set.
+final class SystemCallObserver: CallObserverPort {
+  func calls(_ sink: @escaping @Sendable (Set<String>) -> Void) -> @Sendable () -> Void {
+    sink([])
+    return {}
+  }
+
+  func refresh() {}
+}
+#else
 final class SystemCallObserver: NSObject, CallObserverPort, CXCallObserverDelegate, @unchecked Sendable {
   private let observer = CXCallObserver()
   private let lock = NSLock()
@@ -160,3 +179,4 @@ final class SystemCallObserver: NSObject, CallObserverPort, CXCallObserverDelega
     lock.withLock { sink }?(active)
   }
 }
+#endif

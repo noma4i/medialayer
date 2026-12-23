@@ -1,3 +1,4 @@
+#if os(iOS)
 @preconcurrency import AVFoundation
 import CoreMedia
 import Foundation
@@ -230,3 +231,4 @@ final class VoiceTake: VoicePCMSink, @unchecked Sendable {
 private extension Float {
   var clamped: Float { isNaN ? 0 : min(self, 1) }
 }
+#endif

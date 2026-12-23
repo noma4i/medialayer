@@ -52,6 +52,8 @@ SLICES = (
     ("device", "ios-arm64", "", "arm64-apple-ios"),
     ("simulator", "ios-arm64-simulator", "", "arm64-apple-ios-simulator"),
     ("macOS", "macos-arm64", "Versions/A/", "arm64-apple-macos"),
+    ("tvOS device", "tvos-arm64", "", "arm64-apple-tvos"),
+    ("tvOS simulator", "tvos-arm64-simulator", "", "arm64-apple-tvos-simulator"),
 )
 
 BUILD_IOS_STUB = """#!/bin/bash
@@ -60,7 +62,7 @@ xc=MediaLayer/MediaLayerFFI.xcframework
 rm -rf "$xc"
 mkdir -p "$xc" target/ios-build/swift
 printf bridge > target/ios-build/swift/medialayer.swift
-for spec in ios-arm64:arm64-apple-ios ios-arm64-simulator:arm64-apple-ios-simulator macos-arm64:arm64-apple-macos; do
+for spec in ios-arm64:arm64-apple-ios ios-arm64-simulator:arm64-apple-ios-simulator macos-arm64:arm64-apple-macos tvos-arm64:arm64-apple-tvos tvos-arm64-simulator:arm64-apple-tvos-simulator; do
   framework="$xc/${spec%%:*}/MediaLayerBridge.framework"
   content="$framework"
   mkdir -p "$framework"
@@ -76,7 +78,7 @@ for spec in ios-arm64:arm64-apple-ios ios-arm64-simulator:arm64-apple-ios-simula
   printf interface > "$content/Modules/MediaLayerBridge.swiftmodule/${spec##*:}.swiftinterface"
 done
 cat > "$xc/Info.plist" <<'PLIST'
-<?xml version="1.0"?><plist version="1.0"><dict><key>AvailableLibraries</key><array><dict><key>LibraryIdentifier</key><string>ios-arm64</string><key>SupportedArchitectures</key><array><string>arm64</string></array><key>SupportedPlatform</key><string>ios</string></dict><dict><key>LibraryIdentifier</key><string>ios-arm64-simulator</string><key>SupportedArchitectures</key><array><string>arm64</string></array><key>SupportedPlatform</key><string>ios</string><key>SupportedPlatformVariant</key><string>simulator</string></dict><dict><key>LibraryIdentifier</key><string>macos-arm64</string><key>SupportedArchitectures</key><array><string>arm64</string></array><key>SupportedPlatform</key><string>macos</string></dict></array></dict></plist>
+<?xml version="1.0"?><plist version="1.0"><dict><key>AvailableLibraries</key><array><dict><key>LibraryIdentifier</key><string>ios-arm64</string><key>SupportedArchitectures</key><array><string>arm64</string></array><key>SupportedPlatform</key><string>ios</string></dict><dict><key>LibraryIdentifier</key><string>ios-arm64-simulator</string><key>SupportedArchitectures</key><array><string>arm64</string></array><key>SupportedPlatform</key><string>ios</string><key>SupportedPlatformVariant</key><string>simulator</string></dict><dict><key>LibraryIdentifier</key><string>macos-arm64</string><key>SupportedArchitectures</key><array><string>arm64</string></array><key>SupportedPlatform</key><string>macos</string></dict><dict><key>LibraryIdentifier</key><string>tvos-arm64</string><key>SupportedArchitectures</key><array><string>arm64</string></array><key>SupportedPlatform</key><string>tvos</string></dict><dict><key>LibraryIdentifier</key><string>tvos-arm64-simulator</string><key>SupportedArchitectures</key><array><string>arm64</string></array><key>SupportedPlatform</key><string>tvos</string><key>SupportedPlatformVariant</key><string>simulator</string></dict></array></dict></plist>
 PLIST
 """
 
@@ -91,6 +93,10 @@ def check_missing_slice_files(root, command, env):
             hidden.rename(path)
             if refused.returncode == 0 or f"missing the {label} {kind}" not in refused.stderr:
                 raise AssertionError(f"release accepted a missing {label} {kind}: {refused.stderr}")
+    for label, identifier in (("tvOS device", "tvos-arm64"), ("tvOS simulator", "tvos-arm64-simulator")):
+        refused = subprocess.run(command, cwd="/", env=dict(env, TEST_OMIT_SLICE=identifier), capture_output=True, text=True)
+        if refused.returncode == 0 or f"missing the {label} slice" not in refused.stderr:
+            raise AssertionError(f"release accepted an archive without the {label} slice: {refused.stderr}")
     print("ok release requires a library and a Swift interface in every slice")
 
 def check_source_binding_untracked(root, command, env):
@@ -230,7 +236,7 @@ a=sys.argv[1:]
 with open(os.environ["TEST_EVENTS"],"a") as f: f.write("unzip " + " ".join(a) + "\\n")
 if "-Z1" in a:
  if a[-1].endswith("classes.jar"): print("com/noma4i/medialayer/Media.class")
- else: print("\\n".join("MediaLayerFFI.xcframework/"+n for n in ("Info.plist","ios-arm64/MediaLayerBridge.framework/MediaLayerBridge","ios-arm64-simulator/MediaLayerBridge.framework/MediaLayerBridge","macos-arm64/MediaLayerBridge.framework/Versions/A/MediaLayerBridge")))
+ else: print("\\n".join("MediaLayerFFI.xcframework/"+n for n in ("Info.plist","ios-arm64/MediaLayerBridge.framework/MediaLayerBridge","ios-arm64-simulator/MediaLayerBridge.framework/MediaLayerBridge","macos-arm64/MediaLayerBridge.framework/Versions/A/MediaLayerBridge","tvos-arm64/MediaLayerBridge.framework/MediaLayerBridge","tvos-arm64-simulator/MediaLayerBridge.framework/MediaLayerBridge") if not (os.environ.get("TEST_OMIT_SLICE") and n.startswith(os.environ["TEST_OMIT_SLICE"]+"/"))))
 elif "-d" in a:
  d=pathlib.Path(a[a.index("-d")+1])
  shutil.copytree(pathlib.Path(os.environ["TEST_ROOT"])/"MediaLayer/MediaLayerFFI.xcframework", d/"MediaLayerFFI.xcframework", symlinks=True)

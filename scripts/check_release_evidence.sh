@@ -119,12 +119,12 @@ with tempfile.TemporaryDirectory() as temporary:
     print("ok ios-device evidence follows its inputs and empty selectors fail closed")
 
     cheap = {"zoo", "docs", "invariants", "build-modes", "release-evidence"}
-    swift_steps = {"ios-slices", "swift-test", "api-schema-swift", "doc-fences-swift", "gen-consumer-swift"}
+    swift_steps = {"ios-slices", "swift-test", "swift-test-tvos", "api-schema-swift", "doc-fences-swift", "gen-consumer-swift"}
     kotlin_steps = {"kotlin-bindings", "gradle-test", "api-schema-kotlin", "doc-fences-kotlin"}
     apple_steps = swift_steps | {"ios-device"}
     workspace_steps = apple_steps | {"cargo-test"}
     cases = {
-        "scripts/check_swift_test.sh": ({"swift-test", "gen-consumer-swift"}, set()),
+        "scripts/check_swift_test.sh": ({"swift-test", "swift-test-tvos", "gen-consumer-swift"}, set()),
         "scripts/check_gen_consumers.sh": ({"gen-consumer-swift"}, {"gradle-test"}),
         "scripts/build_ios.sh": (apple_steps, set()),
         "scripts/swift_bridge.sh": (apple_steps, set()),

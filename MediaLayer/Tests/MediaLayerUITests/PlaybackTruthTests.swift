@@ -127,9 +127,14 @@ private func takeSound(_ source: PauseSource, _ app: AppLayer) async throws -> A
   case .call:
     return try await app.media.callAudio(.unmanaged)
   case .recording:
+    #if os(iOS)
     let recorder = MediaVoiceRecorder(capture: WritingCapture(), maxDurationMs: 60_000)
     try await recorder.start(to: temporaryFile("m4a"))
     return recorder
+    #else
+    Issue.record("this platform records nothing")
+    return nil
+    #endif
   case .outputLoss:
     app.session.send(.routeChanged(.oldDeviceUnavailable, hadPrivateOutput: true))
     return nil
@@ -214,6 +219,21 @@ private final class ProbeSlots: PlayerSlotFactory, @unchecked Sendable {
   }
 }
 
+private var pauseByTheLibraryCases: [(PauseSource, Bool, PauseReason?)] {
+  var cases: [(PauseSource, Bool, PauseReason?)] = [
+    (.interruption, true, .interrupted),
+    (.call, false, .inCall),
+    (.outputLoss, false, .outputLost),
+    (.suspension, true, .suspended),
+    // A reset pauses for one step: the library plays the wanted player again itself (INV-AUDIO-121).
+    (.reset, true, nil),
+  ]
+  #if os(iOS)
+  cases.append((.recording, true, .capture))
+  #endif
+  return cases
+}
+
 private let playbackCategory = AVAudioSession.Category.playback.rawValue
 
 private var deadMediaServer: NSError { refusedApply(AVAudioSession.ErrorCode.mediaServicesFailed.rawValue) }
@@ -275,15 +295,7 @@ extension GlobalMedia {
     }
 
     // P2
-    @Test(arguments: [
-      (PauseSource.interruption, true, PauseReason?.some(.interrupted)),
-      (.call, false, .inCall),
-      (.recording, true, .capture),
-      (.outputLoss, false, .outputLost),
-      (.suspension, true, .suspended),
-      // A reset pauses for one step: the library plays the wanted player again itself (INV-AUDIO-121).
-      (.reset, true, nil),
-    ])
+    @Test(arguments: pauseByTheLibraryCases)
     func inv_api_50_every_pause_by_the_library_shows_paused_with_its_reason(source: PauseSource, keepsWish: Bool, reason: PauseReason?) async throws {
       let slots = source == .reset ? ProbeSlots() : nil
       let screen = try await Screen.open(slots: slots, mounts: false)

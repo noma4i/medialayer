@@ -37,7 +37,7 @@ import PackageDescription
 
 let package = Package(
   name: "MediaLayer",
-  platforms: [.iOS(.v17), .macOS(.v14)],
+  platforms: [.iOS(.v17), .tvOS(.v17), .macOS(.v14)],
   products: [
     .library(name: "MediaLayer", targets: ["MediaLayer"]),
     .library(name: "MediaLayerUI", targets: ["MediaLayerUI"]),

@@ -30,6 +30,7 @@ steps=(
   "cargo|cargo-test|900|$build_inputs gen/ $runner_inputs|$slot cargo-step cargo test --workspace"
   "swift|ios-slices|600|$swift_inputs|$slot bash-step bash scripts/build_ios.sh --check"
   "swift|swift-test|900|$swift_inputs scripts/check_swift_test.sh|$slot bash-step bash scripts/check_swift_test.sh \"\" -derivedDataPath $root/target/api-derived-data.noindex"
+  "swift|swift-test-tvos|900|$swift_inputs scripts/check_swift_test.sh|$slot bash-step bash scripts/check_swift_test.sh --tvos -derivedDataPath $root/target/tvos-derived-data.noindex"
   "swift|api-schema-swift|120|$swift_inputs scripts/api_schema.sh scripts/swift_products.py|bash scripts/api_schema.sh swift"
   "swift|doc-fences-swift|300|$doc_inputs $swift_inputs scripts/swift_products.py|$slot bash-step python3 scripts/doc_fences.py swift"
   "swift|gen-consumer-swift|600|$swift_inputs scripts/check_gen_consumers.sh scripts/check_swift_test.sh|$slot bash-step bash scripts/check_gen_consumers.sh swift"

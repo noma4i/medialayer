@@ -112,6 +112,12 @@ for pair in "$@"; do
     aarch64-apple-ios)
       sdk=iphoneos target=arm64-apple-ios17.0 interface=arm64-apple-ios
       supported=iPhoneOS minimum_key=MinimumOSVersion minimum=17.0 ;;
+    aarch64-apple-tvos-sim)
+      sdk=appletvsimulator target=arm64-apple-tvos17.0-simulator interface=arm64-apple-tvos-simulator
+      supported=AppleTVSimulator minimum_key=MinimumOSVersion minimum=17.0 ;;
+    aarch64-apple-tvos)
+      sdk=appletvos target=arm64-apple-tvos17.0 interface=arm64-apple-tvos
+      supported=AppleTVOS minimum_key=MinimumOSVersion minimum=17.0 ;;
     *) fail "unsupported cargo target $cargo_target" ;;
   esac
   [ -s "$library" ] || fail "missing $library"

@@ -334,6 +334,7 @@ struct AudioLinkTests {
     ticket.end()
   }
 
+  #if os(iOS)
   @Test
   func inv_audio_42_a_recording_without_an_open_layer_is_refused_and_records_nothing() async throws {
     let capture = WritingCapture()
@@ -367,6 +368,19 @@ struct AudioLinkTests {
       await eventually("free after round \(round)") { rig.availability.last == .available }
     }
   }
+  #endif
+
+  #if os(tvOS)
+  @Test
+  func inv_api_76_a_tvos_call_observer_reports_no_calls_and_the_speaker_request_fails() {
+    let sets = CallSets()
+    let cancel = SystemCallObserver().calls { sets.add($0) }
+
+    #expect(sets.values == [[]])
+    #expect(throws: NSError.self) { try SystemAudioSession(focus: .mix).overrideSpeaker(true) }
+    cancel()
+  }
+  #endif
 
 }
 }
@@ -390,6 +404,14 @@ final class StatesSeen: @unchecked Sendable {
 
 }
 
+#if os(tvOS)
+private final class CallSets: @unchecked Sendable {
+  private let lock = NSLock()
+  private var seen: [Set<String>] = []
+  func add(_ calls: Set<String>) { lock.withLock { seen.append(calls) } }
+  var values: [Set<String>] { lock.withLock { seen } }
+}
+#else
 final class WritingCapture: VoiceCapture, @unchecked Sendable {
   private let lock = NSLock()
   private var started = 0
@@ -403,3 +425,4 @@ final class WritingCapture: VoiceCapture, @unchecked Sendable {
   func peak() -> Float { 0.5 }
   func stop() throws {}
 }
+#endif

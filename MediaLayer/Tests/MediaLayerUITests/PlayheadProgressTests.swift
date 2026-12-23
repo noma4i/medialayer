@@ -3,11 +3,14 @@ import Testing
 @testable import MediaLayerCapture
 @testable import MediaLayerUI
 
+#if os(iOS)
 private func voice(_ phase: VoicePhase, recordedMs: UInt64, take: UInt64) -> VoiceState {
   VoiceState(take: take, phase: phase, outcome: nil, recordedMs: recordedMs)
 }
+#endif
 
 struct PlayheadProgressTests {
+  #if os(iOS)
   @Test
   func inv_playhead_15_aRecordingStateBecomesAPlayingReportAgainstTheProfileLimit() {
     let report = takeReport(recordedMs: 300, recording: true, take: 7, limitMs: 60_000, nowMs: 1_000, previousTake: 7)
@@ -43,6 +46,7 @@ struct PlayheadProgressTests {
     #expect(!idle.playing && !idle.jump)
     #expect(playheadNext(shown: playheadNext(shown: nil, report: fresh), report: idle).perMs == 0)
   }
+  #endif
 
   @MainActor
   @Test

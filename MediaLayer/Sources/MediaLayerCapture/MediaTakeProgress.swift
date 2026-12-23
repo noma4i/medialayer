@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import MediaLayer
 import MediaLayerUI
@@ -73,3 +74,4 @@ public struct MediaTakeProgress<Content: View>: View {
     return take
   }
 }
+#endif

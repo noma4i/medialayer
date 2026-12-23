@@ -163,6 +163,7 @@ extension GlobalMedia {
       #expect(after.values.isEmpty)
     }
 
+    #if os(iOS)
     // M2
     @Test
     func inv_audio_60_a_microphone_held_by_another_app_shows_other_app() async throws {
@@ -274,6 +275,7 @@ extension GlobalMedia {
       await next.close()
       call.end()
     }
+    #endif
 
     // F2
     @Test
