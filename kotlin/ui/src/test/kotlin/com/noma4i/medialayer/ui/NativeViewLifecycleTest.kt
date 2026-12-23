@@ -18,6 +18,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.core.view.descendants
 import androidx.lifecycle.Lifecycle
+import androidx.media3.common.Player
 import androidx.media3.test.utils.FakeMediaSource
 import androidx.media3.test.utils.FakeClock
 import androidx.test.core.app.ApplicationProvider
@@ -41,6 +42,13 @@ private fun keyedProvider(opened: kotlinx.coroutines.Deferred<com.noma4i.mediala
 
 private data class LifecycleSource(override val url: String, override val kind: Kind) : MediaSource {
   override val headers: Map<String, String> get() = emptyMap()
+}
+
+@androidx.compose.runtime.Composable
+private fun RemainingSeconds(url: String, duration: Double, values: MutableList<Int>) {
+  val seconds by rememberVideoRemainingSeconds(LifecycleSource(url, Kind.VIDEO), duration)
+  val value = seconds
+  androidx.compose.runtime.SideEffect { values.add(value) }
 }
 
 @RunWith(MediaLayerTestRunner::class)
@@ -210,6 +218,119 @@ class NativeViewLifecycleTest {
     assertEquals(samples, PlayerProgress.sampleCount)
     slot.seek(200uL)
     rule.waitUntil(COMPOSE_WAIT_MS) { looper.idle(); reports > paused }
+  }
+
+  @Test
+  fun inv_playhead_17_remainingSeconds() {
+    val clock = FakeClock(0)
+    factory.clock = clock
+    val slot = factory.createSlot(0u)
+    val other = factory.createSlot(1u)
+    var url by mutableStateOf("first")
+    var duration by mutableStateOf(100.0)
+    var shown by mutableStateOf(true)
+    val first = mutableListOf<Int>()
+    val second = mutableListOf<Int>()
+    val invalid = mutableListOf<Int>()
+    var fraction = -1.0
+    rule.setContent {
+      listOf(38.9, -1.0, Double.NaN, Double.POSITIVE_INFINITY, 1e12).forEach {
+        val seconds by rememberVideoRemainingSeconds(LifecycleSource("first", Kind.VIDEO), it)
+        androidx.compose.runtime.SideEffect { if (invalid.size < 5) invalid.add(seconds) }
+      }
+      keyedProvider(CompletableDeferred(layer), loader, factory.players) {
+        MediaVideo(LifecycleSource("first", Kind.VIDEO), modifier = Modifier.size(80.dp), onProgress = { fraction = it })
+        if (shown) {
+          RemainingSeconds(url, duration, first)
+          RemainingSeconds(url, duration, second)
+        }
+      }
+    }
+    fun play(until: () -> Boolean) = rule.waitUntil(COMPOSE_WAIT_MS) { clock.advanceTime(50); looper.idleFor(java.time.Duration.ofMillis(100)); until() }
+    fun shows(value: Int) = play { first.lastOrNull() == value && second.lastOrNull() == value }
+    fun seek(on: ExoPlayerSlot, positionMs: ULong) { on.seek(positionMs); looper.idle() }
+
+    shows(100)
+    assertEquals(listOf(38, 0, 0, 0, Int.MAX_VALUE), invalid)
+
+    slot.load("first", PlaybackRoute("https://o.test/a.mp4", emptyMap(), null, false, false))
+    slot.play()
+    play { slot.sample().durationMs == 10_000uL && fraction > 0.0 }
+    slot.pause()
+    seek(slot, 2450uL)
+    shows(75)
+    assertEquals(1, PlayerProgress.producerCount)
+
+    val published = first.toList()
+    seek(slot, 2410uL)
+    play { fraction == 0.241 }
+    assertEquals("the same second was published again", published, first)
+    seek(slot, 7500uL)
+    shows(25)
+    seek(slot, 2500uL)
+    shows(75)
+    repeat(20) { clock.advanceTime(50); looper.idleFor(java.time.Duration.ofMillis(100)) }
+    rule.waitForIdle()
+    assertEquals("a paused video kept counting", 75, first.last())
+
+    slot.setRate(2f)
+    slot.play()
+    play { first.last() < 70 && slot.player!!.playbackParameters.speed == 2f }
+    slot.pause()
+    looper.idle()
+    rule.waitForIdle()
+    assertEquals("the video did not pause", false, slot.player!!.playWhenReady)
+    val pausedAt = fraction
+    val left = (100.0 * (1.0 - pausedAt)).toInt()
+    println("playhead-pause first=${first.last()} second=${second.last()} fraction=$pausedAt positionMs=${slot.player!!.currentPosition}")
+    assertEquals(left, first.last())
+    assertEquals(left, second.last())
+    assertTrue("no report after the seek to 0.25: $pausedAt", pausedAt > 0.25)
+    val samples = PlayerProgress.sampleCount
+    repeat(20) { clock.advanceTime(50); looper.idleFor(java.time.Duration.ofMillis(100)) }
+    rule.waitForIdle()
+    assertEquals(samples, PlayerProgress.sampleCount)
+    assertEquals(pausedAt, fraction, 0.0)
+    assertEquals(left, first.last())
+    assertEquals(left, second.last())
+
+    slot.play()
+    play { slot.player!!.playbackState == Player.STATE_ENDED }
+    shows(0)
+    slot.pause()
+    seek(slot, 0uL)
+    shows(100)
+
+    seek(slot, 2500uL)
+    shows(75)
+    rule.runOnIdle { duration = 40.0 }
+    shows(30)
+
+    rule.runOnIdle { url = "second" }
+    shows(40)
+    seek(slot, 5000uL)
+    play { fraction == 0.5 }
+    assertEquals("the old source still drives the label", 40, first.last())
+    other.load("second", PlaybackRoute("https://o.test/b.mp4", emptyMap(), null, false, false))
+    other.play()
+    play { other.sample().durationMs == 10_000uL }
+    other.pause()
+    seek(other, 7500uL)
+    shows(10)
+    assertEquals(2, PlayerProgress.producerCount)
+    other.unload()
+    shows(40)
+    assertEquals(1, PlayerProgress.producerCount)
+
+    rule.runOnIdle { url = "first" }
+    shows(20)
+    rule.runOnIdle { shown = false }
+    rule.waitForIdle()
+    val disposed = first.toList()
+    seek(slot, 7500uL)
+    play { fraction == 0.75 }
+    assertEquals(disposed, first)
+    assertEquals("the countdown kept its own producer", 1, PlayerProgress.producerCount)
   }
 
   @Test

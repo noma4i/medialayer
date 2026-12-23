@@ -7,6 +7,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -19,7 +20,9 @@ import com.noma4i.medialayer.PlayheadReport
 import com.noma4i.medialayer.VoicePhase
 import com.noma4i.medialayer.playheadNext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.withContext
 
@@ -80,6 +83,34 @@ fun rememberPlayheadProgress(source: MediaSource): State<Float> {
     onDispose { release() }
   }
   return frame
+}
+
+/**
+ * The whole seconds left of the video a source plays, out of [durationSeconds], truncated toward zero. It changes only when the second does, and mounts and plays nothing.
+ * The whole duration until the player reports a position; a negative or non-finite duration is 0.
+ */
+@Composable
+fun rememberVideoRemainingSeconds(source: MediaSource, durationSeconds: Double): State<Int> {
+  val duration = if (durationSeconds.isFinite() && durationSeconds > 0.0) durationSeconds else 0.0
+  if (currentEnvironmentOrNull() == null) return remember(source.url, duration) { mutableIntStateOf(duration.toInt()) }
+  val environment = LocalMediaEnvironment.current
+  val sourceKey = rememberSourceKey(source)
+  val players = environment.players
+  val seconds = remember(environment, players, sourceKey, duration) { mutableIntStateOf(duration.toInt()) }
+  LaunchedEffect(seconds) {
+    val published = sourceKey?.let { players?.player(it) } ?: return@LaunchedEffect
+    published.collectLatest { player ->
+      seconds.intValue = duration.toInt()
+      if (player == null) return@collectLatest
+      val release = PlayerProgress.subscribe(player) { seconds.intValue = (duration * (1.0 - it.coerceIn(0.0, 1.0))).toInt() }
+      try {
+        awaitCancellation()
+      } finally {
+        release()
+      }
+    }
+  }
+  return seconds
 }
 
 /** The progress of the running take of a camera against the limit of its profile, 0..1, drawn per display frame between the published states. */
