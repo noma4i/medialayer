@@ -119,6 +119,15 @@ private final class Screen {
 
 private func newURL() -> String { "https://o.test/\(UUID().uuidString).gif" }
 
+@MainActor
+private func visibilityProbe(in view: UIView) -> OnScreenView? {
+  if let probe = view as? OnScreenView { return probe }
+  for subview in view.subviews {
+    if let probe = visibilityProbe(in: subview) { return probe }
+  }
+  return nil
+}
+
 extension GlobalMedia {
   @MainActor
   @Suite(.timeLimit(.minutes(3)))
@@ -159,6 +168,42 @@ extension GlobalMedia {
       screen.scroll.contentOffset = CGPoint(x: 0, y: 1850)
       await until("video visible") { screen.places.visibleCalls(of: url) == [true] }
       await until("video attached") { screen.places.recorded.contains("attach \(url)") }
+      withExtendedLifetime(host) {}
+    }
+
+    @Test
+    func inv_image_89_first_visible_source_replacement_loads_latest() async throws {
+      let first = newURL(), latest = newURL()
+      let screen = Screen(gif: animatedGif(frames: 3, side: 64))
+      defer { screen.close() }
+      let host = screen.mount(first, y: 0)
+      screen.window.layoutIfNeeded()
+      host.view.layoutIfNeeded()
+      let probe = try #require(visibilityProbe(in: host.view))
+      let forward = probe.onChange
+      var replacements = 0
+      probe.onChange = { [weak host] visible in
+        forward(visible)
+        guard visible, replacements == 0 else { return }
+        replacements += 1
+        host?.rootView = GifCell(url: latest, context: screen.context)
+      }
+      #expect(screen.places.visibleCalls(of: first).isEmpty, "visibility was delivered before the probe was wrapped")
+
+      await until("the latest source is fetched and ready") {
+        screen.places.fetchedURLs.contains(latest) && screen.places.recorded.contains("state ready")
+      }
+
+      let calls = screen.places.recorded
+      let firstVisibility = screen.places.visibleCalls(of: first)
+      #expect(replacements == 1)
+      // The first place may never open; an opened one is released.
+      #expect(firstVisibility.isEmpty || firstVisibility == [true, false])
+      #expect(calls.contains("release \(first)") == !firstVisibility.isEmpty)
+      #expect(screen.places.visibleCalls(of: latest) == [true])
+      // Only the latest source is fetched, so the ready state is its own.
+      #expect(screen.places.fetchedURLs == [latest])
+      #expect(calls.contains("state ready"))
       withExtendedLifetime(host) {}
     }
 
