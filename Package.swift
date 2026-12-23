@@ -17,8 +17,8 @@ let package = Package(
   targets: [
     .binaryTarget(
       name: "MediaLayerBridge",
-      url: "https://github.com/noma4i/medialayer/releases/download/3.80.1/MediaLayerFFI.xcframework.zip",
-      checksum: "b65bdc0d54d151676009a56482ba06ad144b0a2c1938186e22d215fe43602440"
+      url: "https://github.com/noma4i/medialayer/releases/download/3.80.2/MediaLayerFFI.xcframework.zip",
+      checksum: "b7fa2a340c2a6323321610264f27a3e688beeb475928fa6b0960e5268faad9dc"
     ),
     .target(
       name: "MediaLayer",
