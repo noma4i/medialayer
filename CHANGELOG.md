@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.80.1 - 2026-12-23
 
 ### Fixed
 
@@ -100,10 +100,3 @@
 ### Added
 
 - Each busy download holder reports its waiting requests and whether it is on screen.
-
-## 3.73.0 - 2026-12-21
-
-### Added
-
-- A busy download failure names the downloads that hold the download lane.
-- Video preparation failures on iOS name the platform error.
