@@ -4,7 +4,7 @@ import PackageDescription
 
 let package = Package(
   name: "MediaLayer",
-  platforms: [.iOS(.v17), .macOS(.v14)],
+  platforms: [.iOS(.v17), .tvOS(.v17), .macOS(.v14)],
   products: [
     .library(name: "MediaLayer", targets: ["MediaLayer"]),
     .library(name: "MediaLayerUI", targets: ["MediaLayerUI"]),
@@ -17,8 +17,8 @@ let package = Package(
   targets: [
     .binaryTarget(
       name: "MediaLayerBridge",
-      url: "https://github.com/noma4i/medialayer/releases/download/3.79.0/MediaLayerFFI.xcframework.zip",
-      checksum: "7a869a74ba0953d7c4d42bdd0d6a2de3921dc08920f1dec220d09006b09ff3ab"
+      url: "https://github.com/noma4i/medialayer/releases/download/3.80.0/MediaLayerFFI.xcframework.zip",
+      checksum: "b862831b304f456ec3ef32388dd886bb21013065c63dcd726846828492ca2e3f"
     ),
     .target(
       name: "MediaLayer",
