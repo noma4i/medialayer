@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.81.0 - 2026-12-23
 
 ### Added
 
@@ -91,18 +91,3 @@
 - HLS films with many audio tracks start without loading each track on Android.
 - A cancelled playback download keeps up to one block and can resume it.
 - A visible `whole` image asks once per retry after an HTTP failure.
-
-## 3.75.0 - 2026-12-21
-
-### Changed
-
-- iOS playback that is still wanted resumes by itself after a media services reset.
-- An iOS audio activation refused by a dead media server pauses playback without a failure.
-- Android decoder failures name the decoder, codec error and video output state first.
-
-### Fixed
-
-- A cached image whose file the system deleted downloads again without a failure.
-- A disposed iOS player cannot silence a new player.
-- Playback keeps its position after a media services reset on iOS.
-- An interruption before the first sound keeps the play wish.
