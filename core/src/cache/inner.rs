@@ -52,6 +52,8 @@ pub struct CacheShared {
     pub write_open_pause: Mutex<Option<(tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>)>>,
     #[cfg(test)]
     pub save_pause: Mutex<Option<(tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>)>>,
+    #[cfg(test)]
+    pub load_waiting: AtomicBool,
     pub dir: PathBuf,
     pub clock: Arc<dyn Clock>,
     pub free_space: Arc<dyn FreeSpace>,
@@ -125,6 +127,8 @@ impl CacheShared {
             write_open_pause: Mutex::new(None),
             #[cfg(test)]
             save_pause: Mutex::new(None),
+            #[cfg(test)]
+            load_waiting: AtomicBool::new(false),
             dir,
             clock: options.clock,
             free_space: options.free_space,

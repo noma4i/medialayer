@@ -3,6 +3,7 @@ use super::evict::{expire_playlists, trigger_eviction};
 use super::inner::{delete_files, CacheShared};
 use super::naming::{bin_path, file_name, name_of_bin_file, INDEX_FILE, PART_SUFFIX};
 use super::persist::{decode_line, HEADER};
+use super::retire::released;
 use super::save::mark_dirty;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -17,6 +18,12 @@ struct Listing {
 }
 
 pub async fn load(inner: Arc<CacheShared>) {
+    released(&inner).await;
+    // Retired before it read anything: the directory belongs to the next store, so this one only ends the waits.
+    if inner.persist_lock.lock().await.sealed {
+        inner.ready.send_replace(true);
+        return;
+    }
     if let Err(error) = tokio::fs::create_dir_all(&inner.dir).await {
         inner.report(super::entry::Kind::Image, inner.dir.to_string_lossy().into_owned(), error);
     }

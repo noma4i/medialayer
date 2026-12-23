@@ -1,10 +1,12 @@
 use super::layer::MemoryReleaser;
+use crate::cache::Cache;
 use crate::api::{follow_stats, AbortOnDrop, ControlPorts, Controls, MemoryRelease, Parts, PoolControl, Places, Routes, SignalPorts, Signals, Stage, Suspendable, Tones};
 use crate::pool::PoolStats;
 use std::sync::{Arc, Mutex, PoisonError};
 use tokio::runtime::Handle;
 
 pub struct Assembled {
+    pub cache: Cache,
     pub controls: Arc<Controls>,
     pub signals: Arc<Signals>,
     pub stage: Stage,
@@ -52,7 +54,7 @@ impl Assembled {
         let release: Arc<dyn MemoryRelease> = Arc::new(ForeignRelease(releaser));
         let ports = ControlPorts {
             tones: parts.tones.clone(),
-            cache: Arc::new(parts.cache),
+            cache: Arc::new(parts.cache.clone()),
             key_rule: parts.proxy.key_rule().clone(),
             pool: Arc::new(parts.stage.clone()),
             prefetch: Arc::new(parts.prefetcher.clone()),
@@ -79,6 +81,6 @@ impl Assembled {
             },
         ));
         let stats_feed = follow_stats(handle, Arc::downgrade(&controls), parts.change);
-        Assembled { controls, signals, stage: parts.stage, places: parts.places, routes: parts.routes, tones: parts.tones, failures, image_retry: parts.image_retry, #[cfg(test)] retry_due: Mutex::new(None), stats_feed: Mutex::new(Some(stats_feed)) }
+        Assembled { cache: parts.cache, controls, signals, stage: parts.stage, places: parts.places, routes: parts.routes, tones: parts.tones, failures, image_retry: parts.image_retry, #[cfg(test)] retry_due: Mutex::new(None), stats_feed: Mutex::new(Some(stats_feed)) }
     }
 }

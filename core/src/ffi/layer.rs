@@ -9,6 +9,7 @@ use super::owned::{MediaPlace, MediaPlayer, MediaWholeDeclaration, MediaWindow, 
 use crate::audio::{AudioFocus, AudioOwner};
 use super::ready::Ready;
 use crate::analysis::MediaTone;
+use crate::cache::RetireGuard;
 use crate::api::ImageRetryConfig;
 use crate::api::TonePreparation;
 use crate::api::{
@@ -133,10 +134,12 @@ impl Closing {
             return;
         }
         let retired = self.ready.close();
+        // Taken before the close returns, so a layer opened on the same directory right after waits for the index.
+        let retiring = retired.as_ref().map(|assembled| assembled.cache.begin_retire());
         self.queue.end(MediaError::Closed);
         self.failures.close();
         let closing = self.clone();
-        self.handle.spawn(async move { closing.clean(retired).await });
+        self.handle.spawn(async move { closing.clean(retired, retiring).await });
     }
 
     /// An overflow of native events cannot be dropped silently: observers get the error and the layer closes.
@@ -145,17 +148,24 @@ impl Closing {
         self.shutdown();
     }
 
-    async fn clean(&self, retired: Option<Arc<Assembled>>) {
+    async fn clean(&self, retired: Option<Arc<Assembled>>, retiring: Option<RetireGuard>) {
+        if let Some(assembled) = &retired {
+            assembled.cache.finish_retire().await;
+        }
+        drop(retiring);
         let assembling = self.assembling.lock().unwrap_or_else(PoisonError::into_inner).take();
         if let Some(mut assembling) = assembling {
             assembling.abort();
             let _ = assembling.join().await;
         }
+        let late = self.late.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(assembled) = &late {
+            assembled.cache.finish_retire().await;
+        }
         let executor = self.executor.lock().unwrap_or_else(PoisonError::into_inner).take();
         if let Some(mut executor) = executor {
             let _ = executor.join().await;
         }
-        let late = self.late.lock().unwrap_or_else(PoisonError::into_inner).take();
         for assembled in retired.into_iter().chain(late) {
             assembled.close().await;
         }

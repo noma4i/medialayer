@@ -13,6 +13,8 @@ pub struct SavedIndex {
     pub snapshot_bytes: u64,
     journal_bytes: u64,
     text: String,
+    /// Set by the retirement of the store: the index file is never changed after it.
+    pub sealed: bool,
 }
 
 struct PendingSave<'a> {
@@ -56,6 +58,14 @@ async fn persist_loop(inner: Arc<CacheShared>) {
 pub async fn write_index(inner: &Arc<CacheShared>) -> std::io::Result<()> {
     let _ = inner.ready.subscribe().wait_for(|ready| *ready).await;
     let mut saved = inner.persist_lock.lock().await;
+    write_locked(inner, &mut saved).await
+}
+
+pub async fn write_locked(inner: &Arc<CacheShared>, saved: &mut SavedIndex) -> std::io::Result<()> {
+    if saved.sealed {
+        inner.dirty.store(false, Ordering::SeqCst);
+        return Ok(());
+    }
     #[cfg(test)]
     {
         inner.persist_attempts.fetch_add(1, Ordering::Relaxed);
@@ -65,12 +75,12 @@ pub async fn write_index(inner: &Arc<CacheShared>) -> std::io::Result<()> {
     let mut pending = PendingSave { dirty: &inner.dirty, complete: false };
     let revision = inner.state().revision;
     let mut result = if saved.valid_len == 0 || saved.journal_bytes >= saved.snapshot_bytes {
-        write_snapshot(inner, &mut saved).await
+        write_snapshot(inner, saved).await
     } else {
-        append_changes(inner, &mut saved, revision).await
+        append_changes(inner, saved, revision).await
     };
     if matches!(&result, Err(error) if error.kind() == std::io::ErrorKind::NotFound) && saved.valid_len > 0 {
-        result = write_snapshot(inner, &mut saved).await;
+        result = write_snapshot(inner, saved).await;
     }
     if result.is_ok() {
         inner.state().changes.retain(|_, changed| *changed > revision);

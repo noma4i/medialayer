@@ -373,6 +373,32 @@ fn inv_ffi_17_closing_before_the_assembly_ends_cancels_it_and_still_releases_the
 }
 
 #[test]
+fn inv_cache_43_e_a_layer_opened_right_after_shutdown_serves_what_the_closed_one_stored() {
+    let dir = tempfile::tempdir().unwrap();
+    let factory: Arc<MockFactory> = Arc::default();
+    let slots: Arc<dyn PlayerSlotFactory> = factory.clone();
+    let origin = Arc::new(Origin::default());
+    let first = MediaLayer::open(config(dir.path(), origin.clone(), shared::<FakeSettings>(), Some(slots))).unwrap();
+    let video = "https://o.test/v1.mp4";
+    let file = "https://o.test/photo.jpg".to_string();
+    let caller = caller();
+    let _ring = ring(&first, 0, vec![Some(MediaItem::bare_video(video))]);
+    caller.block_on(eventually(|| factory.slot_holding(video).is_some()));
+    let stored = caller.block_on(first.fetch_file(file.clone(), Default::default())).unwrap();
+    let gate = factory.dispose_gate.hold();
+
+    first.shutdown();
+    let second = MediaLayer::open(config(dir.path(), origin.clone(), shared::<FakeSettings>(), None)).unwrap();
+    let served = caller.block_on(second.fetch_file(file.clone(), Default::default())).unwrap();
+
+    assert_eq!(served, stored);
+    assert_eq!(origin.seen.lock().unwrap().iter().filter(|request| request.url == file).count(), 1, "the second layer fetched what the first one had stored");
+    drop(gate);
+    caller.block_on(first.await_closed());
+    caller.block_on(second.await_closed());
+}
+
+#[test]
 fn inv_failures_07_closing_the_layer_ends_every_failure_subscription_once_and_a_late_one_at_once() {
     let dir = tempfile::tempdir().unwrap();
     let layer = MediaLayer::open(config(dir.path(), Arc::new(Offline), shared::<FakeSettings>(), None)).unwrap();

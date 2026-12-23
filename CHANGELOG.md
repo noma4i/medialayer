@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Keep files stored in the last second before a close in the cache.
+
 ## 3.80.0 - 2026-12-23
 
 ### Added
