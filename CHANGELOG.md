@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- Android distinguishes unreadable image headers from pixel decoding failures.
+- Android and iOS distinguish unreadable image headers from pixel decoding failures.
 
 ## 3.81.1 - 2026-12-24
 

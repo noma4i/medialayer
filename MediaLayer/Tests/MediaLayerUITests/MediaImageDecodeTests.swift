@@ -100,6 +100,28 @@ struct MediaImageDecodeTests {
   }
 
   @Test
+  func inv_image_72_pixel_refusal_has_header_facts() async throws {
+    let admissions = Admissions()
+    let data = try jpeg(40, 20, orientation: 1)
+    func detail(of bytes: Data) async -> String? {
+      do {
+        _ = try await MediaImageDecode.decode(maxSide: nil, circle: false, admit: admissions.admit, byteCount: { bytes.count }, thumbnail: { _, _ in nil }) {
+          CGImageSourceCreateWithData(bytes as CFData, nil)
+        }
+      } catch MediaError.Fetch(let text) {
+        return text
+      } catch {}
+      return nil
+    }
+
+    #expect(await detail(of: Data([1, 2, 3])) == "the source is not an image")
+    #expect(admissions.asked.isEmpty)
+    #expect(await detail(of: data) == "image pixels could not be decoded: type public.jpeg, width 40, height 20, bytes \(data.count), max pixel size 40, depth 8")
+    #expect(admissions.asked.count == 1)
+    #expect(admissions.released == 1)
+  }
+
+  @Test
   func inv_image_72_without_an_open_layer_the_public_decode_is_closed() async throws {
     Media.current = nil
     let data = try jpeg(40, 20, orientation: 1)

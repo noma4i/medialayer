@@ -37,7 +37,7 @@ struct LayerOutgoingRemote: OutgoingRemote {
   /// Whether the bytes decode at 32 pixels; the raster is admitted by the memory budget, a refusal is thrown.
   static func decodes(_ bytes: Data, admit: @escaping DecodeAdmit) async throws -> Bool {
     do {
-      _ = try await MediaImageDecode.cgImage(maxSide: 32, admit: admit) { CGImageSourceCreateWithData(bytes as CFData, nil) }
+      _ = try await MediaImageDecode.cgImage(maxSide: 32, admit: admit, byteCount: { bytes.count }) { CGImageSourceCreateWithData(bytes as CFData, nil) }
       return true
     } catch MediaError.Fetch(_) {
       return false

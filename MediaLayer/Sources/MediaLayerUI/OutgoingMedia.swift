@@ -71,7 +71,7 @@ final class OutgoingEntry {
     coverTask = Task { [weak self] in
       var image: CGImage?
       do {
-        image = try await MediaImageDecode.cgImage(maxSide: 1024, admit: admit) { CGImageSourceCreateWithURL(url as CFURL, nil) }
+        image = try await MediaImageDecode.cgImage(maxSide: 1024, admit: admit, byteCount: MediaImageDecode.fileBytes(url)) { CGImageSourceCreateWithURL(url as CFURL, nil) }
       } catch {
         guard !Task.isCancelled else { return }
         if case MediaError.Overloaded = error { Media.recordFailure(error) }

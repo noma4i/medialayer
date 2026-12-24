@@ -12,10 +12,9 @@ extension MediaCrop {
     do {
       let file = try Self.localFile(source)
       let decode = try admit ?? Self.openedAdmit()
-      let image = try await MediaImageDecode.decode(maxSide: maxSide, circle: false, admit: decode) { CGImageSourceCreateWithURL(file as CFURL, nil) }
-      guard let cgImage = image.cgImage else { throw MediaError.Fetch(detail: "the source is not an image") }
+      let cgImage = try await MediaImageDecode.cgImage(maxSide: maxSide, admit: decode, byteCount: MediaImageDecode.fileBytes(file)) { CGImageSourceCreateWithURL(file as CFURL, nil) }
       if announce { ready(photo: PixelSize(width: UInt32(clamping: cgImage.width), height: UInt32(clamping: cgImage.height))) }
-      return image
+      return UIImage(cgImage: cgImage)
     } catch is CancellationError {
       return nil
     } catch {

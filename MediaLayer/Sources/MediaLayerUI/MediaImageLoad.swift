@@ -52,6 +52,6 @@ public enum MediaImageLoad {
   }
 
   static func bitmap(of bytes: Data, side: Int, circle: Bool, admit: @escaping DecodeAdmit) async throws -> PlatformImage {
-    try await MediaImageDecode.decode(maxSide: side, circle: circle, admit: admit) { CGImageSourceCreateWithData(bytes as CFData, nil) }
+    try await MediaImageDecode.decode(maxSide: side, circle: circle, admit: admit, byteCount: { bytes.count }) { CGImageSourceCreateWithData(bytes as CFData, nil) }
   }
 }

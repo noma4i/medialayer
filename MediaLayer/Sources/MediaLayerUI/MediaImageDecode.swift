@@ -24,12 +24,12 @@ extension MediaLayer {
 public enum MediaImageDecode {
   public static func decode(file: URL, maxSide: Int? = nil) async throws -> PlatformImage {
     let admit = try openedAdmit()
-    return try await decode(maxSide: maxSide, circle: false, admit: admit) { CGImageSourceCreateWithURL(file as CFURL, nil) }
+    return try await decode(maxSide: maxSide, circle: false, admit: admit, byteCount: fileBytes(file)) { CGImageSourceCreateWithURL(file as CFURL, nil) }
   }
 
   public static func decode(data: Data, maxSide: Int? = nil) async throws -> PlatformImage {
     let admit = try openedAdmit()
-    return try await decode(maxSide: maxSide, circle: false, admit: admit) { CGImageSourceCreateWithData(data as CFData, nil) }
+    return try await decode(maxSide: maxSide, circle: false, admit: admit, byteCount: { data.count }) { CGImageSourceCreateWithData(data as CFData, nil) }
   }
 
   /// The size of an image in memory as `decode` would give it (the EXIF turn applied), read from the header without decoding the pixels. `nil` when the bytes are no image.
@@ -49,17 +49,39 @@ public enum MediaImageDecode {
     return layer.decodeAdmit
   }
 
-  static func decode(maxSide: Int?, circle: Bool, admit: @escaping DecodeAdmit, makeSource: @escaping @Sendable () -> CGImageSource?) async throws -> PlatformImage {
-    platformImage(try await cgImage(maxSide: maxSide, circle: circle, admit: admit, makeSource: makeSource))
+  typealias ByteCount = @Sendable () -> Int?
+  typealias Thumbnail = @Sendable (CGImageSource, CFDictionary) -> CGImage?
+
+  /// The length of a local file, read only when a refusal reports it.
+  static func fileBytes(_ file: URL) -> ByteCount {
+    { (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize }
+  }
+
+  static func decode(
+    maxSide: Int?,
+    circle: Bool,
+    admit: @escaping DecodeAdmit,
+    byteCount: @escaping ByteCount = { nil },
+    thumbnail: @escaping Thumbnail = { CGImageSourceCreateThumbnailAtIndex($0, 0, $1) },
+    makeSource: @escaping @Sendable () -> CGImageSource?
+  ) async throws -> PlatformImage {
+    platformImage(try await cgImage(maxSide: maxSide, circle: circle, admit: admit, byteCount: byteCount, thumbnail: thumbnail, makeSource: makeSource))
   }
 
   /// The upright image off the main thread, its raster admitted by `admit` before the decode and released after it.
-  static func cgImage(maxSide: Int?, circle: Bool = false, admit: @escaping DecodeAdmit, makeSource: @escaping @Sendable () -> CGImageSource?) async throws -> CGImage {
-    let work = Task.detached { try await run(makeSource(), maxSide: maxSide, circle: circle, admit: admit) }
+  static func cgImage(
+    maxSide: Int?,
+    circle: Bool = false,
+    admit: @escaping DecodeAdmit,
+    byteCount: @escaping ByteCount = { nil },
+    thumbnail: @escaping Thumbnail = { CGImageSourceCreateThumbnailAtIndex($0, 0, $1) },
+    makeSource: @escaping @Sendable () -> CGImageSource?
+  ) async throws -> CGImage {
+    let work = Task.detached { try await run(makeSource(), maxSide: maxSide, circle: circle, admit: admit, byteCount: byteCount, thumbnail: thumbnail) }
     return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
   }
 
-  private static func run(_ source: CGImageSource?, maxSide: Int?, circle: Bool, admit: DecodeAdmit) async throws -> CGImage {
+  private static func run(_ source: CGImageSource?, maxSide: Int?, circle: Bool, admit: DecodeAdmit, byteCount: ByteCount, thumbnail: Thumbnail) async throws -> CGImage {
     guard let source,
           let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
           let width = properties[kCGImagePropertyPixelWidth] as? Int,
@@ -72,13 +94,24 @@ public enum MediaImageDecode {
     let release = try await admit(plan.cost)
     defer { release() }
     try Task.checkCancellation()
+    let maxPixelSize = max(plan.decodeWidth, plan.decodeHeight)
     let options: [CFString: Any] = [
       kCGImageSourceCreateThumbnailFromImageAlways: true,
       kCGImageSourceCreateThumbnailWithTransform: true,
       kCGImageSourceShouldCacheImmediately: true,
-      kCGImageSourceThumbnailMaxPixelSize: max(plan.decodeWidth, plan.decodeHeight)
+      kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
     ]
-    guard let upright = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { throw MediaError.Fetch(detail: "the source is not an image") }
+    guard let upright = thumbnail(source, options as CFDictionary) else {
+      let facts = [
+        CGImageSourceGetType(source).map { "type \($0 as String)" },
+        "width \(width)",
+        "height \(height)",
+        byteCount().map { "bytes \($0)" },
+        "max pixel size \(maxPixelSize)",
+        (properties[kCGImagePropertyDepth] as? Int).map { "depth \($0)" }
+      ]
+      throw MediaError.Fetch(detail: "image pixels could not be decoded: " + facts.compactMap { $0 }.joined(separator: ", "))
+    }
     try Task.checkCancellation()
     return try circle ? roundSquare(upright, side: max(maxSide ?? 1, 1)) : upright
   }
