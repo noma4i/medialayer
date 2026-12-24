@@ -157,7 +157,7 @@ private fun ImageBody(source: MediaSource, preview: MediaSource?, item: MediaIte
   val rated = playsAtRate(rate, resting)
   val loadTurn by attempt
   val interim = remember(environment.imageLoader, source, pixels, dimensions, scale, resting, animation.repeats, rated, preview) {
-    if (preview == null && resting == null && animation.repeats == Repeats.Forever && !rated) environment.imageLoader.interim(source.url, source.headers, pixels, dimensions, scale) else null
+    if (preview == null && resting == null && animation.repeats == Repeats.Forever && !rated) environment.imageLoader.interim(source.url, source.headers, pixels, dimensions, scale, includeExact = true) else null
   }
   val request = remember(media, source, pixels, scale, placementPixels, resting, animation.repeats, dimensions, rated, loadTurn) {
     val request = imageRequest(context, source, pixels, scale, media, placementPixels, resting, animation.repeats, media.viewDecodeAdmit(), dimensions, rate, playback = true)

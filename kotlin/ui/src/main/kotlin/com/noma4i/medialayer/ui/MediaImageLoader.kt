@@ -47,13 +47,14 @@ internal class StillImages : coil3.intercept.Interceptor {
     }
   }
 
-  fun keys(url: String, headers: Map<String, String>, pixels: com.noma4i.medialayer.PixelSize?, dimensions: PixelSizeMemo.Args?, scale: coil3.size.Scale): List<MemoryCache.Key> = synchronized(entries) {
-    entries[Source(url, headers)].orEmpty().filterNot { it.pixels == pixels && it.dimensions == dimensions && it.scale == scale }.sortedByDescending { it.area }.map { it.key }
+  fun keys(url: String, headers: Map<String, String>, pixels: com.noma4i.medialayer.PixelSize?, dimensions: PixelSizeMemo.Args?, scale: coil3.size.Scale, includeExact: Boolean): List<MemoryCache.Key> = synchronized(entries) {
+    fun exact(entry: Entry) = entry.pixels == pixels && entry.dimensions == dimensions && entry.scale == scale
+    entries[Source(url, headers)].orEmpty().filter { includeExact || !exact(it) }.sortedWith(compareByDescending<Entry> { exact(it) }.thenByDescending { it.area }).map { it.key }
   }
 }
 
-internal fun ImageLoader.interim(url: String, headers: Map<String, String>, pixels: com.noma4i.medialayer.PixelSize?, dimensions: PixelSizeMemo.Args?, scale: coil3.size.Scale): androidx.compose.ui.graphics.ImageBitmap? =
-  components.interceptors.filterIsInstance<StillImages>().firstOrNull()?.keys(url, headers, pixels, dimensions, scale)?.firstNotNullOfOrNull {
+internal fun ImageLoader.interim(url: String, headers: Map<String, String>, pixels: com.noma4i.medialayer.PixelSize?, dimensions: PixelSizeMemo.Args?, scale: coil3.size.Scale, includeExact: Boolean = false): androidx.compose.ui.graphics.ImageBitmap? =
+  components.interceptors.filterIsInstance<StillImages>().firstOrNull()?.keys(url, headers, pixels, dimensions, scale, includeExact)?.firstNotNullOfOrNull {
     (memoryCache?.get(it)?.image as? coil3.BitmapImage)?.bitmap?.asImageBitmap()
   }
 

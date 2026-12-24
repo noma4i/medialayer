@@ -122,9 +122,9 @@ private class UrlKeyedClip(override val url: String, override var cover: String?
   override fun hashCode() = url.hashCode()
 }
 
-private fun solidPng(color: Int): ByteArray {
+internal fun solidPng(color: Int, size: Int = 16): ByteArray {
   val out = ByteArrayOutputStream()
-  Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }.compress(Bitmap.CompressFormat.PNG, 100, out)
+  Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }.compress(Bitmap.CompressFormat.PNG, 100, out)
   return out.toByteArray()
 }
 
