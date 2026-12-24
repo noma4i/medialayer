@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.81.1 - 2026-12-24
+
+### Fixed
+
+- Android displays cached images immediately when tiles return at the same size.
+
 ## 3.81.0 - 2026-12-23
 
 ### Added
@@ -68,26 +74,3 @@
 ### Removed
 
 - Swift `RustBuffer` UniFFI converters are internal, so apps cannot call them.
-
-## 3.76.0 - 2026-12-21
-
-### Added
-
-- An opening option lets the player switch HLS quality; it is off by default.
-- A visible image that failed on a network error loads again by itself.
-- Rust `Loader.load_shown` and `proxy::Attempt` let loads of one image share requests.
-
-### Changed
-
-- The Android library declares the ACCESS_NETWORK_STATE permission.
-- Rust `LoadError` has `reason` and `transient` fields.
-- Rust `Prefetcher.set_shown` replaces `unshow_whole`.
-- Rust `PlaceVisibility.set` is replaced by paired `enter` and `leave` calls.
-
-### Fixed
-
-- A permanently rejected prefetch load stays stopped after an automatic resume.
-- A visible image waits for a busy download lane while other downloads still progress.
-- HLS films with many audio tracks start without loading each track on Android.
-- A cancelled playback download keeps up to one block and can resume it.
-- A visible `whole` image asks once per retry after an HTTP failure.
