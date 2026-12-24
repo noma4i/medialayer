@@ -26,7 +26,7 @@ import kotlinx.coroutines.withContext
  * The decode runs off the main thread and takes its raster from the shared memory budget of the open layer, a refusal is a [MediaException].
  */
 object MediaImageDecode {
-  suspend fun decode(file: File, maxSide: Int? = null): Bitmap = decodeImage(ImageInput { file.inputStream() }, maxSide, openedAdmit())
+  suspend fun decode(file: File, maxSide: Int? = null): Bitmap = decodeImage(FileImage(file), maxSide, openedAdmit())
 
   suspend fun decode(uri: Uri, maxSide: Int? = null): Bitmap {
     val environment = ProcessMediaEnvironment.current ?: throw MediaException.Closed()
@@ -34,7 +34,7 @@ object MediaImageDecode {
     return decodeImage(ImageInput { context.contentResolver.openInputStream(uri) ?: throw MediaException.Fetch("$uri cannot be opened") }, maxSide, environment.media.decodeAdmit())
   }
 
-  suspend fun decode(bytes: ByteArray, maxSide: Int? = null): Bitmap = decodeImage(ImageInput { ByteArrayInputStream(bytes) }, maxSide, openedAdmit())
+  suspend fun decode(bytes: ByteArray, maxSide: Int? = null): Bitmap = decodeImage(BytesImage(bytes), maxSide, openedAdmit())
 
   /**
    * The size of an image in memory as [decode] would give it (the EXIF turn applied), read from the header without decoding the pixels.
@@ -53,6 +53,21 @@ object MediaImageDecode {
 
 internal fun interface ImageInput {
   fun open(): InputStream
+
+  /** The exact size of the source in bytes when it is known without reading it, asked for only after a refusal. */
+  fun byteCount(): Long? = null
+}
+
+internal class FileImage(private val file: File) : ImageInput {
+  override fun open(): InputStream = file.inputStream()
+
+  override fun byteCount(): Long? = file.length().takeIf { it > 0 }
+}
+
+internal class BytesImage(private val bytes: ByteArray) : ImageInput {
+  override fun open(): InputStream = ByteArrayInputStream(bytes)
+
+  override fun byteCount(): Long = bytes.size.toLong()
 }
 
 internal suspend fun decodeImage(input: ImageInput, maxSide: Int?, admit: DecodeAdmit?): Bitmap =
@@ -65,7 +80,7 @@ internal suspend fun decodeImage(input: ImageInput, maxSide: Int?, admit: Decode
     val hold = admit?.invoke(plan.cost.toLong())
     try {
       currentCoroutineContext().ensureActive()
-      val raster = decodeAt(input, bounds.outWidth, bounds.outHeight, plan.decodeWidth.toInt(), plan.decodeHeight.toInt())
+      val raster = decodeAt(input, bounds, plan.decodeWidth.toInt(), plan.decodeHeight.toInt())
       currentCoroutineContext().ensureActive()
       val matrix = turnMatrix(tag)
       if (matrix.isIdentity) raster else Bitmap.createBitmap(raster, 0, 0, raster.width, raster.height, matrix, true).also { if (it !== raster) raster.recycle() }
@@ -74,7 +89,9 @@ internal suspend fun decodeImage(input: ImageInput, maxSide: Int?, admit: Decode
     }
   }
 
-private fun decodeAt(input: ImageInput, sourceWidth: Int, sourceHeight: Int, width: Int, height: Int): Bitmap {
+private fun decodeAt(input: ImageInput, bounds: BitmapFactory.Options, width: Int, height: Int): Bitmap {
+  val sourceWidth = bounds.outWidth
+  val sourceHeight = bounds.outHeight
   var sample = 1
   while (sourceWidth / (sample * 2) >= width && sourceHeight / (sample * 2) >= height) sample *= 2
   val options = BitmapFactory.Options().apply {
@@ -86,7 +103,10 @@ private fun decodeAt(input: ImageInput, sourceWidth: Int, sourceHeight: Int, wid
       inTargetDensity = width
     }
   }
-  val decoded = input.open().use { BitmapFactory.decodeStream(it, null, options) } ?: throw MediaException.Fetch("the source is not an image")
+  val decoded = input.open().use { BitmapFactory.decodeStream(it, null, options) }
+    ?: throw MediaException.Fetch(
+      "image pixels could not be decoded: mime=${bounds.outMimeType ?: "unknown"} width=$sourceWidth height=$sourceHeight bytes=${input.byteCount() ?: "unknown"} sample=$sample",
+    )
   if (decoded.width == width && decoded.height == height) return decoded
   return Bitmap.createScaledBitmap(decoded, width, height, true).also { if (it !== decoded) decoded.recycle() }
 }

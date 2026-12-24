@@ -4,7 +4,6 @@ import com.noma4i.medialayer.MediaException
 import com.noma4i.medialayer.OutgoingUpload
 import com.noma4i.medialayer.RemoteResult
 import com.noma4i.medialayer.outgoingFetchSlots
-import java.io.ByteArrayInputStream
 import java.io.File
 import java.lang.ref.ReferenceQueue
 import java.lang.ref.WeakReference
@@ -36,7 +35,7 @@ internal object LayerOutgoingRemote : OutgoingRemote {
     val environment = ProcessMediaEnvironment.current ?: return RemoteResult.NotReady
     return try {
       val fetched = environment.media.fetchImage(url, emptyMap())
-      decodeImage(ImageInput { ByteArrayInputStream(fetched.bytes) }, VERIFY_SIDE, environment.media.viewDecodeAdmit()).recycle()
+      decodeImage(BytesImage(fetched.bytes), VERIFY_SIDE, environment.media.viewDecodeAdmit()).recycle()
       RemoteResult.Complete
     } catch (error: CancellationException) {
       throw error

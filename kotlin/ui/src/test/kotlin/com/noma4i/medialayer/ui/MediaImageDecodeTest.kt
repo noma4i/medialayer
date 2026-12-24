@@ -7,6 +7,7 @@ import com.noma4i.medialayer.testing.TestFetcher
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import javax.imageio.ImageIO
@@ -17,6 +18,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.annotation.GraphicsMode
 
 internal fun exifJpeg(width: Int, height: Int, orientation: Int): ByteArray {
   val out = ByteArrayOutputStream()
@@ -93,6 +95,29 @@ class MediaImageDecodeTest {
     assertThrows(MediaException.Fetch::class.java) { decode(widePng(), null, admissions.admit) }
 
     assertTrue(admissions.asked.isEmpty())
+  }
+
+  @Test
+  @GraphicsMode(GraphicsMode.Mode.NATIVE)
+  fun inv_image_72_pixelRefusalHasHeaderFacts() {
+    val bytes = pngBytes(80, 40)
+    val file = File.createTempFile("private-photo", ".png").apply { writeBytes(bytes); deleteOnExit() }
+    // The header and the EXIF reads get the whole picture, the pixel read gets nothing.
+    fun unreadablePixels(source: ImageInput) = object : ImageInput {
+      private var opened = 0
+      override fun open(): InputStream = if (++opened < 3) source.open() else ByteArray(0).inputStream()
+      override fun byteCount(): Long? = source.byteCount()
+    }
+    fun refusal(input: ImageInput, admit: DecodeAdmit?): String =
+      assertThrows(MediaException.Fetch::class.java) { runBlocking { decodeImage(input, 20, admit) } }.detail
+    val facts = "image pixels could not be decoded: mime=image/png width=80 height=40"
+    val admissions = DecodeLedger()
+
+    assertEquals("$facts bytes=${bytes.size} sample=4", refusal(unreadablePixels(FileImage(file)), admissions.admit))
+    assertEquals(1, admissions.closed.get())
+    assertEquals("$facts bytes=${bytes.size} sample=4", refusal(unreadablePixels(BytesImage(bytes)), null))
+    assertEquals("$facts bytes=unknown sample=4", refusal(unreadablePixels(ImageInput { bytes.inputStream() }), null))
+    assertEquals("the source is not an image", refusal(BytesImage(byteArrayOf(1, 2, 3)), null))
   }
 
   @Test

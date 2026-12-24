@@ -256,7 +256,7 @@ class MediaCrop(
   internal suspend fun load(source: MediaSource, maxSide: Int, admit: DecodeAdmit? = null, announce: Boolean = true): Bitmap? =
     try {
       val file = preparableFile(normalizeItem(source.toItem()).url)
-      val bitmap = if (admit == null) MediaImageDecode.decode(file, maxSide) else decodeImage(ImageInput { file.inputStream() }, maxSide, admit)
+      val bitmap = if (admit == null) MediaImageDecode.decode(file, maxSide) else decodeImage(FileImage(file), maxSide, admit)
       if (announce) ready(PixelSize(bitmap.width.toUInt(), bitmap.height.toUInt()))
       bitmap
     } catch (cancelled: CancellationException) {

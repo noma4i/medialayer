@@ -45,7 +45,7 @@ object MediaImageLoad {
   }
 
   internal suspend fun bitmapOf(bytes: ByteArray, side: Int, circle: Boolean, admit: DecodeAdmit?): Bitmap {
-    val decoded = decodeImage(ImageInput { java.io.ByteArrayInputStream(bytes) }, side, admit)
+    val decoded = decodeImage(BytesImage(bytes), side, admit)
     if (!circle) return decoded
     return withContext(Dispatchers.Default) { circleOf(decoded, side).also { decoded.recycle() } }
   }
