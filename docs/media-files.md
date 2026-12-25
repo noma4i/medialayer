@@ -178,6 +178,46 @@ val windowReady = MediaWindow(data = { feed.rows }, source = { it.video }, activ
 
 `MediaImage` reads the size of its view and the screen scale and asks the decoder for exactly that many pixels, so a grid never decodes full-size photos. `contentMode` (Swift) and `contentScale` (Kotlin) choose between filling and fitting the view. The decoder keys memory by the core cache identity, decoded size and content mode. Selected namespace headers separate images, covers and animated frames in memory. An image that is already there shows in the first frame, without a placeholder. `imageMemoryBytes` sets an explicit budget. By default Android uses `min(128 MiB, 25% memoryClass)` and Swift uses 128 MiB. `clear()` and `clear(image)` also empty this memory.
 
+### HEIC photos on Android
+
+Android calls its system decoder first. The software HEVC decoder is tried once per decode, and only when the system decoder gives no pixels. The system decoder reports the MIME type and the size of the photo first. Only when it gives no size, Android reads the size from the HEIF metadata of the file, within the limits below.
+
+The fallback serves `MediaImage` on screen, `MediaImageDecode`, `MediaLayer.encodeImage(bytes)`, `MediaImageEncode`, `MediaImageLoad`, `MediaCropper` and `MediaPreparer`, including the check and cover of outgoing photos. `MediaImage` gets an upright picture in the size of its view, and the fallback never enlarges it. iOS is unchanged and uses ImageIO.
+
+| Limit | Value |
+| --- | --- |
+| Input file | 16 MiB |
+| Width and height | 16384 pixels each |
+| One coded picture: a single item or one grid tile | 16777216 pixels |
+| Grid tiles | 1024 |
+| Items in the file | 2048 |
+| Samples | HEVC 4:2:0, 8 or 10 bit |
+| Major brand | `heic`, `heix`, `heim`, `heis`, `mif1` |
+| Primary item | `hvc1` or `grid` |
+| Orientation | quarter turns, with or without a mirror |
+
+A photo above 16777216 pixels decodes only when it is stored as a grid. During the decode the fallback takes 3 times the file size plus 4 bytes per source pixel, for at most 16777216 pixels, from the `memory` limit. This is in addition to the cost of the output raster. `MediaImageEncode` works without opening `MediaLayer` and checks each amount against `limitBytes`.
+
+The output is 8 bit sRGB with alpha 255. HDR photos become SDR.
+
+| Colour data | Supported |
+| --- | --- |
+| YUV matrix | BT.601, BT.709, BT.2020 non-constant luminance |
+| Range | limited, full. An unspecified range is limited |
+| nclx SDR transfer | sRGB, BT.709, BT.601, BT.2020 (10 and 12 bit) |
+| nclx SDR primaries | BT.709, Display P3, BT.2020 |
+| nclx HDR | HLG and PQ, with BT.2020 primaries only |
+| ICC | RGB matrix profile with XYZ connection space, display, input or colour space class, `curv` or `para` curves |
+
+The fallback refuses:
+
+- unspecified or other matrix, transfer or primaries values. With an ICC profile, the profile replaces the primaries and the transfer, and the matrix is still required
+- ICC profiles with `A2B` or `D2B` lookup tables, and an ICC profile together with HLG or PQ
+- files with image sequences (`moov`, `moof`), overlay items or an alpha auxiliary image
+- damaged or truncated files, and files above a limit in the first table
+
+A refused photo fails as before: `MediaImageDecode` throws `MediaException.Fetch`, and `MediaPreparer` ends the photo as failed. The fallback leaves no partial picture.
+
 ## `audio`
 
 | Option | Default | Meaning |

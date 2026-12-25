@@ -5,6 +5,7 @@
 ### Fixed
 
 - Android and iOS distinguish unreadable image headers from pixel decoding failures.
+- Android shows, crops and sends HEIC photos that the system decoder cannot read.
 
 ## 3.81.1 - 2026-12-24
 

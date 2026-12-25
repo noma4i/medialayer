@@ -19,4 +19,29 @@ The release script requires a clean `master` tree, the Android result directory,
 
 Android coordinates are `com.noma4i:medialayer:X.Y.Z`, `com.noma4i:medialayer-ui:X.Y.Z` and `com.noma4i:medialayer-testing:X.Y.Z`. The Maven branch contains `com/noma4i/medialayer/X.Y.Z/`, `com/noma4i/medialayer-ui/X.Y.Z/` and `com/noma4i/medialayer-testing/X.Y.Z/` at its root. Publication uses local Maven staging and does not need credentials.
 
+## Android package inventory
+
+`<abi>` is `arm64-v8a`, `armeabi-v7a`, `x86_64` and `x86`.
+
+| Package | Path | Content |
+| --- | --- | --- |
+| `medialayer-android.zip` | `src/main/kotlin/com/noma4i/medialayer/medialayer.kt` | Generated Kotlin bindings |
+| `medialayer-android.zip` | `src/main/jniLibs/<abi>/` | `libmedialayer.so`, `libavformat.so`, `libavcodec.so`, `libavutil.so`, `libmlheic.so` |
+| `medialayer-android.zip` | `ffmpeg/target/heic/ffmpeg-8.0.4.tar.xz` | Matching FFmpeg source |
+| `medialayer-android.zip` | `ffmpeg/scripts/build_heic.sh` | FFmpeg build recipe |
+| `medialayer-android.zip` | `ffmpeg/` | `COPYING.LGPLv2.1`, `COPYING.GPLv2`, `NOTICE.txt` |
+| `medialayer` AAR | `jni/<abi>/` | The same five libraries |
+| `medialayer` AAR | `assets/medialayer/ffmpeg/` | `NOTICE.txt`, `build_heic.sh`, `COPYING.LGPLv2.1`, `COPYING.GPLv2` |
+
+### Replace the FFmpeg libraries
+
+`ffmpeg/NOTICE.txt` in the archive is the recipe. Its repository copy is `kotlin/src/main/assets/medialayer/ffmpeg/NOTICE.txt`.
+
+1. On Linux, install Android NDK 30 and set `ANDROID_NDK_HOME`.
+2. Extract `medialayer-android.zip`. In the extracted `ffmpeg/` directory, run `bash scripts/build_heic.sh arm64-v8a armeabi-v7a x86_64 x86`.
+3. Take `libavformat.so`, `libavcodec.so` and `libavutil.so` from `ffmpeg/kotlin/src/main/jniLibs/<abi>/`.
+4. Repackage the application with these ABI-compatible replacements.
+
+The script needs `flock`. It builds in the cache `$XDG_CACHE_HOME/medialayer/heic` (`~/.cache/medialayer/heic` by default) and accepts only the FFmpeg source with its pinned SHA-256. The script copies the source archive of the extracted `ffmpeg/` directory to that cache, so it does not download it.
+
 At a release tag, the root `Package.swift` uses the release URL and checksum of the binary `MediaLayerBridge` module for SwiftPM. In a local checkout before the first binary release, it uses the local path `MediaLayer/MediaLayerFFI.xcframework`. The `medialayer.swift` attachment is for information only. The generated types moved to `MediaLayerBridge`, so consumers rebuild, and their imports stay the same. Keep `MediaLayer/Package.swift` and `scripts/build_ios.sh` for local development.
