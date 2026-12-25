@@ -246,6 +246,10 @@ for platform, modes, host_os, target_dir, custom_library in cases:
                 path = work / "bin" / tool
                 path.write_text(stub)
                 path.chmod(0o755)
+            for name in ["build_heic.sh", "build_heic_pixels.sh"]:
+                path = work / "scripts" / name
+                path.write_text(stub)
+                path.chmod(0o755)
             jni = work / "kotlin/src/main/jniLibs"
             if cleanup:
                 for abi in android["--abis"]:
@@ -338,6 +342,8 @@ for platform, modes, host_os, target_dir, custom_library in cases:
                     ndk = [call for call in builds if call[0] == "ndk"]
                     actual = [call[i + 1] for call in ndk for i, arg in enumerate(call) if arg == "-t"]
                     assert actual == targets, actual
+                    decoders = [[call[0], call[2:]] for call in calls if call[0].startswith("build_heic")]
+                    assert decoders == ([["build_heic.sh", targets], ["build_heic_pixels.sh", targets]] if targets else []), decoders
                     host = [call for call in builds if call[0] != "ndk"]
                     assert len(host) == (0 if mode == "--abis" else 1 if mode == "--release" else 2), host
                     assert len(generators) == (0 if mode == "--abis" else 1), generators

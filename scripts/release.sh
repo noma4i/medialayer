@@ -46,17 +46,34 @@ for artifact in medialayer medialayer-ui medialayer-testing; do
 done
 mkdir "$tmp/android-archive"
 (cd "$tmp/android-archive" && unzip -q "$android_archive")
-for entry in \
-  src/main/jniLibs/arm64-v8a/libmedialayer.so \
-  src/main/jniLibs/armeabi-v7a/libmedialayer.so \
-  src/main/jniLibs/x86_64/libmedialayer.so \
-  src/main/jniLibs/x86/libmedialayer.so \
-  src/main/kotlin/com/noma4i/medialayer/medialayer.kt; do
+ffmpeg_source=ffmpeg/target/heic/ffmpeg-8.0.4.tar.xz
+for entry in src/main/kotlin/com/noma4i/medialayer/medialayer.kt "$ffmpeg_source" \
+  ffmpeg/scripts/build_heic.sh ffmpeg/COPYING.LGPLv2.1 ffmpeg/COPYING.GPLv2 ffmpeg/NOTICE.txt; do
   [ -s "$tmp/android-archive/$entry" ] || fail "Android archive missing $entry"
 done
+for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+  for library in libmedialayer libavformat libavcodec libavutil libmlheic; do
+    [ -s "$tmp/android-archive/src/main/jniLibs/$abi/$library.so" ] || fail "Android archive missing src/main/jniLibs/$abi/$library.so"
+  done
+done
+ffmpeg_digest="$(sed -n 's/^digest=\([0-9a-f]\{64\}\)$/\1/p' scripts/build_heic.sh)"
+[ -n "$ffmpeg_digest" ] || fail 'FFmpeg source digest is missing in scripts/build_heic.sh'
+(cd "$tmp/android-archive" && printf '%s  %s\n' "$ffmpeg_digest" "$ffmpeg_source" | shasum -a 256 -c -s) || fail "FFmpeg source digest does not match: $ffmpeg_source"
+ffmpeg_notice=kotlin/src/main/assets/medialayer/ffmpeg/NOTICE.txt
+cmp -s "$ffmpeg_notice" "$tmp/android-archive/ffmpeg/NOTICE.txt" || fail 'Android archive has a different FFmpeg NOTICE.txt'
 mkdir "$tmp/android-aar"
 (cd "$tmp/android-aar" && unzip -q "$android_dir/maven/com/noma4i/medialayer/$version/medialayer-$version.aar")
-for abi in arm64-v8a armeabi-v7a x86_64 x86; do [ -s "$tmp/android-aar/jni/$abi/libmedialayer.so" ] || fail "medialayer AAR missing ABI $abi"; done
+for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+  for library in libmedialayer libavformat libavcodec libavutil libmlheic; do
+    [ -s "$tmp/android-aar/jni/$abi/$library.so" ] || fail "medialayer AAR missing $library.so for $abi"
+  done
+done
+cmp -s "$ffmpeg_notice" "$tmp/android-aar/assets/medialayer/ffmpeg/NOTICE.txt" || fail 'medialayer AAR missing FFmpeg NOTICE.txt'
+cmp -s scripts/build_heic.sh "$tmp/android-archive/ffmpeg/scripts/build_heic.sh" || fail 'Android archive has a different FFmpeg build_heic.sh'
+cmp -s scripts/build_heic.sh "$tmp/android-aar/assets/medialayer/ffmpeg/build_heic.sh" || fail 'medialayer AAR missing FFmpeg build_heic.sh'
+for text in COPYING.LGPLv2.1 COPYING.GPLv2; do
+  cmp -s "$tmp/android-archive/ffmpeg/$text" "$tmp/android-aar/assets/medialayer/ffmpeg/$text" || fail "medialayer AAR missing FFmpeg $text"
+done
 [ -s "$tmp/android-aar/classes.jar" ] || fail 'medialayer AAR missing classes.jar'
 unzip -Z1 "$tmp/android-aar/classes.jar" > "$tmp/android-classes.list"
 grep -Eq '^com/noma4i/medialayer/[^/]+\.class$' "$tmp/android-classes.list" || fail 'medialayer AAR missing Kotlin classes'

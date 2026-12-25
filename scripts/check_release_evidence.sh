@@ -131,6 +131,8 @@ with tempfile.TemporaryDirectory() as temporary:
         "scripts/swift_cancellation.py": (apple_steps, set()),
         "scripts/swift_async.swift": (apple_steps, set()),
         "scripts/build_kotlin.sh": (set(), kotlin_steps),
+        "scripts/build_heic.sh": (set(), kotlin_steps),
+        "scripts/build_heic_pixels.sh": (set(), kotlin_steps),
         "scripts/release_android.sh": (set(), {"kotlin-bindings"}),
         "scripts/build_common.sh": (workspace_steps, kotlin_steps),
         "scripts/check_medialayer.sh": (workspace_steps, kotlin_steps),
@@ -187,6 +189,11 @@ with tempfile.TemporaryDirectory() as temporary:
     (root / "CHANGELOG.md").write_text("## 3.26.1 - 2026-01-01\n")
     (root / "target/ios-build/swift/medialayer.swift").write_text("swift binding")
     (root / "kotlin/src/main/kotlin/com/noma4i/medialayer/medialayer.kt").write_text("kotlin binding")
+    notice = "kotlin/src/main/assets/medialayer/ffmpeg/NOTICE.txt"
+    (root / notice).parent.mkdir(parents=True)
+    shutil.copy(source / notice, root / notice)
+    tarball = b"ffmpeg source"
+    (root / "scripts/build_heic.sh").write_text(f"digest={hashlib.sha256(tarball).hexdigest()}\n")
     env = dict(os.environ, GIT_AUTHOR_NAME="test", GIT_AUTHOR_EMAIL="test@example.invalid", GIT_COMMITTER_NAME="test", GIT_COMMITTER_EMAIL="test@example.invalid")
     def run(*args, success=True):
         result = subprocess.run(list(map(str, args)), cwd=root, env=env, capture_output=True, text=True)
@@ -204,21 +211,32 @@ with tempfile.TemporaryDirectory() as temporary:
     old_tree = evidence("tree")
     android.mkdir()
     abis = ("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
-    with zipfile.ZipFile(android / "medialayer-android.zip", "w") as archive:
-        for abi in abis:
-            archive.writestr(f"src/main/jniLibs/{abi}/libmedialayer.so", "so")
-        archive.writestr("src/main/kotlin/com/noma4i/medialayer/medialayer.kt", "kotlin binding")
+    libraries = [f"{abi}/{name}.so" for abi in abis for name in ("libmedialayer", "libavformat", "libavcodec", "libavutil", "libmlheic")]
+    licences = {name: f"{name} text" for name in ("COPYING.LGPLv2.1", "COPYING.GPLv2")}
+    zipped = {f"src/main/jniLibs/{library}": "so" for library in libraries}
+    zipped["src/main/kotlin/com/noma4i/medialayer/medialayer.kt"] = "kotlin binding"
+    zipped["ffmpeg/target/heic/ffmpeg-8.0.4.tar.xz"] = tarball
+    recipe = (root / "scripts/build_heic.sh").read_bytes()
+    zipped["ffmpeg/scripts/build_heic.sh"] = recipe
+    zipped.update({f"ffmpeg/{name}": text for name, text in licences.items()})
+    zipped["ffmpeg/NOTICE.txt"] = (root / notice).read_bytes()
     jar_data = io.BytesIO()
     with zipfile.ZipFile(jar_data, "w") as jar:
         jar.writestr("com/noma4i/medialayer/Media.class", "class")
+    packaged = {f"jni/{library}": "so" for library in libraries}
+    packaged["classes.jar"] = jar_data.getvalue()
+    packaged.update({f"assets/medialayer/ffmpeg/{name}": text for name, text in licences.items()})
+    packaged["assets/medialayer/ffmpeg/NOTICE.txt"] = (root / notice).read_bytes()
+    packaged["assets/medialayer/ffmpeg/build_heic.sh"] = recipe
+    def pack(path, entries):
+        with zipfile.ZipFile(path, "w") as archive:
+            for entry, data in entries.items():
+                archive.writestr(entry, data)
+    pack(android / "medialayer-android.zip", zipped)
     for name in ("medialayer", "medialayer-ui", "medialayer-testing"):
         directory = android / f"maven/com/noma4i/{name}/3.26.2"
         directory.mkdir(parents=True)
-        with zipfile.ZipFile(directory / f"{name}-3.26.2.aar", "w") as aar:
-            aar.writestr("classes.jar", jar_data.getvalue())
-            if name == "medialayer":
-                for abi in abis:
-                    aar.writestr(f"jni/{abi}/libmedialayer.so", "so")
+        pack(directory / f"{name}-3.26.2.aar", packaged if name == "medialayer" else {"classes.jar": jar_data.getvalue()})
         (directory / f"{name}-3.26.2.pom").write_text("<artifactId>medialayer</artifactId>")
         (directory / f"{name}-3.26.2.module").write_text("{}")
     evidence("android", android, old_tree)
@@ -228,6 +246,32 @@ with tempfile.TemporaryDirectory() as temporary:
     git("add", ".")
     git("commit", "-m", "Release 3.26.2")
     current_tree = evidence("tree")
+    def refused(path, entries, entry, data, message):
+        broken = dict(entries)
+        if data is None:
+            del broken[entry]
+        else:
+            broken[entry] = data
+        pack(path, broken)
+        result = run("bash", root / "scripts/release.sh", "3.26.2", "--android", android, "--report", base / "checks.json", success=False)
+        if message not in result.stderr:
+            raise AssertionError(f"{entry}: expected '{message}', got: {result.stderr}")
+        pack(path, entries)
+    archive_path = android / "medialayer-android.zip"
+    for entry in zipped:
+        if entry.startswith("ffmpeg/") or "/libav" in entry or "/libmlheic" in entry:
+            refused(archive_path, zipped, entry, None, f"Android archive missing {entry}")
+    refused(archive_path, zipped, "ffmpeg/target/heic/ffmpeg-8.0.4.tar.xz", b"other source", "FFmpeg source digest does not match")
+    refused(archive_path, zipped, "ffmpeg/NOTICE.txt", "other notice", "different FFmpeg NOTICE.txt")
+    aar_path = android / "maven/com/noma4i/medialayer/3.26.2/medialayer-3.26.2.aar"
+    for abi in abis:
+        for name in ("libavformat", "libavcodec", "libavutil", "libmlheic"):
+            refused(aar_path, packaged, f"jni/{abi}/{name}.so", None, f"medialayer AAR missing {name}.so for {abi}")
+    refused(archive_path, zipped, "ffmpeg/scripts/build_heic.sh", b"other recipe", "Android archive has a different FFmpeg build_heic.sh")
+    refused(aar_path, packaged, "assets/medialayer/ffmpeg/build_heic.sh", b"other recipe", "medialayer AAR missing FFmpeg build_heic.sh")
+    for name in ("NOTICE.txt", "build_heic.sh", *licences):
+        refused(aar_path, packaged, f"assets/medialayer/ffmpeg/{name}", None, f"medialayer AAR missing FFmpeg {name}")
+    print("ok release rejects an Android result without FFmpeg libraries, source or notice")
     schema = root / "target/api-schema/swift"
     schema.mkdir(parents=True)
     for module in ("MediaLayer", "MediaLayerBridge", "MediaLayerUI", "MediaLayerTesting", "MediaLayerCapture"):

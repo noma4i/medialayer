@@ -160,15 +160,25 @@ def run_case(publish):
         archive_root.mkdir(parents=True)
         ui_root.mkdir(parents=True)
         testing_root.mkdir(parents=True)
+        notice = root / "kotlin/src/main/assets/medialayer/ffmpeg/NOTICE.txt"
+        notice.parent.mkdir(parents=True)
+        notice.write_text("artifact")
+        (root / "scripts/build_heic.sh").write_text(f"digest={hashlib.sha256(b'artifact').hexdigest()}\n")
+        recipe = (root / "scripts/build_heic.sh").read_bytes()
+        abis = ("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+        libraries = [f"{abi}/{name}.so" for abi in abis for name in ("libmedialayer", "libavformat", "libavcodec", "libavutil", "libmlheic")]
+        licences = ("COPYING.LGPLv2.1", "COPYING.GPLv2", "NOTICE.txt")
         with zipfile.ZipFile(android / "medialayer-android.zip", "w") as archive:
-            for name in ("src/main/jniLibs/arm64-v8a/libmedialayer.so", "src/main/jniLibs/armeabi-v7a/libmedialayer.so", "src/main/jniLibs/x86_64/libmedialayer.so", "src/main/jniLibs/x86/libmedialayer.so", "src/main/kotlin/com/noma4i/medialayer/medialayer.kt"):
+            for name in [f"src/main/jniLibs/{library}" for library in libraries] + ["src/main/kotlin/com/noma4i/medialayer/medialayer.kt", "ffmpeg/target/heic/ffmpeg-8.0.4.tar.xz"] + [f"ffmpeg/{name}" for name in licences]:
                 archive.writestr(name, "artifact")
+            archive.writestr("ffmpeg/scripts/build_heic.sh", recipe)
         for directory, name, pom in ((archive_root, "medialayer", "<project/>"), (ui_root, "medialayer-ui", "<dependency><artifactId>medialayer</artifactId></dependency>"), (testing_root, "medialayer-testing", "<dependency><artifactId>medialayer</artifactId></dependency>")):
             with zipfile.ZipFile(directory / f"{name}-3.26.2.aar", "w") as aar:
                 aar.writestr("classes.jar", "jar")
                 if name == "medialayer":
-                    for abi in ("arm64-v8a", "armeabi-v7a", "x86_64", "x86"):
-                        aar.writestr(f"jni/{abi}/libmedialayer.so", "so")
+                    for entry in [f"jni/{library}" for library in libraries] + [f"assets/medialayer/ffmpeg/{text}" for text in licences]:
+                        aar.writestr(entry, "artifact")
+                    aar.writestr("assets/medialayer/ffmpeg/build_heic.sh", recipe)
             (directory / f"{name}-3.26.2.pom").write_text(pom)
             (directory / f"{name}-3.26.2.module").write_text("{}")
         event_file = root / "events"
@@ -240,14 +250,13 @@ if "-Z1" in a:
 elif "-d" in a:
  d=pathlib.Path(a[a.index("-d")+1])
  shutil.copytree(pathlib.Path(os.environ["TEST_ROOT"])/"MediaLayer/MediaLayerFFI.xcframework", d/"MediaLayerFFI.xcframework", symlinks=True)
-elif a[0]=="-q" and a[-1].endswith("medialayer-android.zip"):
- for n in ("src/main/jniLibs/arm64-v8a/libmedialayer.so","src/main/jniLibs/armeabi-v7a/libmedialayer.so","src/main/jniLibs/x86_64/libmedialayer.so","src/main/jniLibs/x86/libmedialayer.so","src/main/kotlin/com/noma4i/medialayer/medialayer.kt"):
-  p=pathlib.Path(n); p.parent.mkdir(parents=True,exist_ok=True); p.write_text("artifact")
 elif a[0]=="-q":
- pathlib.Path("classes.jar").write_text("jar")
- if a[-1].endswith(".aar"):
-  for abi in ("arm64-v8a","armeabi-v7a","x86_64","x86"):
-   p=pathlib.Path("jni")/abi/"libmedialayer.so"; p.parent.mkdir(parents=True,exist_ok=True); p.write_text("so")
+ import zipfile
+ if a[-1].endswith(".aar"): pathlib.Path("classes.jar").write_text("jar")
+ with zipfile.ZipFile(a[-1]) as packed:
+  for n in packed.namelist():
+   if n=="classes.jar": continue
+   p=pathlib.Path(n); p.parent.mkdir(parents=True,exist_ok=True); p.write_bytes(packed.read(n))
 ''',
             "swift": '''#!/usr/bin/env python3
 import hashlib, os, pathlib, sys

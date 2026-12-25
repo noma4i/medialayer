@@ -8,13 +8,17 @@ part="${1:-all}"
 case "$part" in --host | --abis | --release | all) ;; *) echo "usage: build_kotlin.sh [--host | --abis | --release]" >&2; exit 2 ;; esac
 
 if [ "$part" != --host ]; then
-  abis=(-t arm64-v8a -t armeabi-v7a -t x86_64 -t x86)
+  abi_names=(arm64-v8a armeabi-v7a x86_64 x86)
   if [ "$part" = --release ]; then
-    abis=(-t arm64-v8a -t armeabi-v7a)
+    abi_names=(arm64-v8a armeabi-v7a)
     rm -rf "$module/src/main/jniLibs/x86" "$module/src/main/jniLibs/x86_64"
   fi
+  abis=()
+  for abi in "${abi_names[@]}"; do abis+=(-t "$abi"); done
   (cd -- "$root/core" && cargo ndk "${abis[@]}" \
     -o "$module/src/main/jniLibs" build --release)
+  "$root/scripts/build_heic.sh" "${abi_names[@]}"
+  "$root/scripts/build_heic_pixels.sh" "${abi_names[@]}"
   find "$module/src/main/jniLibs" -name 'libmedialayer.so' | sort
 fi
 
