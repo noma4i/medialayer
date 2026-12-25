@@ -136,8 +136,10 @@ async fn inv_failures_09_busy_failure_names_the_holders() {
         assert!(eventually(|| rig.fetcher.calls_for(url) == 1).await);
         tokio::time::advance(Duration::from_secs(1)).await;
     }
+    // The holders keep their 60 s origin timeout; the visible request below waits 0 s + permit_wait.
+    rig.proxy.inner.set_timeout(Duration::ZERO);
     let proxy = rig.proxy.clone();
-    let request = tokio::spawn(async move { proxy.fetch_into_store(third, &HashMap::new(), Priority::ImagePrefetch, None).await });
+    let request = tokio::spawn(async move { proxy.fetch_bytes(third, &HashMap::new(), 1 << 20).await });
     assert!(eventually(|| rig.proxy.inner.image_slots.waiting() == 1).await);
     tokio::time::advance(Duration::from_secs(10)).await;
     assert_eq!(request.await.unwrap(), Err(ProxyError::Busy));
@@ -176,9 +178,10 @@ async fn inv_failures_11_consumers_count_waiting_requests() {
         })
         .collect();
     assert!(eventually(|| rig.fetcher.calls_for(held) == 1).await);
+    rig.proxy.inner.set_timeout(Duration::ZERO);
     let busy = |url: &'static str| {
         let proxy = rig.proxy.clone();
-        tokio::spawn(async move { proxy.fetch_into_store(url, &HashMap::new(), Priority::ImagePrefetch, None).await })
+        tokio::spawn(async move { proxy.fetch_bytes(url, &HashMap::new(), 1 << 20).await })
     };
     let request = busy(others[0]);
     assert!(eventually(|| rig.proxy.inner.image_slots.waiting() == 1).await);
@@ -196,6 +199,33 @@ async fn inv_failures_11_consumers_count_waiting_requests() {
     let consumers: Vec<Vec<u32>> = reported.iter().map(|failure| failure.download.as_ref().expect("lane").holders.iter().map(|held| held.consumers).collect()).collect();
     assert_eq!(consumers, vec![vec![2], vec![1]]);
     second.abort();
+}
+
+#[tokio::test(start_paused = true)]
+async fn inv_failures_09_only_a_promoted_prefetch_refusal_is_reported() {
+    let mut config = config(1);
+    config.permit_wait = Duration::from_secs(10);
+    let (rig, collected, _subscription) = watched_rig(config).await;
+    let permit = rig.proxy.inner.image_slots.acquire(Priority::Image, "https://o.test/held.jpg", "https://o.test/held.jpg", None).await.unwrap();
+    let prefetch = || {
+        let proxy = rig.proxy.clone();
+        tokio::spawn(async move { proxy.fetch_into_store(IMAGE, &HashMap::new(), Priority::ImagePrefetch, None).await })
+    };
+
+    let quiet = prefetch();
+    assert!(eventually(|| rig.proxy.inner.image_slots.waiting() == 1).await);
+    tokio::time::advance(Duration::from_secs(10)).await;
+    assert_eq!(quiet.await.unwrap(), Err(ProxyError::Busy));
+    assert_eq!(reported_so_far(&rig.proxy, &collected).await, Vec::new());
+
+    let promoted = prefetch();
+    assert!(eventually(|| rig.proxy.inner.image_slots.waiting() == 1).await);
+    let visible = rig.proxy.inner.get_or_start(IMAGE, HashMap::new(), Priority::Image);
+    assert_eq!(promoted.await.unwrap(), Err(ProxyError::Busy));
+    let reported = reported_so_far(&rig.proxy, &collected).await;
+    assert_eq!(reported.iter().map(|failure| failure.url.as_str()).collect::<Vec<_>>(), vec![IMAGE]);
+    drop(visible);
+    drop(permit);
 }
 
 #[tokio::test(start_paused = true)]

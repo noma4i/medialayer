@@ -129,6 +129,7 @@ impl Flight {
         let (stage, reason, download) = match outcome {
             FlightOutcome::Failed(message) => (FailureStage::Load, message.clone(), None),
             FlightOutcome::Rejected(rejection) => (FailureStage::Load, format!("origin answered status {}", rejection.status), None),
+            FlightOutcome::Busy(_) if !self.promoted.load(Ordering::SeqCst) => return None,
             FlightOutcome::Busy(capacity) => (FailureStage::Load, super::BUSY_REASON.to_string(), Some(capacity.clone())),
             FlightOutcome::Unstorable(_) => (FailureStage::Store, "the cache refused the write".to_string(), None),
             _ => return None,
