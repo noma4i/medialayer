@@ -69,6 +69,13 @@ android {
   }
 }
 
+// FFmpeg license texts come from the source tarball. scripts/release_android.sh extracts them.
+androidComponents {
+  onVariants(selector().withBuildType("release")) { variant ->
+    providers.gradleProperty("ffmpegLicences").orNull?.let { variant.sources.assets?.addStaticSourceDirectory(it) }
+  }
+}
+
 if (providers.gradleProperty("releaseVersion").isPresent && providers.gradleProperty("stagingRepo").isPresent) {
   afterEvaluate {
     publishing {

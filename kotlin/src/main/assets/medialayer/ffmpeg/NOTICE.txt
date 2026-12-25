@@ -1,0 +1,20 @@
+FFmpeg 8.0.4
+Copyright the FFmpeg developers
+License: LGPL-2.1-or-later
+
+MediaLayer for Android uses FFmpeg as unmodified standalone shared libraries:
+libavformat.so, libavcodec.so, libavutil.so. To use rebuilt libraries, you must repackage
+the application with ABI-compatible replacements.
+
+Upstream source: https://ffmpeg.org/releases/ffmpeg-8.0.4.tar.xz
+License: https://ffmpeg.org/doxygen/8.0/md_LICENSE.html
+License: https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html
+
+The release attachment medialayer-android.zip has the matching source, the build recipe
+and the license texts (COPYING.LGPLv2.1, COPYING.GPLv2) under ffmpeg/.
+The Android library assets in medialayer/ffmpeg/ have the same build recipe (build_heic.sh).
+
+Rebuild: on Linux, install Android NDK 30 and set ANDROID_NDK_HOME.
+From the extracted ffmpeg/ directory run:
+
+  bash scripts/build_heic.sh arm64-v8a armeabi-v7a x86_64 x86
