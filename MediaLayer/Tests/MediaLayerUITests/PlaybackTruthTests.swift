@@ -436,12 +436,12 @@ extension GlobalMedia {
       await screen.close()
     }
 
-    @Test
-    func inv_audio_121_a_play_refused_by_a_dead_media_server_plays_after_the_reset_without_a_new_play() async throws {
+    @Test(arguments: [AVAudioSession.ErrorCode.mediaServicesFailed.rawValue, 561210739])
+    func inv_audio_121_a_play_refused_by_a_dead_media_server_plays_after_the_reset_without_a_new_play(code: Int) async throws {
       let slots = ProbeSlots(sounds: true)
       let screen = try await Screen.open(slots: slots, mounts: false)
       let failures = Collected(Media.failures)
-      screen.app.session.failApply(.playback, deadMediaServer)
+      screen.app.session.failApply(.playback, refusedApply(code))
 
       try screen.player.play()
 
@@ -459,6 +459,30 @@ extension GlobalMedia {
       #expect(screen.player.state == shownState(true, true))
       #expect(slots.created > built && slots.playsByPlayer.dropFirst(built).reduce(0, +) == 1, "\(slots.playsByPlayer)")
       #expect(successfulApplies(screen.app.session).count == 1, "\(screen.app.session.log)")
+      #expect(failures.values.isEmpty, "\(failures.values)")
+      await screen.close()
+    }
+
+    @Test(arguments: [AVAudioSession.ErrorCode.mediaServicesFailed.rawValue, 561210739])
+    func inv_audio_121_a_play_refused_by_a_dead_media_server_plays_on_the_foreground_return_without_a_reset(code: Int) async throws {
+      let slots = ProbeSlots(sounds: true)
+      let screen = try await Screen.open(slots: slots, mounts: false)
+      let failures = Collected(Media.failures)
+      screen.app.session.failApply(.playback, refusedApply(code))
+      try screen.player.play()
+      await eventually("paused with the wish kept") { screen.player.state == shownState(false, true, .interrupted) }
+      let played = slots.playCommands
+
+      screen.app.session.failApply(.playback, nil)
+      NotificationCenter.default.post(name: SystemSignalNames.system.background, object: nil)
+      NotificationCenter.default.post(name: SystemSignalNames.system.foreground, object: nil)
+
+      // One activation on the foreground return before the resume, one on the audible edge after it.
+      await eventually("plays again") { screen.player.state == shownState(true, true) && slots.playCommands > played && successfulApplies(screen.app.session).count == 2 }
+      await settleSoundingSession()
+      #expect(screen.player.state == shownState(true, true))
+      #expect(slots.playCommands == played + 1, "\(slots.playsByPlayer)")
+      #expect(successfulApplies(screen.app.session).count == 2, "\(screen.app.session.log)")
       #expect(failures.values.isEmpty, "\(failures.values)")
       await screen.close()
     }

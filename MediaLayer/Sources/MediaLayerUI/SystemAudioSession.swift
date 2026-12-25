@@ -17,7 +17,10 @@ func isExpectedSessionRefusal(_ error: Error) -> Bool {
 
 func isSessionGone(_ error: Error) -> Bool {
   let value = error as NSError
-  return value.domain == NSOSStatusErrorDomain && value.code == AVAudioSession.ErrorCode.mediaServicesFailed.rawValue
+  return value.domain == NSOSStatusErrorDomain && [
+    AVAudioSession.ErrorCode.mediaServicesFailed.rawValue,
+    AVAudioSession.ErrorCode.expiredSession.rawValue
+  ].contains(value.code)
 }
 
 func recordSessionFailure(_ error: Error) {
@@ -73,22 +76,44 @@ struct SystemAudioSession: AudioSessionPort {
 
   func apply(_ plan: SessionPlan, activate: Bool) throws {
     let session = AVAudioSession.sharedInstance()
-    try session.setCategory(plan.category, mode: plan.mode, options: plan.options)
+    try Self.sessionCall("category") { try session.setCategory(plan.category, mode: plan.mode, options: plan.options) }
     if activate {
-      do { try session.setActive(true) }
-      catch {
-        do { try session.setCategory(rest.category, mode: rest.mode, options: rest.options) }
-        catch where isSessionGone(error) {}
-        catch { recordSessionFailure(error) }
-        throw error
-      }
+      try Self.activateRestoring(
+        activate: { try session.setActive(true) },
+        restore: { try session.setCategory(rest.category, mode: rest.mode, options: rest.options) })
+    }
+  }
+
+  static func activateRestoring(activate: () throws -> Void, restore: () throws -> Void) throws {
+    do { try sessionCall("activate", activate) }
+    catch {
+      do { try sessionCall("restore after activation", restore) }
+      catch where isSessionGone(error) {}
+      catch { recordSessionFailure(error) }
+      throw error
+    }
+  }
+
+  /// badParam alone does not say which call failed, so its description names the operation.
+  static func sessionCall(_ operation: String, _ call: () throws -> Void) throws {
+    do { try call() }
+    catch {
+      let value = error as NSError
+      guard value.domain == NSOSStatusErrorDomain && value.code == AVAudioSession.ErrorCode.badParam.rawValue else { throw error }
+      var info = value.userInfo
+      info[NSLocalizedDescriptionKey] = "\(operation): \(value.localizedDescription)"
+      throw NSError(domain: value.domain, code: value.code, userInfo: info)
     }
   }
 
   func deactivate() throws {
     do {
-      try AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
-      try AVAudioSession.sharedInstance().setCategory(rest.category, mode: rest.mode, options: rest.options)
+      try Self.sessionCall("deactivate") {
+        try AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+      }
+      try Self.sessionCall("restore after deactivation") {
+        try AVAudioSession.sharedInstance().setCategory(rest.category, mode: rest.mode, options: rest.options)
+      }
     } catch {
       let value = error as NSError
       if value.domain == NSOSStatusErrorDomain && value.code == AVAudioSession.ErrorCode.isBusy.rawValue {
@@ -102,9 +127,9 @@ struct SystemAudioSession: AudioSessionPort {
     #if os(tvOS)
       // Apple TV has no speaker port: the refusal keeps the route and reaches the app as a failure.
       if on { throw NSError(domain: NSOSStatusErrorDomain, code: AVAudioSession.ErrorCode.badParam.rawValue) }
-      try AVAudioSession.sharedInstance().overrideOutputAudioPort(.none)
+      try Self.sessionCall("speaker override") { try AVAudioSession.sharedInstance().overrideOutputAudioPort(.none) }
     #else
-      try AVAudioSession.sharedInstance().overrideOutputAudioPort(on ? .speaker : .none)
+      try Self.sessionCall("speaker override") { try AVAudioSession.sharedInstance().overrideOutputAudioPort(on ? .speaker : .none) }
     #endif
   }
 

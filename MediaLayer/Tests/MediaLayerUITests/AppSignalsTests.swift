@@ -236,19 +236,21 @@ extension GlobalMedia {
       app.session.failApply(.playAndRecord, refusedApply(560557684))
       let refused = MediaVoiceRecorder(capture: WritingCapture(), maxDurationMs: 60_000)
       await #expect(throws: MediaError.self) { try await refused.start(to: temporaryFile("m4a")) }
-      app.session.failApply(.playAndRecord, refusedApply(9, domain: "session"))
-      let recorder = MediaVoiceRecorder(capture: WritingCapture(), maxDurationMs: 60_000)
-      await #expect(throws: MediaError.self) { try await recorder.start(to: temporaryFile("m4a")) }
+      for unexpected in [refusedApply(9, domain: "session"), refusedApply(-50), refusedApply(561210739, domain: "session")] {
+        app.session.failApply(.playAndRecord, unexpected)
+        let recorder = MediaVoiceRecorder(capture: WritingCapture(), maxDurationMs: 60_000)
+        await #expect(throws: MediaError.self) { try await recorder.start(to: temporaryFile("m4a")) }
+      }
 
-      await eventually("the unexpected failure") { failures.values.count >= 1 }
-      #expect(failures.values.map { "\($0.source) \($0.domain) \($0.code)" } == ["session session 9"])
+      await eventually("the unexpected failures") { failures.values.count >= 3 }
+      #expect(failures.values.map { "\($0.source) \($0.domain) \($0.code)" } == ["session session 9", "session \(NSOSStatusErrorDomain) -50", "session session 561210739"])
       await app.close()
     }
 
     // F1c
-    @Test
-    func inv_audio_120_a_deactivation_on_a_dead_media_server_is_not_a_failure() async throws {
-      let dead = refusedApply(AVAudioSession.ErrorCode.mediaServicesFailed.rawValue)
+    @Test(arguments: [AVAudioSession.ErrorCode.mediaServicesFailed.rawValue, 561210739])
+    func inv_audio_120_a_deactivation_on_a_dead_media_server_is_not_a_failure(code: Int) async throws {
+      let dead = refusedApply(code)
       let app = try await AppLayer.open()
       let failures = Collected(Media.failures)
       app.session.failDeactivate(dead)
@@ -274,6 +276,36 @@ extension GlobalMedia {
       next.session.failDeactivate(nil)
       await next.close()
       call.end()
+    }
+
+    // F1d
+    @Test(arguments: zip([-50, 561210739], [561210739, -50]))
+    func inv_audio_121_a_dead_session_on_activation_or_restore_reports_only_the_other_error(activation: Int, restoration: Int) async throws {
+      let failures = Collected(Media.failures)
+      var restores = 0
+      var primary: NSError?
+
+      do {
+        try SystemAudioSession.activateRestoring(
+          activate: { throw refusedApply(activation) },
+          restore: {
+            restores += 1
+            throw refusedApply(restoration)
+          })
+      } catch {
+        primary = error as NSError
+        if !isSessionGone(error) { Media.recordNativeFailure(error, source: .session) }
+      }
+      Media.recordNativeFailure(refusedApply(1, domain: "sentinel"), source: .session)
+      await eventually("the sentinel") { failures.last?.domain == "sentinel" }
+
+      let sequence = failures.values.map { "\($0.source) \($0.domain) \($0.code)" }
+      let operation = activation == -50 ? "activate" : "restore after activation"
+      #expect(failures.values.first?.message == "\(operation): refused -50")
+      #expect(restores == 1)
+      #expect(primary?.domain == NSOSStatusErrorDomain && primary?.code == activation)
+      #expect(isSessionGone(refusedApply(561210739)))
+      #expect(sequence == ["session \(NSOSStatusErrorDomain) -50", "session sentinel 1"])
     }
     #endif
 
