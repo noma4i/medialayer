@@ -41,8 +41,9 @@ object MediaImageDecode {
    * Null when the bytes are no image.
    */
   fun imageSize(bytes: ByteArray): ImageSize? {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, it) }
-    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    val probe = BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, it) }
+    val bounds = recoverBoundsNow(BytesImage(bytes), probe)
+    if (!bounds.isSized) return null
     val tag = ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
     val sideways = photoTurn(tag.toUInt()).rotationDegrees % 180u == 90u
     return if (sideways) ImageSize(bounds.outHeight.toUInt(), bounds.outWidth.toUInt()) else ImageSize(bounds.outWidth.toUInt(), bounds.outHeight.toUInt())
@@ -72,24 +73,25 @@ internal class BytesImage(private val bytes: ByteArray) : ImageInput {
 
 internal suspend fun decodeImage(input: ImageInput, maxSide: Int?, admit: DecodeAdmit?): Bitmap =
   withContext(prepareDispatcher) {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { options -> input.open().use { BitmapFactory.decodeStream(it, null, options) } }
-    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw MediaException.Fetch("the source is not an image")
+    val bounds = recoverBounds(input, probeBounds(input), admit)
+    if (!bounds.isSized) throw MediaException.Fetch("the source is not an image")
     val tag = input.open().use { ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }
     val plan = imageDecodePlan(bounds.outWidth.toUInt(), bounds.outHeight.toUInt(), tag.toUInt(), maxSide?.coerceAtLeast(0)?.toUInt())
       ?: throw MediaException.Fetch("the image is above the pixel limit")
     val hold = admit?.invoke(plan.cost.toLong())
     try {
       currentCoroutineContext().ensureActive()
-      val raster = decodeAt(input, bounds, plan.decodeWidth.toInt(), plan.decodeHeight.toInt())
+      val still = decodeAt(input, bounds, plan.decodeWidth.toInt(), plan.decodeHeight.toInt(), admit)
+      val raster = still.bitmap
       currentCoroutineContext().ensureActive()
-      val matrix = turnMatrix(tag)
+      val matrix = turnMatrix(still.orientation.takeIf { it != ExifInterface.ORIENTATION_NORMAL } ?: tag)
       if (matrix.isIdentity) raster else Bitmap.createBitmap(raster, 0, 0, raster.width, raster.height, matrix, true).also { if (it !== raster) raster.recycle() }
     } finally {
       hold?.close()
     }
   }
 
-private fun decodeAt(input: ImageInput, bounds: BitmapFactory.Options, width: Int, height: Int): Bitmap {
+private suspend fun decodeAt(input: ImageInput, bounds: BitmapFactory.Options, width: Int, height: Int, admit: DecodeAdmit?): StillRaster {
   val sourceWidth = bounds.outWidth
   val sourceHeight = bounds.outHeight
   var sample = 1
@@ -103,12 +105,13 @@ private fun decodeAt(input: ImageInput, bounds: BitmapFactory.Options, width: In
       inTargetDensity = width
     }
   }
-  val decoded = input.open().use { BitmapFactory.decodeStream(it, null, options) }
+  val still = decodeStill(input, bounds, sample, width, height, admit) { input.open().use { BitmapFactory.decodeStream(it, null, options) } }
     ?: throw MediaException.Fetch(
       "image pixels could not be decoded: mime=${bounds.outMimeType ?: "unknown"} width=$sourceWidth height=$sourceHeight bytes=${input.byteCount() ?: "unknown"} sample=$sample",
     )
-  if (decoded.width == width && decoded.height == height) return decoded
-  return Bitmap.createScaledBitmap(decoded, width, height, true).also { if (it !== decoded) decoded.recycle() }
+  val decoded = still.bitmap
+  if (decoded.width == width && decoded.height == height) return still
+  return StillRaster(Bitmap.createScaledBitmap(decoded, width, height, true).also { if (it !== decoded) decoded.recycle() }, still.orientation)
 }
 
 /** The centre square of [source] with a side of [side], cut to a circle. */

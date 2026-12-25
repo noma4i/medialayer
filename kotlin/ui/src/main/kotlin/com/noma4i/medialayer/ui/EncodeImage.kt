@@ -62,15 +62,19 @@ internal suspend fun encodeBitmapAt(cache: File, bitmap: Bitmap, format: ImageFo
 
 internal suspend fun encodeBytes(bytes: ByteArray, format: ImageFormat, quality: Double, admit: DecodeAdmit): ByteArray =
   withContext(prepareDispatcher) {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, it) }
-    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw MediaException.Fetch("the bytes are not an image")
+    val probe = BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, it) }
+    val bounds = recoverBounds(BytesImage(bytes), probe, admit)
+    if (!bounds.isSized) throw MediaException.Fetch("the bytes are not an image")
     val tag = ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
     val plan = imageEncodePlan(bounds.outWidth.toUInt(), bounds.outHeight.toUInt(), tag.toUInt(), bounds.outMimeType in MAY_HAVE_ALPHA, format)
       ?: throw MediaException.Fetch("the image has no pixel or is above the pixel limit")
     admit(plan.cost.toLong()).use {
-      val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: throw MediaException.Fetch("the bytes are not an image")
+      val still = decodeStill(BytesImage(bytes), bounds, 1, admit = admit) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }
+        ?: throw MediaException.Fetch("the bytes are not an image")
+      val decoded = still.bitmap
+      val turn = still.orientation.takeIf { it != ExifInterface.ORIENTATION_NORMAL } ?: tag
       try {
-        ByteArrayOutputStream().also { encodeOwn(decoded, tag, format, quality, plan.flatten, it) }.toByteArray()
+        ByteArrayOutputStream().also { encodeOwn(decoded, turn, format, quality, plan.flatten, it) }.toByteArray()
       } finally {
         decoded.recycle()
       }

@@ -92,14 +92,17 @@ internal fun mediaImageLoader(context: Context, bytes: ImageBytes, memoryBytes: 
       add(object : Fetcher.Factory<MediaImageData> {
         override fun create(data: MediaImageData, options: Options, imageLoader: ImageLoader): Fetcher =
           Fetcher {
-            if (isBundledUrl(data.url)) return@Fetcher SourceFetchResult(ImageSource(openBundled(context, data.url).source().buffer(), options.fileSystem), null, DataSource.MEMORY)
+            if (isBundledUrl(data.url)) {
+              val input = ImageInput { openBundled(context, data.url) }
+              return@Fetcher SourceFetchResult(ImageSource(input.open().source().buffer(), options.fileSystem, InputMetadata(input)), null, DataSource.MEMORY)
+            }
             val result = bytes.load(data.url, data.headers)
             val source = when (result.source) {
               com.noma4i.medialayer.ImageOrigin.NETWORK -> DataSource.NETWORK
               com.noma4i.medialayer.ImageOrigin.CACHE -> DataSource.DISK
               com.noma4i.medialayer.ImageOrigin.LOCAL -> DataSource.MEMORY
             }
-            SourceFetchResult(ImageSource(ByteArrayInputStream(result.bytes).source().buffer(), options.fileSystem), null, source)
+            SourceFetchResult(ImageSource(ByteArrayInputStream(result.bytes).source().buffer(), options.fileSystem, InputMetadata(BytesImage(result.bytes))), null, source)
           }
       })
     }

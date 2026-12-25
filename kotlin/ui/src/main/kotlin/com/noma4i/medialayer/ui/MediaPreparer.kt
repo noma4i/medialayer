@@ -100,7 +100,7 @@ class MediaPreparer internal constructor(
   }
 
   /** The descriptor kind, when known, picks the reader without touching the bytes of the other kind; otherwise the mime hint or the file decides. */
-  private fun probeOf(file: File, mime: String?, kind: PrepareKind?): PrepareProbe = when {
+  private suspend fun probeOf(file: File, mime: String?, kind: PrepareKind?): PrepareProbe = when {
     kind == PrepareKind.VIDEO -> readVideo(file)
     kind == PrepareKind.IMAGE -> probeOfImage(file) ?: PrepareProbe.Failed("${file.path} is not an image")
     mime?.startsWith("video/") == true -> readVideo(file)
@@ -170,7 +170,7 @@ class MediaPreparer internal constructor(
   }
 
   private suspend fun writeImage(source: File, temp: File, destination: File, plan: PreparePlan.Image, progress: (Double) -> Unit, photoFacts: Pair<Boolean?, Long?>?, photoFailure: ((PhotoReadFailure) -> Unit)?): MediaPrepareOutcome {
-    val written = writePreparedImage(source, temp, plan, photoFacts, photoFailure) ?: return MediaPrepareOutcome.Failed("${source.path} is not an image")
+    val written = writePreparedImage(source, temp, plan, photoFacts, photoFailure = photoFailure) ?: return MediaPrepareOutcome.Failed("${source.path} is not an image")
     return finish(temp, destination, written.first, progress)
   }
 
