@@ -59,7 +59,7 @@ A `play()` during a call is refused: `refused` is `inCall`, `wish` stays false, 
 
 A refused or delayed request leaves that state on a system event or a new demand. A newly sounding place, a new recording, a new call, or a new volume reader is a new demand.
 
-Unexpected session, focus and speaker errors reach `Media.failures` with their system domain and code (see [Failures](failures.md)). iOS refusals `cannotInterruptOthers`, `insufficientPriority` and `cannotStartPlaying` are states, not failures. An iOS activation refused because the media server died (`mediaServicesFailed`) is a state too: the places pause as `interrupted`, keep the play wish and play again after the reset. Android focus `FAILED` and `DELAYED` are also states. Closing MediaLayer is not a failure.
+Unexpected session, focus and speaker errors reach `Media.failures` with their system domain and code (see [Failures](failures.md)). iOS refusals `cannotInterruptOthers`, `insufficientPriority` and `cannotStartPlaying` are states, not failures. An iOS activation refused because the media server died (`mediaServicesFailed`) or the session expired (`expiredSession`) is a state too: a wanted player pauses as `interrupted` and keeps the play wish. It plays again after the reset of the media services or a return to the foreground, when the activation succeeds. A deactivation refused for the same reason counts as released. Android focus `FAILED` and `DELAYED` are also states. Closing MediaLayer is not a failure.
 
 ## Record
 

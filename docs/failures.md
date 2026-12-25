@@ -1,6 +1,6 @@
 # Failures
 
-The library reports every media load failure, every cache store failure and every playback the player gives up on, on one stream. The app forwards it to its error tracker.
+The library reports media load failures, cache store failures and every playback the player gives up on, on one stream. A prefetch that finds no free download slot is not reported while no view or player waits for the same download. The app forwards the stream to its error tracker.
 
 ## What is reported
 
@@ -47,9 +47,9 @@ A second stream, `Media.failures`, reports every unexpected error of the platfor
 | `source` | `FailureSource`: `session`, `focus`, `speaker`, `device`, `recorder`, `camera` or `file` |
 | `domain` | The system error domain (Swift `NSError.domain`) or the exception class (Kotlin) |
 | `code` | The system error code, 0 or -1 when the platform gives none |
-| `message` | The system text of the error |
+| `message` | The system text of the error. For the iOS audio session error -50 (`badParam`), it is `<operation>: <system text>`. The operation is `category`, `activate`, `restore after activation`, `deactivate`, `restore after deactivation` or `speaker override` |
 
-One error gives one event. A refusal that the library turns into a state is not a failure: iOS `cannotInterruptOthers`, `insufficientPriority` and `cannotStartPlaying`, Android focus `FAILED` and `DELAYED`, and closing MediaLayer. An iOS refusal because the media server died (`mediaServicesFailed`) is not a failure: a deactivation is done, and an activation waits for the reset of the media services. A file that MediaLayer could not delete (a refused recording, a capture nobody took) is a `file` event. A flash or zoom command that the camera refused is a `camera` event, and `CameraState` keeps the old flash and zoom. `Media.failure` keeps the last error for a view that shows it.
+One error gives one event. A refusal that the library turns into a state is not a failure: iOS `cannotInterruptOthers`, `insufficientPriority` and `cannotStartPlaying`, Android focus `FAILED` and `DELAYED`, and closing MediaLayer. An iOS refusal because the media server died (`mediaServicesFailed`) or the session expired (`expiredSession`) is not a failure: a deactivation counts as released, and an activation waits for the reset of the media services or a return to the foreground. A file that MediaLayer could not delete (a refused recording, a capture nobody took) is a `file` event. A flash or zoom command that the camera refused is a `camera` event, and `CameraState` keeps the old flash and zoom. `Media.failure` keeps the last error for a view that shows it.
 
 Android also sends a `device` event with domain `MediaCodec` when another video decoder rescues a video, and when the phone remembers that decoder. The message names the MIME type and both decoders. `Media.failure` does not change.
 

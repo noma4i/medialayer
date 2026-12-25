@@ -6,6 +6,8 @@
 
 - Android and iOS distinguish unreadable image headers from pixel decoding failures.
 - Android shows, crops and sends HEIC photos that the system decoder cannot read.
+- Prefetch that nothing waits for reports no failure when downloads are busy.
+- iOS playback resumes after the system destroys the audio session.
 
 ## 3.81.1 - 2026-12-24
 
