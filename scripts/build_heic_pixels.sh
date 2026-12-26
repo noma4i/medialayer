@@ -22,6 +22,7 @@ libraries=(avformat avcodec avutil)
 jni_exports=(
   Java_com_noma4i_medialayer_ui_HeicNative_decode
   Java_com_noma4i_medialayer_ui_HeicNative_dimensions
+  Java_com_noma4i_medialayer_ui_HeicNative_layout
 )
 
 work=

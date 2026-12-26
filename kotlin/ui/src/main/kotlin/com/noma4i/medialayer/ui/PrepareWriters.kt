@@ -242,9 +242,7 @@ internal suspend fun writePresetPhoto(raw: File, directory: File, target: PixelS
   val plan = photoPlan(probe.width, probe.height, probe.exifOrientation, edit) ?: throw IOException("the photo has no plan for ${target.width}x${target.height}")
   val output = File(directory, "prepared-${java.util.UUID.randomUUID()}.jpg")
   try {
-    admit(plan.cost.toLong()).use {
-      writePreparedImage(raw, output, PreparePlan.Image(plan, quality, ImageFormat.JPEG), admit = admit) ?: throw IOException("${raw.path} does not decode")
-    }
+    writePreparedImage(raw, output, PreparePlan.Image(plan, quality, ImageFormat.JPEG), admit = admit, reservePlan = true) ?: throw IOException("${raw.path} does not decode")
   } catch (error: Throwable) {
     deleteMediaFile(output)
     throw error
@@ -252,8 +250,11 @@ internal suspend fun writePresetPhoto(raw: File, directory: File, target: PixelS
   return output
 }
 
-/** The image of the plan written to [destination]: JPEG on white when the source has alpha, PNG as it is. Returns the mime and the output size, or null when the file does not decode. */
-internal suspend fun writePreparedImage(source: File, destination: File, prepare: PreparePlan.Image, probeFacts: Pair<Boolean?, Long?>? = null, admit: DecodeAdmit? = ProcessMediaEnvironment.current?.media?.decodeAdmit(), photoFailure: ((PhotoReadFailure) -> Unit)? = null): Triple<String, Int, Int>? {
+/**
+ * The image of the plan written to [destination]: JPEG on white when the source has alpha, PNG as it is. Returns the mime and the output size, or null when the file does not decode.
+ * [reservePlan] takes the cost of the plan from [admit] before the source is read.
+ */
+internal suspend fun writePreparedImage(source: File, destination: File, prepare: PreparePlan.Image, probeFacts: Pair<Boolean?, Long?>? = null, admit: DecodeAdmit? = ProcessMediaEnvironment.current?.media?.decodeAdmit(), reservePlan: Boolean = false, photoFailure: ((PhotoReadFailure) -> Unit)? = null): Triple<String, Int, Int>? {
   val plan = prepare.plan
   val options = BitmapFactory.Options().apply { inSampleSize = plan.sample.toInt() }
   fun report(stage: String) {
@@ -262,38 +263,42 @@ internal suspend fun writePreparedImage(source: File, destination: File, prepare
       photoFailure(PhotoReadFailure(stage, probeFacts.first, read.first, probeFacts.second, read.second))
     }
   }
-  val still = decodeStill(FileImage(source), null, plan.sample.toInt(), admit = admit) {
-    if (photoFailure == null || probeFacts == null) BitmapFactory.decodeFile(source.path, options) else {
-      val stream = try { source.inputStream() } catch (_: java.io.FileNotFoundException) {
-        report("source_open")
-        return null
+  return DecodeGrant(admit).use { grant ->
+    if (reservePlan) grant.take(plan.cost.toLong())
+    val rasterUse = RasterUse(plan.cost.toLong(), !turnMatrix(plan.turn).isIdentity)
+    val still = decodeStill(FileImage(source), null, plan.sample.toInt(), grant = grant, rasterUse = rasterUse) {
+      if (photoFailure == null || probeFacts == null) BitmapFactory.decodeFile(source.path, options) else {
+        val stream = try { source.inputStream() } catch (_: java.io.FileNotFoundException) {
+          report("source_open")
+          return null
+        }
+        stream.use { BitmapFactory.decodeStream(it, null, options) }
       }
-      stream.use { BitmapFactory.decodeStream(it, null, options) }
     }
-  }
-  if (still == null) {
-    report("thumbnail_decode")
-    return null
-  }
-  val decoded = still.bitmap
-  currentCoroutineContext().ensureActive()
-  val matrix = if (still.orientation == ExifInterface.ORIENTATION_NORMAL) turnMatrix(plan.turn) else turnMatrix(still.orientation)
-  val turned = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
-  val drawn = if (plan.needsDraw) redraw(turned, plan) else turned
-  val flat = if (prepare.format == ImageFormat.JPEG && drawn.hasAlpha()) onWhite(drawn) else drawn
-  try {
+    if (still == null) {
+      report("thumbnail_decode")
+      return null
+    }
+    val decoded = still.bitmap
     currentCoroutineContext().ensureActive()
-    val written = destination.outputStream().use {
-      if (prepare.format == ImageFormat.PNG) flat.compress(Bitmap.CompressFormat.PNG, 100, it)
-      else flat.compress(Bitmap.CompressFormat.JPEG, (prepare.quality * 100).roundToInt(), it)
+    val matrix = if (still.orientation == ExifInterface.ORIENTATION_NORMAL) turnMatrix(plan.turn) else turnMatrix(still.orientation)
+    val turned = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+    val drawn = if (plan.needsDraw) redraw(turned, plan) else turned
+    val flat = if (prepare.format == ImageFormat.JPEG && drawn.hasAlpha()) onWhite(drawn) else drawn
+    try {
+      currentCoroutineContext().ensureActive()
+      val written = destination.outputStream().use {
+        if (prepare.format == ImageFormat.PNG) flat.compress(Bitmap.CompressFormat.PNG, 100, it)
+        else flat.compress(Bitmap.CompressFormat.JPEG, (prepare.quality * 100).roundToInt(), it)
+      }
+      if (!written) throw IOException("the image does not encode")
+      Triple(if (prepare.format == ImageFormat.PNG) "image/png" else "image/jpeg", flat.width, flat.height)
+    } finally {
+      if (flat !== drawn) flat.recycle()
+      if (drawn !== turned) drawn.recycle()
+      if (turned !== decoded) turned.recycle()
+      decoded.recycle()
     }
-    if (!written) throw IOException("the image does not encode")
-    return Triple(if (prepare.format == ImageFormat.PNG) "image/png" else "image/jpeg", flat.width, flat.height)
-  } finally {
-    if (flat !== drawn) flat.recycle()
-    if (drawn !== turned) drawn.recycle()
-    if (turned !== decoded) turned.recycle()
-    decoded.recycle()
   }
 }
 

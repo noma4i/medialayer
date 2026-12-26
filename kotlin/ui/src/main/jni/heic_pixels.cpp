@@ -15,27 +15,7 @@ namespace mlheic {
 namespace {
 
 constexpr jint kRefused = 0;
-constexpr std::int32_t kOne = 1 << 16;
-constexpr std::int32_t kUnit = 1 << 30;
 constexpr std::uint32_t kBytesPerPixel = 4;
-
-// EXIF orientation of a display matrix: a, b, c, d of p' = a p + c q, q' = b p + d q.
-// Returns 0 for anything but a rotation by quarter turns with an optional mirror.
-int exif_orientation(const std::int32_t* matrix) {
-  if (!matrix) return 1;
-  if (matrix[2] != 0 || matrix[5] != 0 || matrix[8] != kUnit) return 0;
-  static constexpr std::int32_t kLinear[8][4] = {
-      {kOne, 0, 0, kOne},   {-kOne, 0, 0, kOne}, {-kOne, 0, 0, -kOne}, {kOne, 0, 0, -kOne},
-      {0, kOne, kOne, 0},   {0, kOne, -kOne, 0}, {0, -kOne, -kOne, 0}, {0, -kOne, kOne, 0},
-  };
-  for (int i = 0; i < 8; ++i) {
-    if (matrix[0] == kLinear[i][0] && matrix[1] == kLinear[i][1] && matrix[3] == kLinear[i][2] &&
-        matrix[4] == kLinear[i][3]) {
-      return i + 1;
-    }
-  }
-  return 0;
-}
 
 // The source sample under the centre of output pixel `target`.
 int source_index(int target, int source_size, int target_size) {
@@ -115,10 +95,19 @@ class Lock {
   void* pixels_ = nullptr;
 };
 
-jint decode(JNIEnv* env, jobject input, jint length, jint width, jint height, jobject output) {
-  if (!input || !output || length <= 0 || width <= 0 || height <= 0) return kRefused;
+// The first `length` bytes of a direct buffer, or nullptr.
+const std::uint8_t* input_bytes(JNIEnv* env, jobject input, jint length) {
+  if (!input || length <= 0) return nullptr;
   const void* data = env->GetDirectBufferAddress(input);
-  if (!data || env->GetDirectBufferCapacity(input) < length) return kRefused;
+  if (!data || env->GetDirectBufferCapacity(input) < length) return nullptr;
+  return static_cast<const std::uint8_t*>(data);
+}
+
+jint decode(JNIEnv* env, jobject input, jint length, jint width, jint height, jobject output,
+            jlong layout) {
+  const std::uint8_t* data = input_bytes(env, input, length);
+  // Zero is the refusal of `layout`; `read` would take it as no expectation.
+  if (!data || !output || width <= 0 || height <= 0 || layout <= 0) return kRefused;
 
   AndroidBitmapInfo info{};
   if (AndroidBitmap_getInfo(env, output, &info) != ANDROID_BITMAP_RESULT_SUCCESS ||
@@ -134,8 +123,7 @@ jint decode(JNIEnv* env, jobject input, jint length, jint width, jint height, jo
   Canvas canvas{lock.pixels(), info.stride, static_cast<int>(info.width),
                 static_cast<int>(info.height), width, height};
   const bool complete =
-      read(static_cast<const std::uint8_t*>(data), static_cast<std::size_t>(length), width, height,
-           &canvas, draw_tile) &&
+      read(data, static_cast<std::size_t>(length), width, height, &canvas, draw_tile, layout) &&
       canvas.covered == static_cast<std::int64_t>(canvas.width) * canvas.height;
   if (complete) return canvas.orientation;
 
@@ -149,13 +137,10 @@ jint decode(JNIEnv* env, jobject input, jint length, jint width, jint height, jo
 
 // Width in the high 32 bits, height in the low 32 bits.
 jlong visible_size(JNIEnv* env, jobject input, jint length) {
-  if (!input || length <= 0) return kRefused;
-  const void* data = env->GetDirectBufferAddress(input);
-  if (!data || env->GetDirectBufferCapacity(input) < length) return kRefused;
+  const std::uint8_t* data = input_bytes(env, input, length);
   int width = 0;
   int height = 0;
-  if (!dimensions(static_cast<const std::uint8_t*>(data), static_cast<std::size_t>(length), &width,
-                  &height)) {
+  if (!data || !dimensions(data, static_cast<std::size_t>(length), &width, &height)) {
     return kRefused;
   }
   return static_cast<jlong>(width) << 32 | static_cast<jlong>(height);
@@ -165,8 +150,15 @@ jlong visible_size(JNIEnv* env, jobject input, jint length) {
 }  // namespace mlheic
 
 extern "C" JNIEXPORT jint JNICALL Java_com_noma4i_medialayer_ui_HeicNative_decode(
-    JNIEnv* env, jobject, jobject input, jint length, jint width, jint height, jobject output) {
-  return mlheic::decode(env, input, length, width, height, output);
+    JNIEnv* env, jobject, jobject input, jint length, jint width, jint height, jobject output,
+    jlong layout) {
+  return mlheic::decode(env, input, length, width, height, output, layout);
+}
+
+extern "C" JNIEXPORT jlong JNICALL Java_com_noma4i_medialayer_ui_HeicNative_layout(
+    JNIEnv* env, jobject, jobject input, jint length, jint width, jint height) {
+  const std::uint8_t* data = mlheic::input_bytes(env, input, length);
+  return data ? mlheic::workspace(data, static_cast<std::size_t>(length), width, height) : 0;
 }
 
 extern "C" JNIEXPORT jlong JNICALL Java_com_noma4i_medialayer_ui_HeicNative_dimensions(

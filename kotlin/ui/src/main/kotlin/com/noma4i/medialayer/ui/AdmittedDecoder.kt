@@ -31,19 +31,25 @@ internal class AdmittedDecoder(private val inner: Decoder, private val admit: De
 
   override suspend fun decode(): DecodeResult? {
     val paid = bytes ?: recoveredBytes()
-    val hold = admit(paid)
-    try {
-      return try {
-        inner.decode() ?: decodeSoftware(paid)
+    return DecodeGrant(admit).use { grant ->
+      grant.take(paid)
+      var refusal: Exception? = null
+      val decoded = try {
+        inner.decode()
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (refused: IllegalStateException) {
-        decodeSoftware(paid) ?: throw refused
+        refusal = refused
+        null
       } catch (refused: ImageDecoder.DecodeException) {
-        decodeSoftware(paid) ?: throw refused
+        refusal = refused
+        null
       }
-    } finally {
-      hold.close()
+      // Outside the catches: a failure of the software decoder never starts it again.
+      decoded ?: run {
+        grant.close()
+        decodeSoftware(grant, paid) ?: refusal?.let { throw it }
+      }
     }
   }
 
@@ -55,9 +61,9 @@ internal class AdmittedDecoder(private val inner: Decoder, private val admit: De
     return imageBytes(bounds?.outWidth ?: 0, bounds?.outHeight ?: 0)
   }
 
-  /** The software still in the size Coil asked for, upright; null when it is not for this source. The caller holds [paid]. */
+  /** The software still in the size Coil asked for, upright; null when it is not for this source. [grant] is empty on entry, [paid] is what Coil's raster costs. */
   @OptIn(ExperimentalCoilApi::class)
-  private suspend fun decodeSoftware(paid: Long): DecodeResult? {
+  private suspend fun decodeSoftware(grant: DecodeGrant, paid: Long): DecodeResult? {
     val input = (source.metadata as? InputMetadata)?.input ?: return null
     val probe = recovered ?: try {
       probeBounds(input)
@@ -87,22 +93,16 @@ internal class AdmittedDecoder(private val inner: Decoder, private val admit: De
     val multiplier = DecodeUtils.computeSizeMultiplier(uprightWidth, uprightHeight, target.first, target.second, options.scale, options.maxBitmapSize).coerceAtMost(1.0)
     val width = (storedWidth * multiplier).roundToInt().coerceIn(1, storedWidth)
     val height = (storedHeight * multiplier).roundToInt().coerceIn(1, storedHeight)
-    val cost = decodeCost(width.toUInt(), height.toUInt())?.toLong() ?: return null
-    // FILL keeps the aspect, so the raster may be larger than the box the caller paid for.
-    val excess = if (cost > paid) admit(cost - paid) else null
+    // FILL keeps the aspect, so the raster may be larger than the box of [paid]: the software grant counts the raster it draws.
+    val still = drawSoftwareStill(input, bounds, 1, width, height, grant, RasterUse(paid, !turnMatrix(tag).isIdentity)) ?: return null
+    var upright: Bitmap? = null
     try {
-      val still = decodeSoftwareStill(input, bounds, 1, width, height, admit) ?: return null
-      var upright: Bitmap? = null
-      try {
-        currentCoroutineContext().ensureActive()
-        val matrix = turnMatrix(still.orientation.takeIf { it != ExifInterface.ORIENTATION_NORMAL } ?: tag)
-        upright = if (matrix.isIdentity) still.bitmap else admit(cost).use { Bitmap.createBitmap(still.bitmap, 0, 0, width, height, matrix, true) }
-        return DecodeResult(upright.asImage(), isSampled = multiplier < 1.0)
-      } finally {
-        if (upright !== still.bitmap) still.bitmap.recycle()
-      }
+      currentCoroutineContext().ensureActive()
+      val matrix = turnMatrix(still.orientation.takeIf { it != ExifInterface.ORIENTATION_NORMAL } ?: tag)
+      upright = if (matrix.isIdentity) still.bitmap else Bitmap.createBitmap(still.bitmap, 0, 0, width, height, matrix, true)
+      return DecodeResult(upright.asImage(), isSampled = multiplier < 1.0)
     } finally {
-      excess?.close()
+      if (upright !== still.bitmap) still.bitmap.recycle()
     }
   }
 }

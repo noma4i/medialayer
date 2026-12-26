@@ -196,7 +196,7 @@ The fallback serves `MediaImage` on screen, `MediaImageDecode`, `MediaLayer.enco
 | Primary item | `hvc1` or `grid` |
 | Orientation | quarter turns, with or without a mirror |
 
-A photo above 16777216 pixels decodes only when it is stored as a grid. During the decode the fallback takes 3 times the file size plus 4 bytes per source pixel, for at most 16777216 pixels, from the `memory` limit. This is in addition to the cost of the output raster. `MediaImageEncode` works without opening `MediaLayer` and checks each amount against `limitBytes`.
+A photo above 16777216 pixels decodes only when it is stored as a grid. The fallback takes the peak of the software decode from the `memory` limit in one admission. The peak includes the output raster, the required transforms and the decoder scratch. The scratch is 3 times the input file size plus 4 bytes per padded pixel of one tile, for at most 16777216 pixels. A single item counts as one tile. These amounts are admission estimates, not the exact memory of the process. `MediaImageEncode` works without opening `MediaLayer` and checks the total of all amounts against `limitBytes`.
 
 The output is 8 bit sRGB with alpha 255. HDR photos become SDR.
 

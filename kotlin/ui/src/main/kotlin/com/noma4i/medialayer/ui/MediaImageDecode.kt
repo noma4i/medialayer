@@ -78,20 +78,19 @@ internal suspend fun decodeImage(input: ImageInput, maxSide: Int?, admit: Decode
     val tag = input.open().use { ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }
     val plan = imageDecodePlan(bounds.outWidth.toUInt(), bounds.outHeight.toUInt(), tag.toUInt(), maxSide?.coerceAtLeast(0)?.toUInt())
       ?: throw MediaException.Fetch("the image is above the pixel limit")
-    val hold = admit?.invoke(plan.cost.toLong())
-    try {
+    DecodeGrant(admit).use { grant ->
+      grant.take(plan.cost.toLong())
       currentCoroutineContext().ensureActive()
-      val still = decodeAt(input, bounds, plan.decodeWidth.toInt(), plan.decodeHeight.toInt(), admit)
+      val rasterUse = RasterUse(plan.cost.toLong(), !turnMatrix(tag).isIdentity)
+      val still = decodeAt(input, bounds, plan.decodeWidth.toInt(), plan.decodeHeight.toInt(), grant, rasterUse)
       val raster = still.bitmap
       currentCoroutineContext().ensureActive()
       val matrix = turnMatrix(still.orientation.takeIf { it != ExifInterface.ORIENTATION_NORMAL } ?: tag)
       if (matrix.isIdentity) raster else Bitmap.createBitmap(raster, 0, 0, raster.width, raster.height, matrix, true).also { if (it !== raster) raster.recycle() }
-    } finally {
-      hold?.close()
     }
   }
 
-private suspend fun decodeAt(input: ImageInput, bounds: BitmapFactory.Options, width: Int, height: Int, admit: DecodeAdmit?): StillRaster {
+private suspend fun decodeAt(input: ImageInput, bounds: BitmapFactory.Options, width: Int, height: Int, grant: DecodeGrant, rasterUse: RasterUse): StillRaster {
   val sourceWidth = bounds.outWidth
   val sourceHeight = bounds.outHeight
   var sample = 1
@@ -105,7 +104,7 @@ private suspend fun decodeAt(input: ImageInput, bounds: BitmapFactory.Options, w
       inTargetDensity = width
     }
   }
-  val still = decodeStill(input, bounds, sample, width, height, admit) { input.open().use { BitmapFactory.decodeStream(it, null, options) } }
+  val still = decodeStill(input, bounds, sample, width, height, grant = grant, rasterUse = rasterUse) { input.open().use { BitmapFactory.decodeStream(it, null, options) } }
     ?: throw MediaException.Fetch(
       "image pixels could not be decoded: mime=${bounds.outMimeType ?: "unknown"} width=$sourceWidth height=$sourceHeight bytes=${input.byteCount() ?: "unknown"} sample=$sample",
     )

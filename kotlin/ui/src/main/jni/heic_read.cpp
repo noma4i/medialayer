@@ -28,6 +28,10 @@ constexpr size_t kMaxInput = 16 * 1024 * 1024;
 constexpr unsigned int kMaxTiles = 1024;
 constexpr unsigned int kMaxStreams = 2048;
 constexpr int64_t kMaxTilePixels = 16 * 1024 * 1024;
+// The largest HEVC coding block and the largest FFmpeg stride alignment.
+constexpr int64_t kCodedAlign = 64;
+constexpr std::int32_t kOne = 1 << 16;
+constexpr std::int32_t kUnit = 1 << 30;
 constexpr int kMaxBoxes = 4096;
 // Every tile seek refills the AVIO buffer, so the budget is larger than the file.
 constexpr int64_t kIoSlack = 64 * 1024 * 1024;
@@ -373,13 +377,48 @@ bool read_packets(AVFormatContext* format, const Layout& layout, size_t size, Pa
   return true;
 }
 
+// The pixels the decoder may need for one tile: its coded picture padded on both sides.
+int64_t scratch_pixels(const Layout& layout) {
+  const int64_t width = (layout.tile_width + kCodedAlign - 1) / kCodedAlign * kCodedAlign;
+  const int64_t height = (layout.tile_height + kCodedAlign - 1) / kCodedAlign * kCodedAlign;
+  return std::min(width * height, kMaxTilePixels);
+}
+
+// EXIF orientation of the layout, or 0 for a display matrix that is refused.
+int layout_orientation(const Layout& layout, std::int32_t (&display)[9], bool* turned) {
+  const AVPacketSideData* matrix = layout.find(AV_PKT_DATA_DISPLAYMATRIX);
+  *turned = matrix != nullptr;
+  if (!matrix) return 1;
+  if (matrix->size < sizeof(display)) return 0;
+  std::memcpy(display, matrix->data, sizeof(display));
+  return exif_orientation(display);
+}
+
+// Orientation in the high 32 bits, scratch pixels in the low ones; 0 is a refusal.
+int64_t layout_code(const Layout& layout) {
+  std::int32_t display[9] = {};
+  bool turned = false;
+  const int64_t orientation = layout_orientation(layout, display, &turned);
+  return orientation == 0 ? 0 : orientation << 32 | scratch_pixels(layout);
+}
+
+// `max_pixels` bounds the visible size only: the coded size of a parameter set is checked here.
+int bounded_buffer(AVCodecContext* context, AVFrame* frame, int flags) {
+  if (static_cast<int64_t>(frame->width) * frame->height > context->max_pixels) {
+    return AVERROR(EINVAL);
+  }
+  return avcodec_default_get_buffer2(context, frame, flags);
+}
+
 // Exactly one clean frame of the declared size. The decoder lives for one tile.
-Frame decode_tile(const AVCodec* codec, const AVCodecParameters& par, const AVPacket* packet) {
+Frame decode_tile(const AVCodec* codec, const AVCodecParameters& par, const AVPacket* packet,
+                  int64_t max_pixels) {
   std::unique_ptr<AVCodecContext, Free> context(avcodec_alloc_context3(codec));
   if (!context || avcodec_parameters_to_context(context.get(), &par) < 0) return nullptr;
   context->err_recognition = AV_EF_EXPLODE | AV_EF_CRCCHECK;
   context->thread_count = 1;
-  context->max_pixels = kMaxTilePixels;
+  context->max_pixels = max_pixels;
+  context->get_buffer2 = bounded_buffer;
   if (avcodec_open2(context.get(), codec, nullptr) < 0 ||
       avcodec_send_packet(context.get(), packet) < 0 ||
       avcodec_send_packet(context.get(), nullptr) < 0) {
@@ -417,12 +456,10 @@ bool draw_tiles(const Layout& layout, const Packets& packets, void* user, TileFn
   const AVCodec* codec = avcodec_find_decoder(AV_CODEC_ID_HEVC);
   if (!codec) return false;
   const AVPacketSideData* icc = layout.find(AV_PKT_DATA_ICC_PROFILE);
-  const AVPacketSideData* matrix = layout.find(AV_PKT_DATA_DISPLAYMATRIX);
-  int32_t display[9] = {};
-  if (matrix) {
-    if (matrix->size < sizeof(display)) return false;
-    std::memcpy(display, matrix->data, sizeof(display));
-  }
+  std::int32_t display[9] = {};
+  bool turned = false;
+  if (layout_orientation(layout, display, &turned) == 0) return false;
+  const int64_t max_pixels = scratch_pixels(layout);
 
   int format = AV_PIX_FMT_NONE;
   for (unsigned int i = 0; i < layout.count; ++i) {
@@ -439,7 +476,7 @@ bool draw_tiles(const Layout& layout, const Packets& packets, void* user, TileFn
     if (left % 2 || top % 2) return false;
 
     const AVCodecParameters& par = *tile.stream->codecpar;
-    Frame frame = decode_tile(codec, par, packets[tile.stream->index].get());
+    Frame frame = decode_tile(codec, par, packets[tile.stream->index].get(), max_pixels);
     if (!frame || (format != AV_PIX_FMT_NONE && frame->format != format)) return false;
     format = frame->format;
     container_colour(par, frame.get());
@@ -454,7 +491,7 @@ bool draw_tiles(const Layout& layout, const Packets& packets, void* user, TileFn
         icc ? icc
             : av_packet_side_data_get(par.coded_side_data, par.nb_coded_side_data,
                                       AV_PKT_DATA_ICC_PROFILE);
-    if (!draw(user, *frame, x + left, y + top, profile, matrix ? display : nullptr)) return false;
+    if (!draw(user, *frame, x + left, y + top, profile, turned ? display : nullptr)) return false;
   }
   return true;
 }
@@ -509,7 +546,37 @@ bool open_still(const uint8_t* data, size_t size, Still* still) {
   return grid ? grid_layout(raw, &still->layout) : single_layout(raw, &still->layout);
 }
 
+// open_still that also requires the visible size the caller was told.
+bool open_expected(const uint8_t* data, size_t size, int width, int height, Still* still) {
+  return width > 0 && width <= kMaxSide && height > 0 && height <= kMaxSide &&
+         open_still(data, size, still) && still->layout.width == width &&
+         still->layout.height == height;
+}
+
 }  // namespace
+
+int exif_orientation(const std::int32_t* matrix) {
+  if (!matrix) return 1;
+  if (matrix[2] != 0 || matrix[5] != 0 || matrix[8] != kUnit) return 0;
+  static constexpr std::int32_t kLinear[8][4] = {
+      {kOne, 0, 0, kOne},   {-kOne, 0, 0, kOne}, {-kOne, 0, 0, -kOne}, {kOne, 0, 0, -kOne},
+      {0, kOne, kOne, 0},   {0, kOne, -kOne, 0}, {0, -kOne, -kOne, 0}, {0, -kOne, kOne, 0},
+  };
+  for (int i = 0; i < 8; ++i) {
+    if (matrix[0] == kLinear[i][0] && matrix[1] == kLinear[i][1] && matrix[3] == kLinear[i][2] &&
+        matrix[4] == kLinear[i][3]) {
+      return i + 1;
+    }
+  }
+  return 0;
+}
+
+std::int64_t workspace(const std::uint8_t* data, std::size_t size, int expectedWidth,
+                       int expectedHeight) {
+  Still still;
+  if (!open_expected(data, size, expectedWidth, expectedHeight, &still)) return 0;
+  return layout_code(still.layout);
+}
 
 bool dimensions(const uint8_t* data, size_t size, int* width, int* height) {
   Still still;
@@ -520,11 +587,10 @@ bool dimensions(const uint8_t* data, size_t size, int* width, int* height) {
 }
 
 bool read(const uint8_t* data, size_t size, int expectedWidth, int expectedHeight, void* user,
-          TileFn draw) {
+          TileFn draw, std::int64_t expectedLayout) {
   Still still;
-  if (!draw || expectedWidth <= 0 || expectedWidth > kMaxSide || expectedHeight <= 0 ||
-      expectedHeight > kMaxSide || !open_still(data, size, &still) ||
-      still.layout.width != expectedWidth || still.layout.height != expectedHeight) {
+  if (!draw || !open_expected(data, size, expectedWidth, expectedHeight, &still) ||
+      (expectedLayout != 0 && layout_code(still.layout) != expectedLayout)) {
     return false;
   }
   Packets packets;

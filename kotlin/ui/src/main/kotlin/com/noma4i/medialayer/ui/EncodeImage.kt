@@ -68,8 +68,10 @@ internal suspend fun encodeBytes(bytes: ByteArray, format: ImageFormat, quality:
     val tag = ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
     val plan = imageEncodePlan(bounds.outWidth.toUInt(), bounds.outHeight.toUInt(), tag.toUInt(), bounds.outMimeType in MAY_HAVE_ALPHA, format)
       ?: throw MediaException.Fetch("the image has no pixel or is above the pixel limit")
-    admit(plan.cost.toLong()).use {
-      val still = decodeStill(BytesImage(bytes), bounds, 1, admit = admit) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }
+    DecodeGrant(admit).use { grant ->
+      grant.take(plan.cost.toLong())
+      val rasterUse = RasterUse(plan.cost.toLong(), !turnMatrix(tag).isIdentity)
+      val still = decodeStill(BytesImage(bytes), bounds, 1, grant = grant, rasterUse = rasterUse) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }
         ?: throw MediaException.Fetch("the bytes are not an image")
       val decoded = still.bitmap
       val turn = still.orientation.takeIf { it != ExifInterface.ORIENTATION_NORMAL } ?: tag

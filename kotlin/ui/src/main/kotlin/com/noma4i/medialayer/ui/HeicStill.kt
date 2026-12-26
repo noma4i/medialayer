@@ -26,9 +26,15 @@ internal object HeicNative {
 
   /**
    * Draws the HEIF still in the first [length] bytes of [input] into [output]: 0 is a refusal, 1..8 is the orientation the file asks for, the pixels are not turned.
-   * [width] and [height] are the stored size of the source, [output] has the target size.
+   * [width] and [height] are the stored size of the source, [output] has the target size. [layout] is the answer of [layout] for these bytes, checked before any pixel.
    */
-  external fun decode(input: ByteBuffer, length: Int, width: Int, height: Int, output: Bitmap): Int
+  external fun decode(input: ByteBuffer, length: Int, width: Int, height: Int, output: Bitmap, layout: Long): Int
+
+  /**
+   * What [decode] of this still needs, read without decoding: the orientation (1..8) in the high 32 bits and the pixels of its scratch, 16 MiPixel at most,
+   * in the low ones; 0 is a refusal. [width] and [height] are the stored size of the source.
+   */
+  external fun layout(input: ByteBuffer, length: Int, width: Int, height: Int): Long
 
   /** The stored size of the HEIF still in the first [length] bytes of [input], width in the high 32 bits and height in the low ones; 0 is a refusal. */
   external fun dimensions(input: ByteBuffer, length: Int): Long
@@ -42,10 +48,30 @@ private val softwareAttempts = AtomicInteger()
 internal val softwareStillAttempts: Int
   get() = softwareAttempts.get()
 
+/** The only grant of the decode budget a call holds: a new one is taken after the previous one is given back. */
+internal class DecodeGrant(val admit: DecodeAdmit?) : AutoCloseable {
+  private var hold: AutoCloseable? = null
+
+  suspend fun take(bytes: Long) {
+    close()
+    hold = admit?.invoke(bytes)
+  }
+
+  override fun close() {
+    val held = hold
+    hold = null
+    held?.close()
+  }
+}
+
+/** What the caller does with the raster: [floor] is the cost of its own plan, [turns] is its own turn of a still the file asks no turn for. */
+internal class RasterUse(val floor: Long = 0, val turns: Boolean = false)
+
 /**
  * The platform decoder first. Only when it gives no pixels for a HEVC still, the software decoder is tried once.
  * [bounds] is the header probe the caller already made, [sample] sizes the raster when no target is given.
- * The caller holds the budget of the returned raster. Null leaves the caller with its own pixel failure.
+ * [grant] pays for the platform pixels as the caller took it; a platform failure gives it back, and the software raster stays paid by it until the caller closes it.
+ * Without [grant] the software decoder pays from [admit] for the decode alone. Null leaves the caller with its own pixel failure.
  */
 internal suspend inline fun decodeStill(
   input: ImageInput,
@@ -53,19 +79,28 @@ internal suspend inline fun decodeStill(
   sample: Int,
   targetWidth: Int = 0,
   targetHeight: Int = 0,
-  noinline admit: DecodeAdmit?,
+  noinline admit: DecodeAdmit? = null,
+  grant: DecodeGrant? = null,
+  rasterUse: RasterUse = RasterUse(),
   platform: () -> Bitmap?,
 ): StillRaster? {
   val decoded = platform()
-  return if (decoded != null) StillRaster(decoded) else decodeSoftwareStill(input, bounds, sample, targetWidth, targetHeight, admit)
+  if (decoded != null) return StillRaster(decoded)
+  if (grant == null) return decodeSoftwareStill(input, bounds, sample, targetWidth, targetHeight, admit)
+  grant.close()
+  return drawSoftwareStill(input, bounds, sample, targetWidth, targetHeight, grant, rasterUse)
 }
 
-internal suspend fun decodeSoftwareStill(input: ImageInput, bounds: BitmapFactory.Options?, sample: Int, targetWidth: Int, targetHeight: Int, admit: DecodeAdmit?): StillRaster? {
+internal suspend fun decodeSoftwareStill(input: ImageInput, bounds: BitmapFactory.Options?, sample: Int, targetWidth: Int, targetHeight: Int, admit: DecodeAdmit?): StillRaster? =
+  DecodeGrant(admit).use { drawSoftwareStill(input, bounds, sample, targetWidth, targetHeight, it, RasterUse()) }
+
+/** [grant] is empty on entry and on a refusal of the size; the still it returns is paid by [grant]. */
+internal suspend fun drawSoftwareStill(input: ImageInput, bounds: BitmapFactory.Options?, sample: Int, targetWidth: Int, targetHeight: Int, grant: DecodeGrant, rasterUse: RasterUse): StillRaster? {
   var produced: StillRaster? = null
   try {
     return withContext(prepareDispatcher) {
       val context = currentCoroutineContext()
-      val header = bounds ?: refusable { probeBounds(input) }?.let { recoverBounds(input, it, admit) } ?: return@withContext null
+      val header = bounds ?: refusable { probeBounds(input) }?.let { recoverBounds(input, it, grant.admit) } ?: return@withContext null
       if (header.outMimeType != "image/heic" && header.outMimeType != "image/heif") return@withContext null
       val sourceWidth = header.outWidth
       val sourceHeight = header.outHeight
@@ -74,19 +109,24 @@ internal suspend fun decodeSoftwareStill(input: ImageInput, bounds: BitmapFactor
       val step = sample.coerceAtLeast(1)
       val width = if (targeted) targetWidth else (sourceWidth + step - 1) / step
       val height = if (targeted) targetHeight else (sourceHeight + step - 1) / step
-      if (decodeCost(width.toUInt(), height.toUInt()) == null) return@withContext null
+      val raster = decodeCost(width.toUInt(), height.toUInt())?.toLong() ?: return@withContext null
       val length = refusable { stillLength(input, context) } ?: return@withContext null
-      // The compressed input, up to twice its size in packets, and the planes and tables of the largest coded picture.
-      val scratch = minOf(sourceWidth.toLong() * sourceHeight, MAXIMUM_TILE_PIXELS) * SCRATCH_BYTES_PER_PIXEL
-      val hold = admit?.invoke(length * 3L + scratch)
-      try {
-        produced = refusable { decodeNative(input, length, sourceWidth, sourceHeight, width, height, context) }
-        context.ensureActive()
-        MediaTrace.emit("heic") { "software ${sourceWidth}x$sourceHeight to ${width}x$height bytes=$length orientation=${produced?.orientation ?: 0}" }
-        produced
+      grant.take(length.toLong())
+      val layout = try {
+        refusable { stillLayout(input, length, sourceWidth, sourceHeight, context) } ?: 0L
       } finally {
-        hold?.close()
+        grant.close()
       }
+      val orientation = (layout ushr 32).toInt()
+      val scratchPixels = layout and 0xffffffffL
+      if (orientation !in 1..8 || scratchPixels > MAXIMUM_TILE_PIXELS) return@withContext null
+      val copies = if (rasterUse.turns || orientation != 1) 2 else 1
+      // The raster and its turned copy, the compressed input with up to twice its size in packets, and the planes and tables of the coded picture.
+      grant.take(maxOf(rasterUse.floor, raster * copies) + length * 3L + scratchPixels * SCRATCH_BYTES_PER_PIXEL)
+      produced = refusable { decodeNative(input, length, sourceWidth, sourceHeight, width, height, layout, context) }
+      context.ensureActive()
+      MediaTrace.emit("heic") { "software ${sourceWidth}x$sourceHeight to ${width}x$height bytes=$length orientation=${produced?.orientation ?: 0}" }
+      produced
     }
   } catch (cancelled: CancellationException) {
     // A drawn raster is lost both by the check above and by a cancellation on the way back from the dispatcher.
@@ -212,7 +252,13 @@ private fun isHeif(bytes: ByteBuffer): Boolean {
 
 private fun fourCc(name: String): Int = name.fold(0) { code, letter -> (code shl 8) or letter.code }
 
-private fun decodeNative(input: ImageInput, length: Int, sourceWidth: Int, sourceHeight: Int, width: Int, height: Int, context: CoroutineContext): StillRaster? {
+/** Not suspending, as [decodeNative]: the input buffer is dropped before the next grant is waited for. */
+private fun stillLayout(input: ImageInput, length: Int, sourceWidth: Int, sourceHeight: Int, context: CoroutineContext): Long? {
+  val bytes = readStill(input, length, context)?.takeIf(::isHeif) ?: return null
+  return HeicNative.layout(bytes, length, sourceWidth, sourceHeight)
+}
+
+private fun decodeNative(input: ImageInput, length: Int, sourceWidth: Int, sourceHeight: Int, width: Int, height: Int, layout: Long, context: CoroutineContext): StillRaster? {
   val bytes = readStill(input, length, context) ?: return null
   if (!isHeif(bytes)) return null
   val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -220,7 +266,7 @@ private fun decodeNative(input: ImageInput, length: Int, sourceWidth: Int, sourc
   try {
     context.ensureActive()
     softwareAttempts.incrementAndGet()
-    val orientation = HeicNative.decode(bytes, length, sourceWidth, sourceHeight, output)
+    val orientation = HeicNative.decode(bytes, length, sourceWidth, sourceHeight, output, layout)
     if (orientation !in 1..8) return null
     drawn = true
     return StillRaster(output, orientation)

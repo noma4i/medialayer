@@ -6,6 +6,12 @@ import android.graphics.Color
 import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import coil3.annotation.ExperimentalCoilApi
+import coil3.decode.Decoder
+import coil3.decode.ImageSource
+import coil3.request.Options
+import coil3.size.Size
+import coil3.toBitmap
 import com.noma4i.medialayer.BodyReader
 import com.noma4i.medialayer.CropFractions
 import com.noma4i.medialayer.FetchRequest
@@ -13,6 +19,7 @@ import com.noma4i.medialayer.FetchResponse
 import com.noma4i.medialayer.Fetcher
 import com.noma4i.medialayer.ImageFormat
 import com.noma4i.medialayer.Kind
+import com.noma4i.medialayer.MediaException
 import com.noma4i.medialayer.MediaLayer
 import com.noma4i.medialayer.MediaPrepareIntent
 import com.noma4i.medialayer.MediaPrepareJob
@@ -25,10 +32,13 @@ import java.io.File
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import okio.Buffer
+import okio.FileSystem
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -52,11 +62,18 @@ class HeicStillDeviceTest {
   private lateinit var bytes: ByteArray
   private lateinit var media: MediaLayer
 
-  /** The holds of the decode budget taken and given back. */
-  private class Holds {
+  /**
+   * The holds of the decode budget taken and given back; a hold taken while another one is open fails the test.
+   * A request above [ceiling] is refused and gives no hold.
+   */
+  private class Holds(private val ceiling: Long = Long.MAX_VALUE) {
     val opened = AtomicInteger()
     val closed = AtomicInteger()
-    val admit: DecodeAdmit = {
+    val requested: MutableList<Long> = Collections.synchronizedList(mutableListOf<Long>())
+    val admit: DecodeAdmit = { bytes ->
+      assertEquals("a hold of $bytes bytes overlaps another one after $requested", closed.get(), opened.get())
+      requested.add(bytes)
+      if (bytes > ceiling) throw MediaException.Overloaded("no room")
       opened.incrementAndGet()
       AutoCloseable { closed.incrementAndGet() }
     }
@@ -119,6 +136,122 @@ class HeicStillDeviceTest {
       outHeight = height
       outMimeType = "image/heic"
     }
+
+  private fun direct(data: ByteArray): ByteBuffer = ByteBuffer.allocateDirect(data.size).also { it.put(data) }
+
+  /** Whether the platform of this device reads the size of the fixture; without it the size costs one more hold of the input. */
+  private fun platformSizes(): Boolean {
+    val probe = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    bytes.inputStream().use { BitmapFactory.decodeStream(it, null, probe) }
+    return probe.outWidth > 0 && probe.outHeight > 0
+  }
+
+  private fun layout(): Long = HeicNative.layout(direct(bytes), bytes.size, 800, 600)
+
+  /** The one hold of a software decode: the raster, three times the input and four bytes for every scratch pixel. */
+  private fun softwareCost(raster: Long): Long {
+    val scratch = layout() and 0xffff_ffffL
+    assertTrue("the fixture has no layout", scratch > 0)
+    return raster + 3L * bytes.size + 4L * scratch
+  }
+
+  /** The holds of a software decode after the platform refused the pixels: the size, the raster of the platform, the layout, the decode. */
+  private fun refusedPlatformHolds(): List<Long> {
+    val length = bytes.size.toLong()
+    val size = if (platformSizes()) emptyList() else listOf(length)
+    return listOf(FULL_RASTER) + size + listOf(length, softwareCost(FULL_RASTER))
+  }
+
+  /** The Coil decoder of the fixture over a platform decoder that runs [refusal] in place of a picture. */
+  @OptIn(ExperimentalCoilApi::class)
+  private fun admittedDecoder(holds: Holds, refusal: () -> Nothing?, calls: AtomicInteger): AdmittedDecoder {
+    val source = ImageSource(Buffer().write(bytes), FileSystem.SYSTEM, InputMetadata(BytesImage(bytes)))
+    val inner = Decoder {
+      calls.incrementAndGet()
+      refusal()
+    }
+    return AdmittedDecoder(inner, holds.admit, FULL_RASTER, source, Options(context, size = Size(800, 600)))
+  }
+
+  private val platformRefusals: List<Pair<String, () -> Nothing?>> =
+    listOf("no picture" to { null }, "an exception" to { throw IllegalStateException("the platform refuses") })
+
+  @Test
+  fun inv_image_124_aSoftwareDecodeOfTheImageHoldsOneGrantAtATime() = runBlocking<Unit> {
+    val holds = Holds()
+    val attempts = softwareStillAttempts
+
+    val picture = withTimeout(TIMEOUT_MS) { decodeImage(BytesImage(bytes), null, holds.admit) }
+
+    assertPicture(picture, 800, 600, "decoded image")
+    // The platform of this device decides which path runs, each path has its own exact holds.
+    val size = if (platformSizes()) emptyList() else listOf(bytes.size.toLong())
+    val software = if (softwareStillAttempts == attempts) emptyList() else listOf(bytes.size.toLong(), softwareCost(FULL_RASTER))
+    val expected = size + FULL_RASTER + software
+    assertEquals(expected, holds.requested)
+    assertEquals(expected.size, holds.opened.get())
+    assertEquals(expected.size, holds.closed.get())
+  }
+
+  @OptIn(ExperimentalCoilApi::class)
+  @Test
+  fun inv_image_124_aRefusingPlatformDecoderOfCoilHoldsOneGrantAtATime() = runBlocking<Unit> {
+    for ((name, refusal) in platformRefusals) {
+      val holds = Holds()
+      val calls = AtomicInteger()
+      val attempts = softwareStillAttempts
+
+      val result = withTimeout(TIMEOUT_MS) { admittedDecoder(holds, refusal, calls).decode() }
+
+      assertPicture(requireNotNull(result) { "$name: no picture" }.image.toBitmap(), 800, 600, name)
+      val expected = refusedPlatformHolds()
+      assertEquals(name, expected, holds.requested)
+      assertEquals(name, expected.size, holds.opened.get())
+      assertEquals(name, expected.size, holds.closed.get())
+      assertEquals(name, 1, calls.get())
+      assertEquals(name, attempts + 1, softwareStillAttempts)
+    }
+  }
+
+  @Test
+  fun inv_image_124_aRefusedSoftwareGrantStaysTypedAndIsNotTriedAgain() = runBlocking<Unit> {
+    for ((name, refusal) in platformRefusals) {
+      // Everything but the decode fits: the raster is the largest of the other requests.
+      val holds = Holds(ceiling = FULL_RASTER)
+      val calls = AtomicInteger()
+      val attempts = softwareStillAttempts
+
+      val failure = runCatching { withTimeout(TIMEOUT_MS) { admittedDecoder(holds, refusal, calls).decode() } }.exceptionOrNull()
+
+      assertTrue("$name: $failure", failure is MediaException.Overloaded)
+      val expected = refusedPlatformHolds()
+      assertEquals(name, expected, holds.requested)
+      assertEquals(name, expected.size - 1, holds.opened.get())
+      assertEquals(name, expected.size - 1, holds.closed.get())
+      assertEquals(name, 1, calls.get())
+      assertEquals(name, attempts, softwareStillAttempts)
+    }
+  }
+
+  @Test
+  fun inv_image_124_aLayoutThatIsNotOfTheFileDrawsNothing() {
+    val data = direct(bytes)
+    val layout = layout()
+    val output = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(SENTINEL) }
+    val untouched = output.copy(Bitmap.Config.ARGB_8888, false)
+    val cleared = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888)
+
+    assertEquals(0, HeicNative.decode(data, bytes.size, 800, 600, output, 0L))
+    assertTrue("no layout: the bitmap was written", untouched.sameAs(output))
+    for ((name, other) in listOf("more scratch" to layout + 1, "less scratch" to layout - 1, "another orientation" to layout + (1L shl 32))) {
+      output.eraseColor(SENTINEL)
+      assertEquals(name, 0, HeicNative.decode(data, bytes.size, 800, 600, output, other))
+      assertTrue("$name: a part of the picture is left", cleared.sameAs(output))
+    }
+
+    assertEquals(1, HeicNative.decode(data, bytes.size, 800, 600, output, layout))
+    assertPicture(output, 800, 600, "layout of the file")
+  }
 
   @Test
   fun inv_image_124_heicDecodesFromFileUriAndBytesWithSampling() = runBlocking<Unit> {
@@ -200,7 +333,6 @@ class HeicStillDeviceTest {
   @Test
   fun inv_image_124_theStillSizeIsReadFromTheMetadataWithoutDecodingPixels() {
     val attempts = softwareStillAttempts
-    fun direct(data: ByteArray) = ByteBuffer.allocateDirect(data.size).also { it.put(data) }
     val whole = direct(bytes)
 
     assertEquals("800x600", (800L shl 32) or 600L, HeicNative.dimensions(whole, bytes.size))
@@ -220,12 +352,14 @@ class HeicStillDeviceTest {
     assertEquals(1, raster!!.orientation)
     assertPicture(raster.bitmap, 400, 300, "software")
     assertEquals(attempts + 1, softwareStillAttempts)
-    // A platform that refuses the header sends the size through the metadata, which takes a hold of its own.
-    val platform = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    bytes.inputStream().use { BitmapFactory.decodeStream(it, null, platform) }
-    val expected = if (platform.outWidth > 0 && platform.outHeight > 0) 1 else 2
-    assertEquals(expected, holds.opened.get())
-    assertEquals(expected, holds.closed.get())
+    // The layout is read under a hold of the input before the decode takes its own.
+    // A platform that refuses the header sends the size through the metadata, which takes one more hold of the input.
+    val length = bytes.size.toLong()
+    val size = if (platformSizes()) emptyList() else listOf(length)
+    val expected = size + listOf(length, softwareCost(400L * 300 * 4))
+    assertEquals(expected, holds.requested)
+    assertEquals(expected.size, holds.opened.get())
+    assertEquals(expected.size, holds.closed.get())
   }
 
   @Test
@@ -308,6 +442,8 @@ class HeicStillDeviceTest {
     const val SIGNATURE = "QTI Debug Metadata\u0000"
     const val TIMEOUT_MS = 30_000L
     const val TOLERANCE = 24
+    const val FULL_RASTER = 800L * 600 * 4
+    val SENTINEL = Color.rgb(0, 255, 0)
     // The source rows at 1/6, 1/4 and 5/6 of the height.
     val UPPER = Color.rgb(213, 0, 42)
     val QUARTER = Color.rgb(191, 0, 64)
