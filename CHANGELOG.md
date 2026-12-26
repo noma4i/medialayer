@@ -8,6 +8,8 @@
 - Android shows, crops and sends HEIC photos that the system decoder cannot read.
 - Prefetch that nothing waits for reports no failure when downloads are busy.
 - iOS playback resumes after the system destroys the audio session.
+- Cache write failures identify the failed operation and error class.
+- Android avoids a crash when tone preparation overlaps closing the media layer.
 
 ## 3.81.1 - 2026-12-24
 
