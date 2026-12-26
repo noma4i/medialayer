@@ -1,7 +1,8 @@
 use super::entry::Kind;
+use super::error::CacheError;
 use super::store::Cache;
 use super::writer::Writer;
-use crate::proxy::{ByteStore, Meta, StoreReader, StoreWriter};
+use crate::proxy::{ByteStore, Meta, Refusal, StoreReader, StoreWriter};
 use async_trait::async_trait;
 use std::collections::HashMap;
 use std::fs::File;
@@ -54,7 +55,7 @@ pub(super) fn read_at(file: &File, start: u64, len: u64) -> Option<Vec<u8>> {
     Some(buffer)
 }
 
-fn open_part(inner: &super::inner::CacheShared, part: &std::path::Path) -> Option<File> {
+fn open_part(inner: &super::inner::CacheShared, part: &std::path::Path) -> Result<File, CacheError> {
     #[cfg(test)]
     {
         let paused = inner.write_open_pause.lock().unwrap_or_else(PoisonError::into_inner).take();
@@ -63,11 +64,11 @@ fn open_part(inner: &super::inner::CacheShared, part: &std::path::Path) -> Optio
             let _ = release.blocking_recv();
         }
     }
-    let file = File::open(part).ok()?;
+    let file = File::open(part)?;
     #[cfg(test)]
     inner.write_open_threads.lock().unwrap_or_else(PoisonError::into_inner).push(std::thread::current().id());
     let _ = inner;
-    Some(file)
+    Ok(file)
 }
 
 #[derive(Clone)]
@@ -131,19 +132,23 @@ impl ByteStore for CacheStore {
     }
 
     async fn begin_write(&self, key: &str, meta: Meta) -> Option<Box<dyn StoreWriter>> {
+        self.try_begin_write(key, meta).await.ok()
+    }
+
+    async fn try_begin_write(&self, key: &str, meta: Meta) -> Result<Box<dyn StoreWriter>, Refusal> {
         let kind = (self.classify)(key, &meta);
-        let writer = self.cache.begin_write(key, kind).await.ok()?.with_meta(meta);
+        let writer = self.cache.begin_write(key, kind).await?.with_meta(meta);
         let inner = self.cache.inner.clone();
         let (writer, file) = tokio::task::spawn_blocking(move || {
             let file = open_part(&inner, writer.part())?;
-            Some((writer, file))
+            Ok::<_, CacheError>((writer, file))
         })
         .await
-        .ok()??;
+        .map_err(|_| Refusal::Io(None))??;
         let file = Arc::new(file);
         self.open.lock().unwrap_or_else(PoisonError::into_inner).insert(key.to_string(), file.clone());
         let registration = Registration { open: self.open.clone(), key: key.to_string(), file };
-        Some(Box::new(OpenWrite { writer: Some(writer), _registration: registration }))
+        Ok(Box::new(OpenWrite { writer: Some(writer), _registration: registration }))
     }
 
     async fn remove(&self, key: &str) {
@@ -176,25 +181,31 @@ struct OpenWrite {
 #[async_trait]
 impl StoreWriter for OpenWrite {
     async fn append(&mut self, bytes: &[u8]) -> bool {
-        match self.writer.as_mut() {
-            Some(writer) => writer.write(bytes).await.is_ok(),
-            None => false,
-        }
+        self.try_append(bytes).await.is_ok()
     }
 
-    async fn commit(mut self: Box<Self>) -> bool {
-        match self.writer.take() {
-            Some(writer) => writer.commit().await.is_ok(),
-            None => false,
-        }
+    async fn commit(self: Box<Self>) -> bool {
+        self.try_commit().await.is_ok()
     }
 
-    async fn commit_exact(mut self: Box<Self>, length: u64) -> bool {
-        match self.writer.take() {
-            Some(writer) => writer.commit_exact(length).await.is_ok(),
-            None => false,
-        }
+    async fn commit_exact(self: Box<Self>, length: u64) -> bool {
+        self.try_commit_exact(length).await.is_ok()
     }
 
     async fn abort(self: Box<Self>) {}
+
+    async fn try_append(&mut self, bytes: &[u8]) -> Result<(), Refusal> {
+        let writer = self.writer.as_mut().ok_or(Refusal::Refused)?;
+        Ok(writer.write(bytes).await?)
+    }
+
+    async fn try_commit(mut self: Box<Self>) -> Result<(), Refusal> {
+        let writer = self.writer.take().ok_or(Refusal::Refused)?;
+        Ok(writer.commit().await?)
+    }
+
+    async fn try_commit_exact(mut self: Box<Self>, length: u64) -> Result<(), Refusal> {
+        let writer = self.writer.take().ok_or(Refusal::Refused)?;
+        Ok(writer.commit_exact(length).await?)
+    }
 }

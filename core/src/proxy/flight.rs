@@ -5,7 +5,7 @@ use crate::hls::is_manifest_url;
 use super::slots::Priority;
 use crate::fetch::{header_value, BodyStream, FetchError, Request};
 use super::buffer::Buffers;
-use super::byte_store::{Meta, StoreWriter};
+use super::byte_store::{Meta, Refusal, StoreWriter};
 use super::slots::QueueFull;
 use bytes::Bytes;
 use futures_util::StreamExt;
@@ -59,12 +59,35 @@ impl std::fmt::Debug for Handoff {
     }
 }
 
+/// The store call that refused a download.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Phase {
+    Begin,
+    Append,
+    Commit,
+}
+
+fn store_reason(phase: Phase, refusal: Refusal) -> String {
+    let phase = match phase {
+        Phase::Begin => "begin",
+        Phase::Append => "append",
+        Phase::Commit => "commit",
+    };
+    match refusal {
+        Refusal::Refused => format!("cache {phase} refused"),
+        Refusal::Purged => format!("cache {phase} purged"),
+        Refusal::Budget => format!("cache {phase} budget"),
+        Refusal::Io(None) => format!("cache {phase} io"),
+        Refusal::Io(Some(errno)) => format!("cache {phase} io errno {errno}"),
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(super) enum FlightOutcome {
     Running,
     Complete,
     Rejected(Arc<Rejection>),
-    Unstorable(Option<Arc<Handoff>>),
+    Unstorable(Option<Arc<Handoff>>, Phase, Refusal),
     QueueFull,
     Busy(crate::failures::DownloadCapacity),
     Failed(String),
@@ -131,7 +154,7 @@ impl Flight {
             FlightOutcome::Rejected(rejection) => (FailureStage::Load, format!("origin answered status {}", rejection.status), None),
             FlightOutcome::Busy(_) if !self.promoted.load(Ordering::SeqCst) => return None,
             FlightOutcome::Busy(capacity) => (FailureStage::Load, super::BUSY_REASON.to_string(), Some(capacity.clone())),
-            FlightOutcome::Unstorable(_) => (FailureStage::Store, "the cache refused the write".to_string(), None),
+            FlightOutcome::Unstorable(_, phase, refusal) => (FailureStage::Store, store_reason(*phase, *refusal), None),
             _ => return None,
         };
         let content_type = self.progress.borrow().head.as_ref().and_then(|head| head.content_type.clone());
@@ -532,11 +555,13 @@ pub(super) async fn download(inner: &ProxyShared, flight: &Arc<Flight>, headers:
             _ => return FlightOutcome::Failed("the parked part of the download vanished".to_string()),
         }
     } else {
-        let Some(writer) = inner.store.begin_write(key, meta).await else {
-            let handoff = flight.range.is_none().then(|| Handoff::new(fetched, inner.config.direct_idle));
-            return FlightOutcome::Unstorable(handoff);
-        };
-        writer
+        match inner.store.try_begin_write(key, meta).await {
+            Ok(writer) => writer,
+            Err(refusal) => {
+                let handoff = flight.range.is_none().then(|| Handoff::new(fetched, inner.config.direct_idle));
+                return FlightOutcome::Unstorable(handoff, Phase::Begin, refusal);
+            }
+        }
     };
     let mut pending_head = (!whole_body).then_some(Head { total, content_type });
     if parked > 0 {
@@ -581,14 +606,14 @@ pub(super) async fn download(inner: &ProxyShared, flight: &Arc<Flight>, headers:
                 return FlightOutcome::Failed(error.to_string());
             }
             Some(Ok(chunk)) => {
-                if !writer.append(&chunk).await {
+                if let Err(refusal) = writer.try_append(&chunk).await {
                     writer.abort().await;
                     let open = flight.range.is_none() && written == 0;
                     let handoff = open.then(|| {
                         let body = futures_util::stream::once(std::future::ready(Ok(chunk))).chain(body).boxed();
                         Handoff::new(crate::fetch::Response { status: fetched_status, headers: fetched_headers, body }, inner.config.direct_idle)
                     });
-                    return FlightOutcome::Unstorable(handoff);
+                    return FlightOutcome::Unstorable(handoff, Phase::Append, refusal);
                 }
                 written += chunk.len() as u64;
                 flight.publish_progress(pending_head.take(), written);
@@ -607,14 +632,12 @@ pub(super) async fn download(inner: &ProxyShared, flight: &Arc<Flight>, headers:
         flight.publish_head(head);
     }
     let committed = match expected {
-        Some(length) => writer.commit_exact(length).await,
-        None => writer.commit().await,
+        Some(length) => writer.try_commit_exact(length).await,
+        None => writer.try_commit().await,
     };
-    if committed && whole_body {
-        FlightOutcome::StoredWhole
-    } else if committed {
-        FlightOutcome::Complete
-    } else {
-        FlightOutcome::Unstorable(None)
+    match committed {
+        Ok(()) if whole_body => FlightOutcome::StoredWhole,
+        Ok(()) => FlightOutcome::Complete,
+        Err(refusal) => FlightOutcome::Unstorable(None, Phase::Commit, refusal),
     }
 }

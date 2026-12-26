@@ -75,7 +75,7 @@ impl BlockCursor {
                 (FlightOutcome::Failed(message), _) => return Err(OpenFailure::Failed(message)),
                 (FlightOutcome::Busy(_), _) => return Err(OpenFailure::Busy),
                 (FlightOutcome::StoredWhole, _) => return Err(OpenFailure::StoredWhole),
-                (FlightOutcome::Unstorable(_), _) => {
+                (FlightOutcome::Unstorable(..), _) => {
                     cursor.resumed = true;
                     self.source = Some(cursor);
                     return Ok(None);

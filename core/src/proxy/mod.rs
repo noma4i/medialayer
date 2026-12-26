@@ -22,7 +22,7 @@ pub(crate) mod memory_store;
 #[cfg(test)]
 pub(crate) mod test_client;
 
-pub use byte_store::{ByteStore, Meta, StoreReader, StoreWriter};
+pub use byte_store::{ByteStore, Meta, Refusal, StoreReader, StoreWriter};
 pub use config::{Config, BLOCK_SIZE};
 pub use flight::Attempt;
 pub use route::block_key;
@@ -558,7 +558,7 @@ impl Proxy {
                 FlightOutcome::Complete | FlightOutcome::StoredWhole => Some(Ok(ImageOrigin::Network)),
                 FlightOutcome::Rejected(rejection) => Some(Err(ProxyError::Status(rejection.status))),
                 FlightOutcome::Failed(message) => Some(Err(ProxyError::Fetch(message))),
-                FlightOutcome::Unstorable(_) => Some(Err(ProxyError::StoreRefused)),
+                FlightOutcome::Unstorable(..) => Some(Err(ProxyError::StoreRefused)),
                 FlightOutcome::QueueFull => Some(Err(ProxyError::QueueFull)),
                 FlightOutcome::Busy(_) => Some(Err(ProxyError::Busy)),
                 FlightOutcome::Cancelled | FlightOutcome::Running => None,

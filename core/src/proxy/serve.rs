@@ -164,7 +164,7 @@ async fn playlist(inner: &Arc<ProxyShared>, target: &str, headers: Upstream, hea
             FlightOutcome::Rejected(rejection) => return rejected(&rejection, head_only),
             FlightOutcome::Failed(message) => return text(502, &message),
             FlightOutcome::Busy(_) => return text(503, "busy"),
-            FlightOutcome::Unstorable(handoff) => return playlist_direct(inner, target, headers, head_only, handoff).await,
+            FlightOutcome::Unstorable(handoff, ..) => return playlist_direct(inner, target, headers, head_only, handoff).await,
             _ => {}
         }
     }
@@ -318,7 +318,7 @@ async fn flight_response(
         (FlightOutcome::Rejected(rejection), _) => return Step::Done(rejected(&rejection, head_only)),
         (FlightOutcome::Failed(message), _) => return Step::Done(text(502, &message)),
         (FlightOutcome::Busy(_), _) => return Step::Done(text(503, "busy")),
-        (FlightOutcome::Unstorable(handoff), _) => {
+        (FlightOutcome::Unstorable(handoff, ..), _) => {
             return Step::Done(direct_response(inner, target, headers.clone(), range, head_only, handoff).await)
         }
         (FlightOutcome::Cancelled | FlightOutcome::QueueFull | FlightOutcome::StoredWhole, _) | (_, None) => return Step::Retry,

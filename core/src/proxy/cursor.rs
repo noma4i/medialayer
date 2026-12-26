@@ -159,7 +159,7 @@ pub(super) async fn next_store(mut cursor: StoreCursor) -> Option<(ChunkResult, 
         }
         match outcome {
             FlightOutcome::Complete => return None,
-            FlightOutcome::Unstorable(_) => cursor.resumed = true,
+            FlightOutcome::Unstorable(..) => cursor.resumed = true,
             FlightOutcome::Running => {
                 let alive = match cursor.subscription.as_mut() {
                     Some(subscription) => subscription.changed().await,

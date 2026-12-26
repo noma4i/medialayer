@@ -35,7 +35,7 @@ pub(super) async fn watched_rig(mut config: Config) -> (Rig, Arc<Collected>, cra
 
 #[tokio::test]
 async fn inv_failures_01_a_store_write_failure_still_delivers_the_image_and_reports_once() {
-    for failure in [Failure::Begin, Failure::Append(1), Failure::Commit] {
+    for (failure, reason) in [(Failure::Begin, "cache begin refused"), (Failure::Append(1), "cache append refused"), (Failure::Commit, "cache commit refused")] {
         let (rig, collected, _subscription) = watched_rig(config(8)).await;
         rig.store.fail_at(Some(failure));
         rig.fetcher.route(IMAGE, Script::ok(pattern(3000, 1)));
@@ -46,6 +46,7 @@ async fn inv_failures_01_a_store_write_failure_still_delivers_the_image_and_repo
         let reported = collected.0.lock().unwrap().clone();
         assert_eq!(reported.len(), 1, "{failure:?}");
         assert_eq!((reported[0].kind, reported[0].url.as_str(), reported[0].stage), (Kind::Image, IMAGE, FailureStage::Store), "{failure:?}");
+        assert_eq!(reported[0].reason, reason, "{failure:?}");
     }
 }
 
@@ -297,7 +298,7 @@ pub(super) async fn reported_so_far(proxy: &Proxy, collected: &Collected) -> Vec
     reported.clone()
 }
 
-async fn disk_rig(dir: &std::path::Path) -> (Proxy, Arc<MockFetcher>, Arc<Collected>, crate::api::Subscription) {
+async fn disk_rig(dir: &std::path::Path, limits: Limits) -> (Proxy, Arc<MockFetcher>, Arc<Collected>, crate::api::Subscription) {
     let failures = Arc::new(Failures::default());
     let collected = Arc::new(Collected::default());
     let subscription = failures.subscribe(collected.clone());
@@ -305,7 +306,7 @@ async fn disk_rig(dir: &std::path::Path) -> (Proxy, Arc<MockFetcher>, Arc<Collec
     config.failures = failures;
     let fetcher = Arc::new(MockFetcher::new());
     fetcher.route(IMAGE, Script::ok(pattern(3000, 1)));
-    let store = CacheStore::new(Cache::open(dir, Limits::default()), Arc::new(classify_kind));
+    let store = CacheStore::new(Cache::open(dir, limits), Arc::new(classify_kind));
     let proxy = Proxy::start(config, fetcher.clone(), Arc::new(store)).await.expect("proxy start");
     (proxy, fetcher, collected, subscription)
 }
@@ -323,7 +324,7 @@ async fn fetch_image(proxy: &Proxy) -> ImageFetchResult {
 #[tokio::test]
 async fn inv_cache_42_a_file_deleted_behind_the_cache_is_downloaded_again_without_a_failure() {
     let dir = tempfile::tempdir().unwrap();
-    let (proxy, fetcher, collected, _subscription) = disk_rig(dir.path()).await;
+    let (proxy, fetcher, collected, _subscription) = disk_rig(dir.path(), Limits::default()).await;
     assert_eq!(fetch_image(&proxy).await.source, ImageOrigin::Network);
     delete_stored_files(dir.path());
 
@@ -339,7 +340,7 @@ async fn inv_cache_42_a_file_deleted_behind_the_cache_is_downloaded_again_withou
 #[tokio::test]
 async fn inv_cache_42_two_requests_for_a_deleted_file_share_one_download() {
     let dir = tempfile::tempdir().unwrap();
-    let (proxy, fetcher, collected, _subscription) = disk_rig(dir.path()).await;
+    let (proxy, fetcher, collected, _subscription) = disk_rig(dir.path(), Limits::default()).await;
     fetch_image(&proxy).await;
     delete_stored_files(dir.path());
 
@@ -349,6 +350,33 @@ async fn inv_cache_42_two_requests_for_a_deleted_file_share_one_download() {
     assert_eq!(second.bytes, pattern(3000, 1));
     assert_eq!(fetcher.calls(), 2);
     assert_eq!(reported_so_far(&proxy, &collected).await, Vec::new());
+}
+
+async fn refused_reasons(proxy: &Proxy, collected: &Collected) -> Vec<String> {
+    assert_eq!(fetch_image(proxy).await, ImageFetchResult { bytes: pattern(3000, 1), source: ImageOrigin::Network });
+    reported_so_far(proxy, collected).await.into_iter().map(|failure| failure.reason).collect()
+}
+
+#[tokio::test]
+async fn inv_failures_01_a_full_cache_names_the_budget_refusal() {
+    let dir = tempfile::tempdir().unwrap();
+    let (proxy, _fetcher, collected, _subscription) = disk_rig(dir.path(), Limits { budget: 1000, min_budget: 1, ..Limits::default() }).await;
+
+    assert_eq!(refused_reasons(&proxy, &collected).await, vec!["cache append budget".to_string()]);
+}
+
+#[tokio::test]
+async fn inv_failures_01_a_disk_error_names_only_its_errno() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("cache");
+    let (proxy, _fetcher, collected, _subscription) = disk_rig(&root, Limits::default()).await;
+    // Waits for the cache to open, then puts a file where its directory was.
+    assert_eq!(proxy.inner.store.len(IMAGE).await, None);
+    std::fs::remove_dir_all(&root).unwrap();
+    std::fs::write(&root, b"").unwrap();
+    let errno = std::fs::create_dir_all(&root).unwrap_err().raw_os_error().expect("a system error");
+
+    assert_eq!(refused_reasons(&proxy, &collected).await, vec![format!("cache begin io errno {errno}")]);
 }
 
 #[derive(Default)]
