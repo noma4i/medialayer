@@ -18,14 +18,22 @@ import com.noma4i.medialayer.MediaSource
 import com.noma4i.medialayer.MediaLayer
 import com.noma4i.medialayer.OpenConfig
 import com.noma4i.medialayer.MediaException
+import com.noma4i.medialayer.MemoryReleaser
+import com.noma4i.medialayer.NoHandle
+import com.noma4i.medialayer.PlaybackRoute
 import com.noma4i.medialayer.DeviceMemory
 import com.noma4i.medialayer.defaultLimits
 import com.noma4i.medialayer.defaultPoolSettings
 import com.noma4i.medialayer.ToneListener
+import com.noma4i.medialayer.TonePixels
 import com.noma4i.medialayer.ToneSource
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -106,6 +114,88 @@ class ToneFramesTest {
       }
       assertEquals(listOf("https://o.test/late.png", "https://o.test/cover.png"), urls.toList())
     } finally { imageLoader.shutdown(); media.close() }
+  }
+
+  @Test
+  fun inv_tone_13_preparation_resumed_after_close_returns_null_without_image_or_frame_work() {
+    val requests = AtomicInteger()
+    val reads = AtomicInteger()
+    val frames = AtomicInteger()
+    val imageLoader = mediaImageLoader(context, ImageBytes { _, _ -> reads.incrementAndGet(); com.noma4i.medialayer.ImageFetchResult(pngBytes(), com.noma4i.medialayer.ImageOrigin.NETWORK) }).newBuilder()
+      .eventListener(object : coil3.EventListener() {
+        override fun onStart(request: coil3.request.ImageRequest) { requests.incrementAndGet() }
+      }).build()
+    val dir = Files.createTempDirectory("tone-closed").toFile()
+    val released = CompletableDeferred<Unit>()
+    val media = MediaLayer.open(OpenConfig(
+      audioFocus = com.noma4i.medialayer.AudioFocus.EXCLUSIVE,
+      dir = dir.path,
+      fetcher = TestFetcher(),
+      settings = SharedPreferencesSettings(context, "tone-closed"), slots = null,
+      device = DeviceMemory(4096u, null, false), defaults = defaultLimits(), pool = defaultPoolSettings(),
+      memoryReleaser = object : MemoryReleaser {
+        override suspend fun shutdown() { released.complete(Unit) }
+        override fun dropMemoryCaches() = Unit
+      }
+    ))
+    try {
+      val preparation = ToneFrames(media, context, imageLoader) { frames.incrementAndGet(); solid(90, 160) }
+      val sources = listOf(
+        MediaItem(Kind.IMAGE, "https://o.test/closed.png", emptyMap(), null, null, strategy = CacheStrategy.WINDOW),
+        item("https://o.test/covered.mp4", "https://o.test/closed-cover.png"),
+        item("https://o.test/frame.mp4")
+      )
+      val outcomes = runBlocking {
+        val resume = CompletableDeferred<Unit>()
+        val held = sources.map { source ->
+          async(start = CoroutineStart.UNDISPATCHED) {
+            resume.await()
+            runCatching { preparation.prepare(source) }
+          }
+        }
+        media.close()
+        resume.complete(Unit)
+        withTimeout(COMPOSE_WAIT_MS) { held.awaitAll() }
+      }
+      assertEquals(List(3) { Result.success<TonePixels?>(null) }, outcomes)
+      assertEquals(0, requests.get())
+      assertEquals(0, reads.get())
+      assertEquals(0, frames.get())
+    } finally {
+      media.close()
+      runBlocking { withTimeout(COMPOSE_WAIT_MS) { released.await() } }
+      imageLoader.shutdown()
+      dir.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun inv_tone_13_close_during_a_suspended_demand_starts_no_route_or_frame_work() = runBlocking {
+    val demanded = CompletableDeferred<Unit>()
+    val answer = CompletableDeferred<Unit>()
+    val routes = AtomicInteger()
+    val frames = AtomicInteger()
+    val media = object : MediaLayer(NoHandle) {
+      override suspend fun tonePixelsNeeded(source: MediaItem): Boolean {
+        demanded.complete(Unit)
+        answer.await()
+        return true
+      }
+      override suspend fun readRoute(item: MediaItem): PlaybackRoute {
+        routes.incrementAndGet()
+        return PlaybackRoute(item.url, item.headers, null, false, false)
+      }
+    }
+    val preparation = ToneFrames(media, context, loader) { frames.incrementAndGet(); solid(90, 160) }
+    val prepared = async { preparation.prepare(item("https://o.test/suspended.mp4")) }
+    withTimeout(COMPOSE_WAIT_MS) { demanded.await() }
+
+    media.close()
+    answer.complete(Unit)
+
+    assertEquals(null, withTimeout(COMPOSE_WAIT_MS) { prepared.await() })
+    assertEquals(0, routes.get())
+    assertEquals(0, frames.get())
   }
 
   @Test

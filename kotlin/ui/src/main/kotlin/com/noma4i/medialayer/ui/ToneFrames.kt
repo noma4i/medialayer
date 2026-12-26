@@ -20,6 +20,7 @@ import coil3.request.allowHardware
 import java.lang.ref.WeakReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
@@ -61,12 +62,13 @@ internal class ToneFrames(media: MediaLayer, private val context: Context, priva
 
   override suspend fun prepare(source: MediaItem): TonePixels? = withContext(Dispatchers.IO) {
     val media = media.get() ?: return@withContext null
-    if (!media.tonePixelsNeeded(source)) return@withContext null
+    if (whileOpen(media) { media.tonePixelsNeeded(source) } != true || media.uniffiIsDestroyed) return@withContext null
     try {
       val bitmap = if (source.kind == Kind.IMAGE || source.cover != null) {
         image(media, source)
       } else if (source.kind == Kind.VIDEO) {
-        frames.first(media.readRoute(source))
+        val route = whileOpen(media) { media.readRoute(source) }
+        if (route == null || media.uniffiIsDestroyed) null else frames.first(route)
       } else null
       if (bitmap == null) return@withContext null
       try {
@@ -75,6 +77,14 @@ internal class ToneFrames(media: MediaLayer, private val context: Context, priva
     } catch (error: CancellationException) {
       throw error
     } catch (_: Exception) { null }
+  }
+
+  // MediaLayer.close() holds the object monitor, and a generated call takes the handle before its first suspension.
+  private suspend fun <T> whileOpen(media: MediaLayer, call: suspend () -> T): T? = coroutineScope {
+    if (media.uniffiIsDestroyed) return@coroutineScope null
+    synchronized(media) {
+      if (media.uniffiIsDestroyed) null else async(start = CoroutineStart.UNDISPATCHED) { call() }
+    }?.await()
   }
 
   private suspend fun image(media: MediaLayer, source: MediaItem): Bitmap? {
